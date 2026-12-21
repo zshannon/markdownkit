@@ -150,6 +150,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         }
         tv.setNeedsLayout()
         tv.updateTableOverlays()
+        tv.scheduleAnnotationOverlayReposition()
     }
 
     // MARK: Scoped restyle
@@ -170,6 +171,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
             configuration: configuration
         )
         tv.updateTableOverlays()
+        tv.scheduleAnnotationOverlayReposition()
     }
 
     private func paragraphs(of tokens: [MarkdownToken], indices: Set<Int>, in ns: NSString) -> [NSRange] {

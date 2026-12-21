@@ -66,6 +66,10 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             bounds.origin.x = -layoutFragmentFrame.origin.x
             bounds.size.width = containerWidth
         }
+        if hasIntersectingHighlight {
+            let pad = max(0, textLayoutManager?.mdHost?.mdHighlightConfig.padding ?? 0) + 1
+            bounds = bounds.insetBy(dx: -pad, dy: -pad)
+        }
         // Extend bounds to cover block images that render below the text line
         // (visibleSource mode uses paragraphSpacing to create space for the image).
         for rect in blockImageRects(at: .zero) {
@@ -161,15 +165,46 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     // MARK: - Embedder highlights
 
+    private var hasIntersectingHighlight: Bool {
+        guard let host = textLayoutManager?.mdHost, let frag = fragmentNSRange else { return false }
+        let highlights = host.mdHighlights
+        guard !highlights.isEmpty else { return false }
+        return highlights.contains { NSIntersectionRange($0.range, frag).length > 0 }
+    }
+
+    /// Maximum cap height and positive descent across visible fonts in `range`.
+    private func highlightFontMetrics(in range: NSRange, fallback: PlatformFont) -> (capHeight: CGFloat, descent: CGFloat) {
+        guard let ts = textStorage, range.location >= 0, NSMaxRange(range) <= ts.length, range.length > 0 else {
+            return (fallback.capHeight, abs(fallback.descender))
+        }
+        var maxCapHeight: CGFloat = 0
+        var maxDescent: CGFloat = 0
+        var foundVisibleFont = false
+        ts.enumerateAttribute(.font, in: range, options: []) { value, _, _ in
+            guard let font = value as? PlatformFont, font.pointSize > 0.5 else { return }
+            foundVisibleFont = true
+            maxCapHeight = max(maxCapHeight, font.capHeight)
+            maxDescent = max(maxDescent, abs(font.descender))
+        }
+        if !foundVisibleFont {
+            return (fallback.capHeight, abs(fallback.descender))
+        }
+        return (maxCapHeight, maxDescent)
+    }
+
     private func drawHighlights(at point: CGPoint, in context: CGContext) {
-        guard let host = textLayoutManager?.mdHost, !host.mdHighlights.isEmpty,
-              let frag = fragmentNSRange else { return }
-        let hits = host.mdHighlights.filter { NSIntersectionRange($0.range, frag).length > 0 }
+        guard let host = textLayoutManager?.mdHost else { return }
+        let highlights = host.mdHighlights
+        guard !highlights.isEmpty, let frag = fragmentNSRange else { return }
+        let hits = highlights.filter { NSIntersectionRange($0.range, frag).length > 0 }
         guard !hits.isEmpty else { return }
+        let fallbackFont = host.mdFont ?? host.baseFont
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
         for highlight in hits {
-            let local = NSRange(location: highlight.range.location - frag.location, length: highlight.range.length)
+            let clipped = NSIntersectionRange(highlight.range, frag)
+            guard clipped.length > 0 else { continue }
+            let local = NSRange(location: clipped.location - frag.location, length: clipped.length)
             for line in textLineFragments {
                 let lr = line.characterRange
                 let part = NSIntersectionRange(local, lr)
@@ -177,11 +212,26 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                 let tb = line.typographicBounds
                 let x0 = line.locationForCharacter(at: part.location).x
                 let x1 = NSMaxRange(part) >= NSMaxRange(lr) ? tb.width : line.locationForCharacter(at: NSMaxRange(part)).x
-                let rect = CGRect(x: point.x + tb.origin.x + min(x0, x1), y: point.y + tb.origin.y,
-                                  width: abs(x1 - x0), height: tb.height)
-                guard rect.width > 0 else { continue }
+                let rawWidth = abs(x1 - x0)
+                guard rawWidth > 0 else { continue }
+                let docPart = NSRange(location: frag.location + part.location, length: part.length)
+                let (maxCapHeight, maxDescent) = highlightFontMetrics(in: docPart, fallback: fallbackFont)
+                let padding = max(0, host.mdHighlightConfig.padding)
+                let radius = max(0, host.mdHighlightConfig.cornerRadius)
+                let baselineY = point.y + tb.origin.y + line.glyphOrigin.y
+                let topY = baselineY - maxCapHeight - padding
+                let bottomY = baselineY + maxDescent + padding
+                let rect = CGRect(
+                    x: point.x + tb.origin.x + min(x0, x1) - padding,
+                    y: topY,
+                    width: rawWidth + padding * 2,
+                    height: max(1, bottomY - topY)
+                )
                 highlight.color.setFill()
-                PlatformBezierPath(roundedRect: rect.insetBy(dx: -1, dy: 1), xRadius: 3, yRadius: 3).fill()
+                let path = radius > 0
+                    ? PlatformBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+                    : PlatformBezierPath(rect: rect)
+                path.fill()
             }
         }
     }

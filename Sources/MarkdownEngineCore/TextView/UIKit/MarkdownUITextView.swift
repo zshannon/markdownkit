@@ -87,6 +87,61 @@ final class MarkdownUITextView: UITextView {
             }
         }
     }
+    var annotationHighlights: [EditorHighlight] = [] {
+        didSet {
+            let changed = annotationHighlights.changedRanges(from: oldValue)
+            if shiftingHighlights {
+                DispatchQueue.main.async { [weak self] in self?.invalidateHighlightLayout(changed) }
+            } else {
+                invalidateHighlightLayout(changed)
+            }
+        }
+    }
+    var highlightConfig = MarkdownHighlightConfig() {
+        didSet {
+            guard highlightConfig != oldValue else { return }
+            let ranges = mdHighlights.map(\.range)
+            guard !ranges.isEmpty else { return }
+            if shiftingHighlights {
+                DispatchQueue.main.async { [weak self] in self?.invalidateHighlightLayout(ranges) }
+            } else {
+                invalidateHighlightLayout(ranges)
+            }
+        }
+    }
+    let annotationOverlays = AnnotationOverlayController()
+    private var lastAnnotationLayoutWidth: CGFloat = 0
+    private var needsAnnotationReposition = false
+    private var pendingAnnotationOverlayUpdate = false
+
+    func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {
+        annotationOverlays.reconcile(annotations, in: self)
+        markerBar.bringToFront()
+    }
+
+    func removeAllAnnotationOverlays() {
+        annotationOverlays.removeAll()
+        annotationHighlights = []
+    }
+
+    func scheduleAnnotationOverlayReposition() {
+        guard !annotationOverlays.isEmpty else { return }
+        needsAnnotationReposition = true
+        guard !pendingAnnotationOverlayUpdate else { return }
+        pendingAnnotationOverlayUpdate = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingAnnotationOverlayUpdate = false
+            self.needsAnnotationReposition = false
+            self.annotationOverlays.reposition(in: self)
+        }
+    }
+
+    func repositionAnnotationOverlays(forceAll: Bool = true) {
+        guard !annotationOverlays.isEmpty else { return }
+        needsAnnotationReposition = false
+        annotationOverlays.reposition(in: self, forceAll: forceAll)
+    }
     private var shiftingHighlights = false
     private func invalidateHighlightLayout(_ ranges: [NSRange]) {
         for range in ranges {
@@ -169,6 +224,14 @@ final class MarkdownUITextView: UITextView {
         // (an image switching to its source line, lazy layout finishing), which
         // left grids floating over the wrong text until the next tap.
         if !tableOverlays.isEmpty { repositionTableOverlays() }
+        if !annotationOverlays.isEmpty {
+            let widthChanged = abs(bounds.width - lastAnnotationLayoutWidth) > 0.5
+            if widthChanged { lastAnnotationLayoutWidth = bounds.width }
+            let forceAll = widthChanged || needsAnnotationReposition
+            if forceAll || annotationOverlays.hasDeferredOffscreenEntries {
+                repositionAnnotationOverlays(forceAll: forceAll)
+            }
+        }
     }
 
     // MARK: Appearance
@@ -225,9 +288,15 @@ final class MarkdownUITextView: UITextView {
 extension MarkdownUITextView: UIGestureRecognizerDelegate {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer === checkboxTap {
+            if annotationOverlays.containsOverlay(at: gestureRecognizer.location(in: self), in: self) {
+                return false
+            }
             return checkboxRange(at: gestureRecognizer.location(in: self)) != nil
         }
         if gestureRecognizer === highlightTap {
+            if annotationOverlays.containsOverlay(at: gestureRecognizer.location(in: self), in: self) {
+                return false
+            }
             return highlight(at: gestureRecognizer.location(in: self)) != nil
         }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
@@ -243,7 +312,8 @@ extension MarkdownUITextView: MarkdownLayoutHost {
     var mdBackingScale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
     var mdFont: PlatformFont? { font }
     var mdSelectedRanges: [NSRange] { [selectedRange] }
-    var mdHighlights: [EditorHighlight] { highlights }
+    var mdHighlightConfig: MarkdownHighlightConfig { highlightConfig }
+    var mdHighlights: [EditorHighlight] { highlights + annotationHighlights }
 
     func ensureVisibleLayout() {
         textLayoutManager?.textViewportLayoutController.layoutViewport()

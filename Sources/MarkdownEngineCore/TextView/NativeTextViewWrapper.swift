@@ -88,6 +88,10 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
 
     /// documentIds whose scroll offset to keep; others are forgotten. `nil` keeps all.
     public var retainedScrollDocumentIds: Set<String>?
+    /// Declarative behind-text highlights and aligned SwiftUI views anchored to source ranges.
+    public var annotations: [MarkdownAnnotation]
+    /// Corner radius and padding applied when painting behind-text highlights.
+    public var highlightConfig: MarkdownHighlightConfig
 
     public init(
         text: Binding<String>,
@@ -97,6 +101,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         documentId: String = "default",
         isEditable: Bool = true,
         controller: MarkdownEditorController? = nil,
+        highlightConfig: MarkdownHighlightConfig = MarkdownHighlightConfig(),
+        @MarkdownAnnotationsBuilder annotations: () -> [MarkdownAnnotation] = { [] },
         onPasteImage: ((NSPasteboard) -> String?)? = nil,
         onDropFiles: FileDropHandler? = nil,
         onLinkClick: ((String) -> Void)? = nil,
@@ -115,6 +121,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         self.documentId = documentId
         self.isEditable = isEditable
         self.controller = controller
+        self.highlightConfig = highlightConfig
+        self.annotations = annotations()
         self.onPasteImage = onPasteImage
         self.onDropFiles = onDropFiles
         self.onLinkClick = onLinkClick
@@ -125,6 +133,13 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         self.headerCollapsedHeight = headerCollapsedHeight
         self.headerExpanded = headerExpanded
         self.retainedScrollDocumentIds = retainedScrollDocumentIds
+    }
+
+    /// Attaches declarative behind-text highlights and aligned SwiftUI views anchored to source ranges.
+    public func annotations(@MarkdownAnnotationsBuilder _ annotations: () -> [MarkdownAnnotation]) -> Self {
+        var copy = self
+        copy.annotations = annotations()
+        return copy
     }
 
     public func makeNSView(context: Context) -> NSScrollView {
@@ -199,6 +214,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         textView.isAutomaticDashSubstitutionEnabled = false
         textView.onPasteImage = onPasteImage
         textView.onDropFiles = onDropFiles
+        textView.highlightConfig = highlightConfig
         if #available(macOS 15.1, *) {
             textView.writingToolsBehavior = .complete
         }
@@ -289,6 +305,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             context.coordinator.updateCodeBlockSelection(textView: textView)
         }
         reconcileHeader(textView: textView, context: context)
+        textView.reconcileAnnotations(annotations)
         return scrollView
     }
 
@@ -330,6 +347,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
 
         textView.onPasteImage = onPasteImage
         textView.onDropFiles = onDropFiles
+        textView.highlightConfig = highlightConfig
         textView.setPlaceholder(placeholder)
         if nsView.hasVerticalScroller != configuration.scrollers.hasVerticalScroller {
             nsView.hasVerticalScroller = configuration.scrollers.hasVerticalScroller
@@ -393,6 +411,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         if context.coordinator.didInitialFormatting
             && context.coordinator.lastSyncedText == text
             && !fontChanged {
+            textView.reconcileAnnotations(annotations)
             return
         }
         if fontChanged {
@@ -409,8 +428,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             textView.undoManager?.removeAllActions()
             context.coordinator.didInitialFormatting = false
             context.coordinator.didEnsureLayoutForCurrentDocument = false
-            // Drop old document's wide-table overlays synchronously.
+            // Drop old document's wide-table and annotation overlays synchronously.
             textView.removeAllWideTableOverlays()
+            textView.removeAllAnnotationOverlays()
             // Park at top during the rebuild; the new document's own saved offset
             // (if any) is restored after its height is known (see below).
             nsView.contentView.scroll(to: CGPoint(x: 0, y: -nsView.contentInsets.top))
@@ -451,6 +471,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         }
         // Document rebuilds bypass textDidChange — re-derive emptiness here.
         textView.refreshPlaceholderVisibility()
+        textView.reconcileAnnotations(annotations)
         DispatchQueue.main.async {
             context.coordinator.updateCodeBlockSelection(textView: textView)
         }
@@ -512,6 +533,7 @@ private extension NativeTextViewWrapper {
         coordinator.rebuildTextStorageAndStyle(textView, from: textView.string, invalidateLayout: true)
         textView.selectedRanges = selection
         (textView as? NativeTextView)?.recalcOverscroll(for: scrollView)
+        (textView as? NativeTextView)?.repositionAnnotationOverlays()
 
         let y: CGFloat? = wasAtTop
             ? -scrollView.contentInsets.top

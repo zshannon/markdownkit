@@ -15,6 +15,7 @@ extension NativeTextView: MarkdownLayoutHost {
 
     var mdSelectedRanges: [NSRange] { selectedRanges.map(\.rangeValue) }
 
-    var mdHighlights: [EditorHighlight] { highlights }
+    var mdHighlightConfig: MarkdownHighlightConfig { highlightConfig }
+    var mdHighlights: [EditorHighlight] { highlights + annotationHighlights }
 }
 #endif

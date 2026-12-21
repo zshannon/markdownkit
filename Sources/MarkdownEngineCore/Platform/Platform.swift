@@ -249,6 +249,8 @@ protocol MarkdownLayoutHost: AnyObject {
     var mdSelectedRanges: [NSRange] { get }
     /// Highlights painted behind the text (see `EditorHighlight`).
     var mdHighlights: [EditorHighlight] { get }
+    /// Geometry styling for behind-text highlights (see `MarkdownHighlightConfig`).
+    var mdHighlightConfig: MarkdownHighlightConfig { get }
     /// Forces TextKit 2 to lay out the visible viewport now.
     func ensureVisibleLayout()
 }

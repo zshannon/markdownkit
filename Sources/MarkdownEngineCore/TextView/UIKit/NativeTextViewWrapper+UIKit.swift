@@ -34,6 +34,10 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
     public var onPasteImage: ((UIPasteboard) -> String?)?
     /// Addresses this editor from outside (insert text, focus).
     public var controller: MarkdownEditorController?
+    /// Declarative behind-text highlights and aligned SwiftUI views anchored to source ranges.
+    public var annotations: [MarkdownAnnotation]
+    /// Corner radius and padding applied when painting behind-text highlights.
+    public var highlightConfig: MarkdownHighlightConfig
 
     public init(
         text: Binding<String>,
@@ -43,6 +47,8 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         documentId: String = "default",
         isEditable: Bool = true,
         controller: MarkdownEditorController? = nil,
+        highlightConfig: MarkdownHighlightConfig = MarkdownHighlightConfig(),
+        @MarkdownAnnotationsBuilder annotations: () -> [MarkdownAnnotation] = { [] },
         onPasteImage: ((UIPasteboard) -> String?)? = nil,
         onDropFiles: FileDropHandler? = nil,
         onLinkClick: ((String) -> Void)? = nil
@@ -57,6 +63,15 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         self.onDropFiles = onDropFiles
         self.onPasteImage = onPasteImage
         self.controller = controller
+        self.highlightConfig = highlightConfig
+        self.annotations = annotations()
+    }
+
+    /// Attaches declarative behind-text highlights and aligned SwiftUI views anchored to source ranges.
+    public func annotations(@MarkdownAnnotationsBuilder _ annotations: () -> [MarkdownAnnotation]) -> Self {
+        var copy = self
+        copy.annotations = annotations()
+        return copy
     }
 
     public func makeCoordinator() -> MarkdownUICoordinator {
@@ -74,10 +89,12 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         tv.delegate = coordinator
         tv.onDropFiles = onDropFiles
         tv.onPasteImage = onPasteImage
+        tv.highlightConfig = highlightConfig
         tv.isEditable = isEditable
         controller?.textView = tv
         apply(configuration, to: tv)
         coordinator.load(text, into: tv)
+        tv.reconcileAnnotations(annotations)
         return tv
     }
 
@@ -88,6 +105,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         coordinator.onLinkClick = onLinkClick
         tv.onDropFiles = onDropFiles
         tv.onPasteImage = onPasteImage
+        tv.highlightConfig = highlightConfig
 
         let documentChanged = coordinator.documentId != documentId
         let fontChanged = coordinator.fontName != fontName || coordinator.fontSize != fontSize
@@ -105,6 +123,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         apply(configuration, to: tv)
 
         if documentChanged || tv.string != text {
+            if documentChanged { tv.removeAllAnnotationOverlays() }
             coordinator.load(text, into: tv)
             if documentChanged { tv.setContentOffset(.zero, animated: false) }
         } else if modeChanged {
@@ -123,6 +142,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         } else if fontChanged || editableChanged || contentChanged {
             coordinator.rebuildAll(tv)
         }
+        tv.reconcileAnnotations(annotations)
     }
 
     private func apply(_ configuration: MarkdownEditorConfiguration, to tv: MarkdownUITextView) {

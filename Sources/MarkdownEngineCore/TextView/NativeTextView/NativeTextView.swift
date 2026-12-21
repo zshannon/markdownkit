@@ -56,6 +56,44 @@ final class NativeTextView: NSTextView {
             }
         }
     }
+    var annotationHighlights: [EditorHighlight] = [] {
+        didSet {
+            let length = (string as NSString).length
+            for range in annotationHighlights.changedRanges(from: oldValue) {
+                layoutBridge?.invalidateLayout(forCharacterRange: NSIntersectionRange(range, NSRange(location: 0, length: length)))
+            }
+        }
+    }
+    var highlightConfig = MarkdownHighlightConfig() {
+        didSet {
+            guard highlightConfig != oldValue else { return }
+            let length = (string as NSString).length
+            for highlight in mdHighlights {
+                let clipped = NSIntersectionRange(highlight.range, NSRange(location: 0, length: length))
+                guard clipped.length > 0 else { continue }
+                layoutBridge?.invalidateLayout(forCharacterRange: clipped)
+            }
+        }
+    }
+    let annotationOverlays = AnnotationOverlayController()
+
+    func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {
+        annotationOverlays.reconcile(annotations, in: self)
+    }
+
+    func repositionAnnotationOverlays() {
+        guard !annotationOverlays.isEmpty else { return }
+        annotationOverlays.reposition(in: self)
+    }
+
+    func shiftAnnotationOverlays(by delta: CGPoint) {
+        annotationOverlays.shiftOverlays(by: delta)
+    }
+
+    func removeAllAnnotationOverlays() {
+        annotationOverlays.removeAll()
+        annotationHighlights = []
+    }
     /// Called when typing moved the highlights; the embedder re-anchors them.
     var onHighlightsShifted: (() -> Void)?
     /// A plain click landed on this highlight.

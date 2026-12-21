@@ -53,6 +53,26 @@ final class LayoutBridge {
         return result.isNull ? .zero : result
     }
 
+    /// Union bounding rectangle of `range`, ignoring zero-width blank-line segments
+    /// when non-empty segments exist so indented multi-paragraph spans keep their true `minX`.
+    func highlightBoundingRect(forCharacterRange range: NSRange) -> CGRect {
+        guard let textRange = textRange(for: range) else { return .zero }
+        var nonEmptyUnion = CGRect.null
+        var fallbackUnion = CGRect.null
+        textLayoutManager.enumerateTextSegments(
+            in: textRange, type: .standard, options: []
+        ) { _, rect, _, _ in
+            guard !rect.isNull else { return true }
+            fallbackUnion = fallbackUnion.isNull ? rect : fallbackUnion.union(rect)
+            if rect.width > 0 && rect.height > 0 {
+                nonEmptyUnion = nonEmptyUnion.isNull ? rect : nonEmptyUnion.union(rect)
+            }
+            return true
+        }
+        if !nonEmptyUnion.isNull { return nonEmptyUnion }
+        return fallbackUnion.isNull ? .zero : fallbackUnion
+    }
+
     func characterIndex(
         for point: CGPoint,
         in textContainer: NSTextContainer,

@@ -224,6 +224,7 @@ extension NativeTextView {
         if abs(delta) > 0.5 {
             setFrameOrigin(CGPoint(x: originX, y: frame.origin.y))
             repositionWideTableOverlaysForWidthChange(insetDelta: delta)
+            shiftAnnotationOverlays(by: CGPoint(x: delta, y: 0))
         }
     }
 
@@ -257,6 +258,7 @@ extension NativeTextView {
                     self.restyleWideTableParagraphsForWidthChange()
                 }
                 self.updateWideTableOverlays()
+                self.repositionAnnotationOverlays()
             }
         }
     }

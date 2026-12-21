@@ -148,6 +148,13 @@ final class MarkerBarPresenter {
 
     var isVisible: Bool { target != nil }
 
+    #if os(iOS) || os(visionOS)
+    func bringToFront() {
+        guard isVisible, let host else { return }
+        textView?.bringSubviewToFront(host.view)
+    }
+    #endif
+
     /// Typing hides the bar until the caret moves on its own.
     func textDidChange() {
         typedSinceUpdate = true
