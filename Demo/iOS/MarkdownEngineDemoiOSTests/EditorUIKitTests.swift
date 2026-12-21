@@ -39,17 +39,29 @@ struct EditorUIKitTests {
         }
     }
 
-    private func makeHarness(_ text: String, onDropFiles: FileDropHandler? = nil) async -> Harness {
+    private func makeHarness(
+        _ text: String,
+        controller: MarkdownEditorController? = nil,
+        onDropFiles: FileDropHandler? = nil
+    ) async -> Harness {
         let box = Box(text)
         let binding = Binding(get: { box.text }, set: { box.text = $0 })
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
-        window.rootViewController = UIHostingController(rootView: NativeTextViewWrapper(text: binding, fontSize: 15, onDropFiles: onDropFiles))
+        window.rootViewController = UIHostingController(rootView: NativeTextViewWrapper(
+            text: binding, fontSize: 15, controller: controller, onDropFiles: onDropFiles
+        ))
         window.makeKeyAndVisible()
         let h = Harness(window: window, box: box)
         await h.spin(0.6)
         return h
+    }
+
+    private func isMarkerHidden(_ tv: MarkdownUITextView, at location: Int) -> Bool {
+        let font = tv.textStorage.attribute(.font, at: location, effectiveRange: nil) as? UIFont
+        let kern = tv.textStorage.attribute(.kern, at: location, effectiveRange: nil) as? CGFloat
+        return (font?.pointSize ?? .greatestFiniteMagnitude) <= 0.2 && (kern ?? 0) < 0
     }
 
     private func snapshot(_ h: Harness, _ name: String) {
@@ -140,6 +152,74 @@ struct EditorUIKitTests {
         tv.undoManager?.undo()
         await h.spin()
         #expect(h.box.text == "Before\nAfter")
+    }
+
+    @Test func unfocusedInitialLoadHidesHeadingSyntax() async throws {
+        let h = await makeHarness("# Heading\n\nSome **bold** text")
+        let tv = try #require(h.textView)
+        #expect(tv.isEditable)
+        #expect(!tv.isFirstResponder)
+        #expect(tv.selectedRange == NSRange(location: 0, length: 0))
+        #expect(isMarkerHidden(tv, at: 0))
+    }
+
+    @Test func focusRevealsSyntaxTracksInlineStylesAndBlurCollapsesAtEOF() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeHarness("# Heading\n\nSome **bold** text", controller: controller)
+        let tv = try #require(h.textView)
+        #expect(isMarkerHidden(tv, at: 0))
+        #expect(controller.currentInlineStyles.isEmpty)
+
+        tv.becomeFirstResponder()
+        await h.spin()
+        #expect(!isMarkerHidden(tv, at: 0))
+
+        let boldStart = (tv.string as NSString).range(of: "bold").location
+        tv.selectedRange = NSRange(location: boldStart + 1, length: 0)
+        await h.spin()
+        #expect(isMarkerHidden(tv, at: 0))
+        #expect(!isMarkerHidden(tv, at: boldStart - 2))
+        #expect(controller.currentInlineStyles == [.bold])
+
+        let endDoc = "# Title\n\n**end**"
+        h.box.text = endDoc
+        let coordinator = try #require(tv.delegate as? MarkdownUICoordinator)
+        coordinator.load(endDoc, into: tv)
+        let endBold = (endDoc as NSString).range(of: "**end**").location
+        tv.selectedRange = NSRange(location: endBold + 3, length: 0)
+        await h.spin()
+        #expect(!isMarkerHidden(tv, at: endBold))
+        #expect(controller.currentInlineStyles == [.bold])
+
+        tv.resignFirstResponder()
+        await h.spin()
+        #expect(isMarkerHidden(tv, at: endBold))
+    }
+
+    @Test func tableCellEditingUpdatesCurrentInlineStyles() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeHarness(doc, controller: controller)
+        try #require(h.grid).beginEditing(row: 0, column: 1)
+        await h.spin()
+        let field = try #require(h.field)
+        #expect(controller.currentInlineStyles.isEmpty)
+
+        let selectAll = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
+        field.selectedTextRange = selectAll
+        controller.toggle(.bold)
+        #expect(field.text == "**b**")
+        #expect(controller.currentInlineStyles == [.bold])
+
+        controller.toggle(.italic)
+        #expect(field.text == "***b***")
+        #expect(controller.currentInlineStyles == [.bold, .italic])
+
+        field.text = "`code`"
+        if let inside = field.position(from: field.beginningOfDocument, offset: 2) {
+            field.selectedTextRange = field.textRange(from: inside, to: inside)
+        }
+        field.sendActions(for: .editingChanged)
+        #expect(controller.currentInlineStyles == [.code])
     }
 }
 #endif

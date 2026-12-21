@@ -180,3 +180,160 @@ struct ChecklistTests {
         #expect(p.done == 2 && p.total == 3)
     }
 }
+
+@Suite("Active inline styles")
+struct InlineStyleDetectionTests {
+    private func styles(at location: Int, length: Int = 0, in text: String) -> Set<MarkdownFormatting.InlineStyle> {
+        let selection = NSRange(location: location, length: length)
+        let ast = MarkdownFormatting.inlineStyles(for: selection, in: text)
+        let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
+        let fast = MarkdownFormatting.inlineStyles(for: selection, in: text, tokens: tokens)
+        #expect(ast == fast, "AST \(ast) != token fast path \(fast) for \(text.debugDescription) at \(selection)")
+        return ast
+    }
+
+    @Test func allFiveStylesAndPlainText() {
+        #expect(styles(at: 2, in: "plain text") == [])
+        #expect(styles(at: 3, in: "**bold**") == [.bold])
+        #expect(styles(at: 2, in: "*italic*") == [.italic])
+        #expect(styles(at: 3, in: "__bold__") == [.bold])
+        #expect(styles(at: 2, in: "_italic_") == [.italic])
+        #expect(styles(at: 3, in: "~~strike~~") == [.strikethrough])
+        #expect(styles(at: 3, in: "==mark==") == [.mark])
+        #expect(styles(at: 2, in: "`code`") == [.code])
+    }
+
+    @Test func boldMarkerBoundaries() {
+        let text = "**b**"
+        #expect(styles(at: 0, in: text) == []) // |**b**
+        #expect(styles(at: 1, in: text) == []) // *|*b**
+        #expect(styles(at: 2, in: text) == [.bold]) // **|b**
+        #expect(styles(at: 3, in: text) == [.bold]) // **b|**
+        #expect(styles(at: 4, in: text) == []) // **b*|*
+        #expect(styles(at: 5, in: text) == []) // **b**|
+        #expect(styles(at: 1, in: "***b***") == []) // *|**b***
+        #expect(styles(at: 2, in: "***b***") == []) // **|*b***
+        #expect(styles(at: 5, in: "***b***") == []) // ***b*|*
+        #expect(styles(at: 6, in: "***b***") == []) // ***b**|*
+    }
+
+    @Test func nestedAndCombinedStyles() {
+        #expect(styles(at: 4, in: "***ab***") == [.bold, .italic])
+        #expect(styles(at: 2, in: "**a *b* c**") == [.bold])
+        #expect(styles(at: 5, in: "**a *b* c**") == [.bold, .italic])
+        #expect(styles(at: 5, in: "~~**x**~~") == [.strikethrough, .bold])
+        #expect(styles(at: 5, in: "==**x**==") == [.mark, .bold])
+        #expect(styles(at: 4, in: "**`c`**") == [.bold, .code])
+    }
+
+    @Test func inlineCodeSuppressesInnerMarkupAndIncludesPadding() {
+        #expect(styles(at: 3, in: "`**x**`") == [.code])
+        #expect(styles(at: 3, in: "`****`") == [.code])
+        #expect(styles(at: 1, in: "` x `") == [.code])
+        #expect(styles(at: 4, in: "` x `") == [.code])
+        #expect(styles(at: 1, in: "`` `x` ``") == [])
+        #expect(styles(at: 2, in: "`` `x` ``") == [.code])
+        #expect(styles(at: 7, in: "`` `x` ``") == [.code])
+        #expect(styles(at: 8, in: "`` `x` ``") == [])
+    }
+
+    @Test func headingsListsBlockquotesAndLinks() {
+        #expect(styles(at: 1, in: "# **title**") == [])
+        #expect(styles(at: 5, in: "# **title**") == [.bold])
+        #expect(styles(at: 5, in: "- **item**") == [.bold])
+        #expect(styles(at: 8, in: "- [ ] ~~done~~") == [.strikethrough])
+        #expect(styles(at: 5, in: "> ==note==") == [.mark])
+        #expect(styles(at: 4, in: "[**go**](https://example.com)") == [.bold])
+        #expect(styles(at: 12, in: "[**go**](https://example.com)") == [])
+    }
+
+    @Test func emptyPairsInsideInlineBlocks() {
+        #expect(styles(at: 4, in: "a **** b") == [.bold])
+        #expect(styles(at: 3, in: "a ** b") == [.italic])
+        #expect(styles(at: 3, in: "a `` b") == [.code])
+        #expect(styles(at: 4, in: "a ~~~~ b") == [.strikethrough])
+        #expect(styles(at: 4, in: "a ==== b") == [.mark])
+        #expect(styles(at: 5, in: "a ****** b") == [.bold, .italic])
+        #expect(styles(at: 3, in: "a **** b") == [])
+        #expect(styles(at: 2, in: "****") == []) // thematic break, not empty bold
+        #expect(MarkdownFormatting.inlineStyles(for: NSRange(location: 2, length: 0), inInlineText: "****") == [.bold])
+    }
+
+    @Test func nonEmptySelectionsRequireFullContainment() {
+        let bold = "a **bold** b"
+        #expect(styles(at: 4, length: 4, in: bold) == [.bold])
+        #expect(styles(at: 2, length: 8, in: bold) == [.bold])
+        #expect(styles(at: 2, length: 4, in: bold) == [.bold])
+        #expect(styles(at: 0, length: 6, in: bold) == [])
+        #expect(styles(at: 4, length: 8, in: bold) == [])
+
+        let mixed = "**a *b* c**"
+        #expect(styles(at: 5, length: 1, in: mixed) == [.bold, .italic])
+        #expect(styles(at: 2, length: 5, in: mixed) == [.bold])
+    }
+
+    @Test func opaqueBlocksAndLeavesReturnEmpty() {
+        #expect(styles(at: 6, in: "```\n**x**\n```") == [])
+        #expect(styles(at: 6, in: "```\n****\n```") == [])
+        #expect(styles(at: 6, in: "```\n**x**") == [])
+        #expect(styles(at: 6, in: "```\n****") == [])
+        #expect(styles(at: 5, in: "$$\n**x**\n$$") == [])
+        #expect(styles(at: 4, in: "$a **b** c$") == [])
+        #expect(styles(at: 3, in: "$****$") == [])
+        #expect(styles(at: 4, in: "![**a**](x.png)") == [])
+        #expect(styles(at: 10, in: "---\ntitle: **x**\n---\nbody") == [])
+        #expect(styles(at: 14, in: "| **a** | b |\n|---|---|\n| 1 | 2 |") == [])
+        #expect(styles(at: 10, in: "**hello**\n") == [])
+        #expect(styles(at: 100, in: "**hello**") == [])
+    }
+
+    @Test func inlineTableTextStyles() {
+        #expect(MarkdownFormatting.inlineStyles(for: NSRange(location: 3, length: 0), inInlineText: "**cell**") == [.bold])
+        #expect(MarkdownFormatting.inlineStyles(for: NSRange(location: 2, length: 0), inInlineText: "`c`") == [.code])
+        #expect(MarkdownFormatting.inlineStyles(for: NSRange(location: 1, length: 0), inInlineText: "**") == [.italic])
+        #expect(MarkdownFormatting.inlineStyles(for: NSRange(location: 2, length: 0), inInlineText: "plain") == [])
+    }
+
+    @Test func adjacentSpansEscapesAndNestedEmptyPairs() {
+        // InlineParser follows CommonMark's rule of 3, so `**a****b**` and
+        // `*a**b*` each parse as one enclosing span; `` `a``b` `` skips the
+        // length-2 run and parses as one code span.
+        #expect(styles(at: 4, in: "**a****b**") == [.bold])
+        #expect(styles(at: 3, in: "*a**b*") == [.italic])
+        #expect(styles(at: 3, in: "`a``b`") == [.code])
+        // InlineParser rejects `~~`/`==` followed by a longer run of the same
+        // char, so these parse as plain text and match empty-pair fallback.
+        #expect(styles(at: 5, in: "~~a~~~~b~~") == [.strikethrough])
+        #expect(styles(at: 5, in: "==a====b==") == [.mark])
+        // True marker-boundary cases where touchesMarker suppresses empty pairs.
+        #expect(styles(at: 5, in: "~~a~~ ~~b~~") == [])
+        #expect(styles(at: 5, in: "==a== ==b==") == [])
+        #expect(styles(at: 3, in: "*a**") == [])
+        #expect(styles(at: 5, in: "**a****") == [])
+        #expect(styles(at: 7, in: "***a******b***") == [])
+        #expect(styles(at: 2, in: "\\**") == [])
+        #expect(styles(at: 2, in: "\\``") == [])
+        #expect(styles(at: 9, in: "**hello ** world**") == [.bold, .italic])
+    }
+
+    @Test func linkURLsBlockLatexListsAndMultilineCode() {
+        #expect(styles(at: 29, in: "[text](https://example.com/****)") == [])
+        #expect(styles(at: 27, in: "[go](https://example.com/a**b)") == [])
+        #expect(styles(at: 8, in: "$$x$$ **bold**") == [])
+        #expect(styles(at: 9, in: "$$\nx\n$$ **bold**") == [])
+        #expect(styles(at: 7, in: "$$$$ **bold**") == [])
+        #expect(styles(at: 6, in: "- a `b\n- c` d") == [])
+        #expect(styles(at: 10, in: "- `a\n- **b**`") == [.bold])
+        #expect(styles(at: 6, in: "`foo\nbar\nbaz`") == [.code])
+    }
+
+    @Test func plainProseSkipsTokenProvider() {
+        var calls = 0
+        let result = MarkdownFormatting.inlineStyles(for: NSRange(location: 3, length: 0), in: "plain text line") {
+            calls += 1
+            return []
+        }
+        #expect(result == [])
+        #expect(calls == 0)
+    }
+}

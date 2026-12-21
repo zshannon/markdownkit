@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `MarkdownFormatting.inlineStyles(for:in:)` and
+  `MarkdownEditorController.currentInlineStyles`: report inline styles
+  (`.bold`, `.italic`, `.strikethrough`, `.code`, `.mark`) active at the
+  selection, including empty marker pairs and edited iOS table cells.
 - `MarkdownEditorController`: pass one to `NativeTextViewWrapper(controller:)`
   to address that editor from outside: `insertText(_:actionName:)` replaces
   the selection as one undoable edit, `selectedRange`, `reveal(_:)` (select
@@ -110,6 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checking is enabled.
 
 ### Fixed
+- iOS: keep markdown syntax collapsed when the editor does not have keyboard
+  focus, reveal it on focus, and collapse active markers on blur.
 - macOS: an editor showing the top of its document stays at the top when its
   viewport resizes (a bar appearing above it no longer hides the first lines),
   and `safeAreaInsets` changes after creation are applied.

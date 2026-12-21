@@ -15,6 +15,7 @@
 //  add a row / column, and dragging a column border near the edited
 //  column sets its width (`{cols="…"}` after the table).
 //
+//
 
 import UIKit
 
@@ -269,6 +270,7 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
     @objc private func fieldTextChanged() {
         if let editingCell { positionField(for: editingCell) }
         setNeedsDisplay()
+        textView?.editorController?.refreshBlockStyle()
     }
 
     /// The header fill composited over the page background (the field is opaque).
@@ -355,6 +357,10 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         perform(.newline)
         return false
+    }
+
+    func textFieldDidChangeSelection(_ textField: UITextField) {
+        textView?.editorController?.refreshBlockStyle()
     }
 
     func textFieldDidEndEditing(_ textField: UITextField) {

@@ -21,13 +21,13 @@ import Observation
 public final class MarkdownEditorController {
     #if os(macOS)
     @ObservationIgnored weak var textView: NativeTextView? {
-        didSet { if textView !== oldValue { observeEditing(); attachHighlights() } }
+        didSet { if textView !== oldValue { observeEditing(); attachHighlights(); refreshBlockStyle() } }
     }
     #else
     @ObservationIgnored weak var textView: MarkdownUITextView? {
         didSet {
             textView?.editorController = self
-            if textView !== oldValue { observeEditing(); attachHighlights() }
+            if textView !== oldValue { observeEditing(); attachHighlights(); refreshBlockStyle() }
         }
     }
     #endif
@@ -39,6 +39,9 @@ public final class MarkdownEditorController {
     public var isEditingAnything: Bool { isEditing || tableCell != nil }
     /// The block style of the caret's line, refreshed as the selection moves.
     public private(set) var currentBlockStyle: MarkdownFormatting.BlockStyle = .body
+    /// Inline styles active at the selection (or the edited table cell's
+    /// selection), refreshed as the selection or text changes.
+    public private(set) var currentInlineStyles: Set<MarkdownFormatting.InlineStyle> = []
     /// The selection (UTF-16 range in the markdown source), refreshed as it
     /// moves; observable, unlike `selectedRange` (e.g. a selection word count).
     public private(set) var selection = NSRange(location: 0, length: 0)
@@ -65,12 +68,14 @@ public final class MarkdownEditorController {
     func tableCellDidBeginEditing(_ field: UITextField, row: Int, column: Int) {
         cellField = field
         tableCell = TableCell(row: row, column: column)
+        refreshBlockStyle()
     }
 
     func tableCellDidEndEditing(_ field: UITextField) {
         guard cellField === field else { return }
         cellField = nil
         tableCell = nil
+        refreshBlockStyle()
     }
     #endif
 
@@ -265,6 +270,7 @@ public final class MarkdownEditorController {
         #if os(macOS)
         let names: [(Notification.Name, Bool?)] = [
             (NSText.didBeginEditingNotification, true), (NSText.didEndEditingNotification, false),
+            (NSText.didChangeNotification, nil),
             (NSTextView.didChangeSelectionNotification, nil),
         ]
         #else
@@ -283,14 +289,40 @@ public final class MarkdownEditorController {
         }
     }
 
-    /// Re-reads the caret's block style and the selection (iOS posts no
-    /// selection notification; the coordinator calls this when the selection
-    /// changes).
-    func refreshBlockStyle() {
+    /// Re-reads the caret's block style, inline styles, and the selection (iOS
+    /// posts no selection notification; the coordinator calls this when the
+    /// selection changes).
+    func refreshBlockStyle(tokens: [MarkdownToken]? = nil) {
+        #if os(iOS)
+        if let field = cellField {
+            let text = field.text ?? ""
+            let cellRange: NSRange
+            if let range = field.selectedTextRange {
+                let start = field.offset(from: field.beginningOfDocument, to: range.start)
+                let end = field.offset(from: field.beginningOfDocument, to: range.end)
+                cellRange = NSRange(location: start, length: max(0, end - start))
+            } else {
+                cellRange = NSRange(location: (text as NSString).length, length: 0)
+            }
+            let inlineStyles = MarkdownFormatting.inlineStyles(for: cellRange, inInlineText: text)
+            if inlineStyles != currentInlineStyles { currentInlineStyles = inlineStyles }
+            if currentBlockStyle != .body { currentBlockStyle = .body }
+            return
+        }
+        #endif
         guard let textView, let range = selectedRange else { return }
         if range != selection { selection = range }
-        let style = MarkdownFormatting.blockStyle(at: range.location, in: textView.string)
+        let text = textView.string
+        let style = MarkdownFormatting.blockStyle(at: range.location, in: text)
         if style != currentBlockStyle { currentBlockStyle = style }
+        let inlineStyles = MarkdownFormatting.inlineStyles(for: range, in: text) {
+            #if os(macOS)
+            tokens ?? (textView.delegate as? NativeTextViewCoordinator)?.parsedDocument(for: text).tokens
+            #else
+            tokens ?? (textView.delegate as? MarkdownUICoordinator)?.tokens(for: text, in: textView)
+            #endif
+        }
+        if inlineStyles != currentInlineStyles { currentInlineStyles = inlineStyles }
     }
 
     // MARK: Formatting
