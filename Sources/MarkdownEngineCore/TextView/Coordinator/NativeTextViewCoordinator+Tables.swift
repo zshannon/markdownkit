@@ -37,16 +37,16 @@ extension NativeTextViewCoordinator {
 
     /// Called on every selection change before restyling. Returns true when it
     /// moved focus into a table grid (the caller should stop processing).
-    func routeSelectionThroughTableGrid(_ textView: NSTextView) -> Bool {
+    func routeSelectionThroughTableGrid(_ textView: NSTextView, text: String) -> Bool {
         guard MarkdownStyler.tableGridSupported, configuration.renderingMode == .formatted,
               let native = textView as? NativeTextView else { return false }
         let selection = textView.selectedRange()
-        let table = tableToken(containing: selection.location, in: textView.string)
+        let table = tableToken(containing: selection.location, in: text)
 
         // Leaving the revealed table turns it back into a grid.
         if let revealed = revealedTableLocation, table?.range.location != revealed {
             revealedTableLocation = nil
-            let ns = textView.string as NSString
+            let ns = text as NSString
             if revealed < ns.length {
                 restyleParagraphs([ns.paragraphRange(for: NSRange(location: revealed, length: 0))], in: textView)
             }
@@ -57,7 +57,7 @@ extension NativeTextViewCoordinator {
               table.range.location != revealedTableLocation else { return false }
         // Coming from below → last row, otherwise → first row.
         let fromBelow = (previousCaretLocation ?? 0) > NSMaxRange(table.range)
-        let row = fromBelow ? max(0, (MarkdownTable(source: (textView.string as NSString).substring(with: table.range))?.rowCount ?? 1) - 1) : 0
+        let row = fromBelow ? max(0, (MarkdownTable(source: (text as NSString).substring(with: table.range))?.rowCount ?? 1) - 1) : 0
         return native.focusTableCell(tableLocation: table.range.location, row: row, column: 0)
     }
 }

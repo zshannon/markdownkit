@@ -73,6 +73,14 @@ final class LayoutBridge {
         return fallbackUnion.isNull ? .zero : fallbackUnion
     }
 
+    /// A newly visible anchor can precede its fragment by a layout pass.
+    func annotationBoundingRect(forCharacterRange range: NSRange) -> CGRect {
+        let box = highlightBoundingRect(forCharacterRange: range)
+        guard box == .zero, let textRange = textRange(for: range) else { return box }
+        textLayoutManager.ensureLayout(for: textRange)
+        return highlightBoundingRect(forCharacterRange: range)
+    }
+
     func characterIndex(
         for point: CGPoint,
         in textContainer: NSTextContainer,
@@ -117,11 +125,18 @@ final class LayoutBridge {
         textLayoutManager.textViewportLayoutController.layoutViewport()
     }
 
-    /// Lays the fragments covering `range` out again, which also redraws them.
-    func invalidateLayout(forCharacterRange range: NSRange) {
-        guard let textRange = textRange(for: range) else { return }
-        textLayoutManager.invalidateLayout(for: textRange)
-        textLayoutManager.textViewportLayoutController.layoutViewport()
+    /// Invalidate all affected fragments before asking TextKit for one viewport pass.
+    func invalidateLayout(forCharacterRanges ranges: [NSRange]) {
+        guard !ranges.isEmpty, let length = textContentStorage?.textStorage?.length else { return }
+        let document = NSRange(location: 0, length: length)
+        var invalidated = false
+        for range in ranges {
+            let clipped = NSIntersectionRange(range, document)
+            guard clipped.length > 0, let textRange = textRange(for: clipped) else { continue }
+            textLayoutManager.invalidateLayout(for: textRange)
+            invalidated = true
+        }
+        if invalidated { textLayoutManager.textViewportLayoutController.layoutViewport() }
     }
 
     func removeTemporaryAttribute(_ attrName: NSAttributedString.Key, forCharacterRange range: NSRange) {

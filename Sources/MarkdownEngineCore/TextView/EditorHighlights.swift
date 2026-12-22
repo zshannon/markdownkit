@@ -14,25 +14,23 @@ import UIKit
 #endif
 import Foundation
 
-public struct EditorHighlight: Identifiable {
+public struct EditorHighlight: Hashable, Identifiable {
+    /// Drawn as is, so pick one with some transparency: the text stays readable through it.
+    public var color: PlatformColor
     public let id: String
     /// UTF-16 range in the markdown source.
     public var range: NSRange
-    /// Drawn as is, so pick one with some transparency: the text stays readable through it.
-    public var color: PlatformColor
-
-    public init(id: String, range: NSRange, color: PlatformColor) {
-        self.id = id
-        self.range = range
-        self.color = color
-    }
 }
 
 extension EditorHighlight {
+    public init(id: String, range: NSRange, color: PlatformColor) {
+        self.init(color: color, id: id, range: range)
+    }
+
     /// Where this highlight is after `edit` replaced `oldLength` characters at `edit.location` with
     /// `edit.length` new ones. Typing inside grows it, typing right at either end stays outside it, and
     /// nil means the edit swallowed it.
-    func moved(forEditAt location: Int, oldLength: Int, newLength: Int) -> EditorHighlight? {
+    func moved(forEditAt location: Int, newLength: Int, oldLength: Int) -> EditorHighlight? {
         let delta = newLength - oldLength
         let oldEnd = location + oldLength
         func map(_ p: Int, isStart: Bool) -> Int {
@@ -58,17 +56,27 @@ extension Array where Element == EditorHighlight {
 
     /// Ranges that need redrawing when going from `old` to `self`: whatever was added, removed or changed.
     func changedRanges(from old: [EditorHighlight]) -> [NSRange] {
-        func same(_ a: EditorHighlight, _ b: EditorHighlight) -> Bool {
-            a.id == b.id && a.range == b.range && a.color == b.color
-        }
+        // Count the complete value. IDs can repeat and removing one of two
+        // identical translucent highlights still changes the painted result.
+        var counts: [EditorHighlight: Int] = [:]
+        for highlight in old { counts[highlight, default: 0] += 1 }
         var out: [NSRange] = []
-        for h in self where !old.contains(where: { same($0, h) }) { out.append(h.range) }
-        for h in old where !contains(where: { same($0, h) }) { out.append(h.range) }
+        for highlight in self {
+            if counts[highlight, default: 0] > 0 {
+                counts[highlight, default: 0] -= 1
+            } else {
+                out.append(highlight.range)
+            }
+        }
+        for highlight in old where counts[highlight, default: 0] > 0 {
+            counts[highlight, default: 0] -= 1
+            out.append(highlight.range)
+        }
         return out
     }
 
-    func moved(forEditAt location: Int, oldLength: Int, newLength: Int) -> [EditorHighlight] {
-        compactMap { $0.moved(forEditAt: location, oldLength: oldLength, newLength: newLength) }
+    func moved(forEditAt location: Int, newLength: Int, oldLength: Int) -> [EditorHighlight] {
+        compactMap { $0.moved(forEditAt: location, newLength: newLength, oldLength: oldLength) }
     }
 }
 
@@ -77,8 +85,8 @@ extension Array where Element == EditorHighlight {
 final class HighlightTracker: NSObject {
     /// (location, replaced length, new length) of each character edit.
     var onEdit: ((Int, Int, Int) -> Void)?
-    private weak var storage: NSTextStorage?
     private var snapshot: NSString = ""
+    private weak var storage: NSTextStorage?
 
     func track(_ newStorage: NSTextStorage?) {
         guard newStorage !== storage else { return }
@@ -92,13 +100,13 @@ final class HighlightTracker: NSObject {
     }
 
     @objc private func didProcess(_ note: Notification) {
-        guard let s = note.object as? NSTextStorage, s.editedMask.contains(.editedCharacters) else { return }
+        guard let onEdit, let s = note.object as? NSTextStorage, s.editedMask.contains(.editedCharacters) else { return }
         let new = NSString(string: s.string)
         defer { snapshot = new }
         let edited = s.editedRange
         let oldRegion = edited.length - s.changeInLength
         guard oldRegion >= 0, edited.location + oldRegion <= snapshot.length, NSMaxRange(edited) <= new.length else {
-            onEdit?(0, snapshot.length, new.length)   // can't tell what changed: treat it as a full replace
+            onEdit(0, snapshot.length, new.length)   // can't tell what changed: treat it as a full replace
             return
         }
         var prefix = 0
@@ -109,7 +117,7 @@ final class HighlightTracker: NSObject {
               snapshot.character(at: edited.location + oldRegion - 1 - suffix) == new.character(at: NSMaxRange(edited) - 1 - suffix) { suffix += 1 }
         let old = oldRegion - prefix - suffix, added = edited.length - prefix - suffix
         guard old > 0 || added > 0 else { return }
-        onEdit?(edited.location + prefix, old, added)
+        onEdit(edited.location + prefix, old, added)
     }
 
     deinit { NotificationCenter.default.removeObserver(self) }

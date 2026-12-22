@@ -32,9 +32,9 @@ final class AnnotationOverlayController {
     }
 
     private struct HighlightSignature: Equatable {
+        let color: Color
         let key: AnnotationKey
         let range: NSRange
-        let color: Color
     }
 
     #if os(macOS)
@@ -119,19 +119,13 @@ final class AnnotationOverlayController {
         let keys = resolveKeys(annotations)
 
         var newSignatures: [HighlightSignature] = []
-        var newHighlights: [EditorHighlight] = []
         var activeViewKeys: Set<AnnotationKey> = []
 
         for (annotation, key) in zip(annotations, keys) {
             guard let clamped = annotation.clampedNSRange(documentLength: docLength) else {
                 continue
             }
-            newSignatures.append(HighlightSignature(key: key, range: clamped, color: annotation.highlight))
-            newHighlights.append(EditorHighlight(
-                id: key.highlightId,
-                range: clamped,
-                color: .mdVerbatim(annotation.highlight)
-            ))
+            newSignatures.append(HighlightSignature(color: annotation.highlight, key: key, range: clamped))
 
             guard let content = annotation.content else { continue }
             activeViewKeys.insert(key)
@@ -145,6 +139,7 @@ final class AnnotationOverlayController {
                 }
             } else {
                 let host = makeHostingController(rootView: content)
+                host.view.isHidden = true
                 hostView.addSubview(host.view)
                 entries[key] = HostedEntry(alignment: annotation.alignment, host: host, range: clamped)
             }
@@ -152,7 +147,9 @@ final class AnnotationOverlayController {
 
         if newSignatures != lastHighlightSignatures {
             lastHighlightSignatures = newSignatures
-            applyHighlights(newHighlights)
+            applyHighlights(newSignatures.map {
+                EditorHighlight(color: .mdVerbatim($0.color), id: $0.key.highlightId, range: $0.range)
+            })
         }
 
         for key in Array(entries.keys) where !activeViewKeys.contains(key) {
@@ -168,65 +165,11 @@ final class AnnotationOverlayController {
         let hostView: NSView = (textView.superview as? NativeTextViewContainer) ?? textView
         reconcile(
             annotations,
-            docLength: (textView.string as NSString).length,
+            docLength: textView.textStorage?.length ?? 0,
             hostView: hostView,
             applyHighlights: { textView.annotationHighlights = $0 },
-            reposition: { reposition(in: textView) }
+            reposition: { textView.scheduleAnnotationOverlayReposition() }
         )
-    }
-
-    func reposition(in textView: NativeTextView) {
-        guard !entries.isEmpty, let bridge = textView.layoutBridge else { return }
-        let hostView: NSView = (textView.superview as? NativeTextViewContainer) ?? textView
-        let offsetInHost = hostView === textView ? CGPoint.zero : textView.frame.origin
-        let containerOrigin = textView.textContainerOrigin
-        let isRTL = textView.userInterfaceLayoutDirection == .rightToLeft
-        let docLength = (textView.string as NSString).length
-        let tlm = textView.textLayoutManager
-        let tcs = tlm?.textContentManager as? NSTextContentStorage
-
-        for entry in entries.values {
-            if entry.host.view.superview !== hostView {
-                hostView.addSubview(entry.host.view)
-            }
-            guard let clamped = MarkdownAnnotation.clampedNSRange(
-                lowerBound: entry.range.location,
-                upperBound: NSMaxRange(entry.range),
-                documentLength: docLength
-            ) else {
-                entry.host.view.isHidden = true
-                continue
-            }
-            var box = bridge.highlightBoundingRect(forCharacterRange: clamped)
-            if box == .zero,
-               let tlm,
-               let tcs,
-               let locStart = tcs.location(tcs.documentRange.location, offsetBy: clamped.location),
-               let locEnd = tcs.location(locStart, offsetBy: clamped.length),
-               let textRange = NSTextRange(location: locStart, end: locEnd) {
-                tlm.ensureLayout(for: textRange)
-                box = bridge.highlightBoundingRect(forCharacterRange: clamped)
-            }
-            guard box != .zero else {
-                entry.host.view.isHidden = true
-                continue
-            }
-            let highlightRect = box.offsetBy(
-                dx: offsetInHost.x + containerOrigin.x,
-                dy: offsetInHost.y + containerOrigin.y
-            )
-            let measured = entry.host.sizeThatFits(in: highlightRect.size)
-            let frame = MarkdownAnnotation.alignedFrame(
-                for: measured,
-                in: highlightRect,
-                alignment: entry.alignment,
-                isRightToLeft: isRTL
-            )
-            entry.host.view.isHidden = false
-            if Self.frameDiffers(entry.host.view.frame, frame) {
-                entry.host.view.frame = frame
-            }
-        }
     }
 
     func shiftOverlays(by delta: CGPoint) {
@@ -250,24 +193,46 @@ final class AnnotationOverlayController {
         )
     }
 
-    func reposition(in textView: MarkdownUITextView, forceAll: Bool = true) {
+    #endif
+
+    func reposition(forceAll: Bool = true, in textView: PlatformEditorTextView) {
         guard !entries.isEmpty, let bridge = textView.layoutBridge else { return }
-        let docLength = textView.textStorage.length
+        let docLength = textView.mdTextStorage?.length ?? 0
+        #if os(macOS)
+        let hostView: NSView = (textView.superview as? NativeTextViewContainer) ?? textView
+        let offset = hostView === textView ? CGPoint.zero : textView.frame.origin
+        let origin = CGPoint(x: offset.x + textView.textContainerOrigin.x, y: offset.y + textView.textContainerOrigin.y)
+        let isRTL = textView.userInterfaceLayoutDirection == .rightToLeft
+        #else
+        let origin = CGPoint(x: textView.textContainerInset.left, y: textView.textContainerInset.top)
         let isRTL = textView.effectiveUserInterfaceLayoutDirection == .rightToLeft
+        #endif
 
         let visibleCharRange: ClosedRange<Int>? = {
+            #if os(macOS)
+            let viewport = textView.visibleRect
+            guard docLength > 2000, viewport.height > 1 else { return nil }
+            let x = textView.textContainerOrigin.x + 8
+            let first = textView.characterIndexForInsertion(at: CGPoint(x: x, y: viewport.minY))
+            let last = textView.characterIndexForInsertion(at: CGPoint(x: x, y: viewport.maxY))
+            guard first != NSNotFound, last != NSNotFound else { return nil }
+            #else
             guard docLength > 2000, textView.bounds.height > 1,
                   let top = textView.closestPosition(to: CGPoint(x: textView.textContainerInset.left + 8, y: textView.contentOffset.y)),
                   let bottom = textView.closestPosition(to: CGPoint(x: textView.textContainerInset.left + 8, y: textView.contentOffset.y + textView.bounds.height))
             else { return nil }
             let first = textView.offset(from: textView.beginningOfDocument, to: top)
             let last = textView.offset(from: textView.beginningOfDocument, to: bottom)
+            #endif
             let low = min(first, last) - 500
             let high = max(first, last) + 500
             return low...high
         }()
 
         for entry in entries.values {
+            #if os(macOS)
+            if entry.host.view.superview !== hostView { hostView.addSubview(entry.host.view) }
+            #endif
             guard let clamped = MarkdownAnnotation.clampedNSRange(
                 lowerBound: entry.range.location,
                 upperBound: NSMaxRange(entry.range),
@@ -288,16 +253,13 @@ final class AnnotationOverlayController {
             if !forceAll && !wasDeferred {
                 continue
             }
-            let box = bridge.highlightBoundingRect(forCharacterRange: clamped)
+            let box = bridge.annotationBoundingRect(forCharacterRange: clamped)
             guard box != .zero else {
                 entry.isDeferredOffscreen = true
                 entry.host.view.isHidden = true
                 continue
             }
-            let highlightRect = box.offsetBy(
-                dx: textView.textContainerInset.left,
-                dy: textView.textContainerInset.top
-            )
+            let highlightRect = box.offsetBy(dx: origin.x, dy: origin.y)
             let measured = entry.host.sizeThatFits(in: highlightRect.size)
             let frame = MarkdownAnnotation.alignedFrame(
                 for: measured,
@@ -312,6 +274,7 @@ final class AnnotationOverlayController {
         }
     }
 
+    #if !os(macOS)
     func containsOverlay(at pointInTextView: CGPoint, in textView: MarkdownUITextView) -> Bool {
         for entry in entries.values {
             guard let view = entry.host.view,

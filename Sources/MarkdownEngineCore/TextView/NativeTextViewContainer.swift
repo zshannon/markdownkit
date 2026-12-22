@@ -20,10 +20,6 @@
 import AppKit
 
 final class NativeTextViewContainer: NSView {
-    /// The body. Sizes its OWN height (content + overscroll); the container only moves
-    /// it below the header band and sizes itself to the sum.
-    weak var textView: NativeTextView?
-
     /// Reserved header band height (mirrors the clip's resolved height). Sole driver of
     /// the vertical stack: the text view sits at `y = headerHeight`.
     var headerHeight: CGFloat = 0 {
@@ -41,22 +37,26 @@ final class NativeTextViewContainer: NSView {
                 textView.applyManagedFrameSize(width: textView.frame.width)
             }
             restack(propagateWidth: false)
+            if let textView, textView.annotationOverlays.hasDeferredOffscreenEntries {
+                textView.scheduleAnnotationOverlayReposition(forceAll: false)
+            }
         }
     }
-
-    private var isRestacking = false
-
     /// Flipped (top-left origin) to match `NSTextView`, so `y = headerHeight` means
     /// "below the header" and the text view's local space is a pure translation of the
     /// container's. A non-flipped container would invert the stack and break every
     /// `convert(_:to:)`-based coordinate path.
     override var isFlipped: Bool { true }
-
     /// Real scrollable height = header band + the text view's real content (no
     /// min-viewport inflation), so the scroll view can't scroll past actual content.
     var scrollableContentHeight: CGFloat {
         headerHeight + (textView?.scrollableContentHeight ?? 0)
     }
+    /// The body. Sizes its OWN height (content + overscroll); the container only moves
+    /// it below the header band and sizes itself to the sum.
+    weak var textView: NativeTextView?
+
+    private var isRestacking = false
 
     /// Single layout method. Moves the text view below the header (ORIGIN only — never
     /// `setFrameSize`, so the text view's self-measure isn't re-triggered) and sizes the

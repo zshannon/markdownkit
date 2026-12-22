@@ -15,21 +15,21 @@ import AppKit
 
 extension NativeTextViewCoordinator {
     func updateCodeBlockSelection(textView: NSTextView, tokens: [MarkdownToken]? = nil) {
-        guard let textContainer = textView.textContainer else {
-            onCodeBlockSelectionChange?([])
-            return
-        }
-
         if let tokens = tokens {
             cachedCodeBlockTokens = tokens.enumerated()
                 .filter { $0.element.kind == .codeBlock }
                 .map { (index: $0.offset, token: $0.element) }
-        } else if cachedCodeBlockTokens.isEmpty {
-            onCodeBlockSelectionChange?([])
+        }
+        guard !isRebuildingDocument, let onCodeBlockSelectionChange else { return }
+        guard !cachedCodeBlockTokens.isEmpty, let textContainer = textView.textContainer else {
+            guard lastCodeBlockSelections != [] else { return }
+            lastCodeBlockSelections = []
+            onCodeBlockSelectionChange([])
             return
         }
 
-        let nsText = textView.string as NSString
+        let fullText = textView.string
+        let nsText = fullText as NSString
         let scrollOffset = textView.enclosingScrollView?.contentView.bounds.origin ?? .zero
 
         // One-shot full-document layout per document; fixes stale Y from TextKit 2's lazy layout without per-update cost.
@@ -52,14 +52,16 @@ extension NativeTextViewCoordinator {
             boundingRect.size.width = textContainer.containerSize.width
 
             return CodeBlockSelection(
+                code: nsText.substring(with: token.contentRange),
                 id: originalIndex,
-                rect: boundingRect,
-                language: MarkdownTokenizer.extractLanguage(from: token, in: textView.string),
-                code: nsText.substring(with: token.contentRange)
+                language: MarkdownTokenizer.extractLanguage(from: token, in: fullText),
+                rect: boundingRect
             )
         }
 
-        onCodeBlockSelectionChange?(selections)
+        guard selections != lastCodeBlockSelections else { return }
+        lastCodeBlockSelections = selections
+        onCodeBlockSelectionChange(selections)
     }
 }
 

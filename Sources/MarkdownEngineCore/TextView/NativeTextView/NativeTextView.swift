@@ -18,35 +18,92 @@ import AppKit
 import UniformTypeIdentifiers
 
 final class NativeTextView: NSTextView {
-    // MARK: Frame & overscroll state
-    var baseContentHeight: CGFloat = 0
     var activeBottomOverscroll: CGFloat = 0
-    var isApplyingManagedFrameSize = false
-    /// Set on switch/resize to force full-layout height measurement until the cascade settles.
-    var pendingFullLayoutMeasure = false
-    /// Coalesces wide-table overlay updates to once per runloop (resize fires many per frame).
-    var pendingWideTableOverlayUpdate = false
-    var suppressAutoRevealOnce: Bool = false
-
-    // MARK: Configuration
+    var annotationHighlights: [EditorHighlight] = [] {
+        didSet {
+            mdHighlights = highlights + annotationHighlights
+            invalidateHighlightLayout(annotationHighlights.changedRanges(from: oldValue))
+        }
+    }
+    let annotationOverlays = AnnotationOverlayController()
+    var baseContentHeight: CGFloat = 0
+    var baseFont: PlatformFont = PlatformFont.systemFont(ofSize: PlatformFont.systemFontSize) {
+        didSet {
+            if baseFont != oldValue { needsFullLayoutOnClamp = true }
+        }
+    }
+    var caretIndicatorObservation: NSKeyValueObservation?
     var configuration: MarkdownEditorConfiguration = .default {
         didSet {
+            if configuration.renderingMode != oldValue.renderingMode
+                || configuration.appearanceRevision != oldValue.appearanceRevision {
+                needsFullLayoutOnClamp = true
+            }
             overscrollPercent = configuration.overscroll.percent
             maxOverscrollPoints = configuration.overscroll.maxPoints
             minOverscrollPoints = configuration.overscroll.minPoints
         }
     }
-    var overscrollPercent: CGFloat = MarkdownEditorConfiguration.default.overscroll.percent
+    var dragStartMouseScreenLoc: CGPoint?
+    weak var editorController: MarkdownEditorController?
+    var highlightConfig = MarkdownHighlightConfig() {
+        didSet {
+            guard highlightConfig != oldValue else { return }
+            invalidateHighlightLayout(mdHighlights.map(\.range))
+        }
+    }
+    lazy var highlightTracker: HighlightTracker = {
+        let tracker = HighlightTracker()
+        tracker.onEdit = { [weak self] location, old, new in
+            guard let self, !self.highlights.isEmpty else { return }
+            self.shiftingHighlights = true
+            defer { self.shiftingHighlights = false }
+            self.highlights = self.highlights.moved(forEditAt: location, newLength: new, oldLength: old)
+            self.onHighlightsShifted?()
+        }
+        return tracker
+    }()
+    var highlights: [EditorHighlight] = [] {
+        didSet {
+            highlightTracker.track(highlights.isEmpty ? nil : textStorage)
+            mdHighlights = highlights + annotationHighlights
+            invalidateHighlightLayout(highlights.changedRanges(from: oldValue))
+        }
+    }
+    var isApplyingCaretShift: Bool = false
+    var isApplyingManagedFrameSize = false
+    weak var layoutBridge: LayoutBridge?
+    lazy var markerBar: MarkerBarPresenter = {
+        let presenter = MarkerBarPresenter()
+        presenter.textView = self
+        return presenter
+    }()
     var maxOverscrollPoints: CGFloat = MarkdownEditorConfiguration.default.overscroll.maxPoints
     var minOverscrollPoints: CGFloat = MarkdownEditorConfiguration.default.overscroll.minPoints
-
-    // MARK: Editor wiring
-    weak var editorController: MarkdownEditorController?
-    var onPasteImage: ((NSPasteboard) -> String?)?
+    /// A partial measurement can underestimate the last fragment after an edit.
+    var needsFullLayoutOnClamp = true
+    weak var observedCaretIndicator: NSView?
     /// Embedder hook for files dropped onto the editor; see `+FileDrop.swift`.
     var onDropFiles: FileDropHandler?
-    weak var layoutBridge: LayoutBridge?
-    var baseFont: PlatformFont = PlatformFont.systemFont(ofSize: PlatformFont.systemFontSize)
+    /// A plain click landed on this highlight.
+    var onHighlightClick: ((String) -> Void)?
+    /// Called when typing moved the highlights; the embedder re-anchors them.
+    var onHighlightsShifted: (() -> Void)?
+    var onPasteImage: ((NSPasteboard) -> String?)?
+    var overscrollPercent: CGFloat = MarkdownEditorConfiguration.default.overscroll.percent
+    /// Cell to start editing once the table at `tableLocation` is re-rendered
+    /// (after a grid edit replaced its source). See `NativeTextView+Tables.swift`.
+    var pendingTableFocus: TableCellFocus?
+    /// Coalesces wide-table overlay updates to once per runloop (resize fires many per frame).
+    var pendingWideTableOverlayUpdate = false
+    /// Click-through ghost-text label shown while the document is empty;
+    /// managed by `NativeTextView+Placeholder.swift`.
+    weak var placeholderView: PlaceholderLabelView?
+    /// Extra items for the context menu when text is selected (the host's "Highlight").
+    var selectionMenu: (() -> [EditorMenuEntry])?
+    var suppressAutoRevealOnce: Bool = false
+    /// Persisted horizontal scroll offset per wide table; survives restyles.
+    var tableHorizontalScrollOffsets: [Int: CGFloat] = [:]
     /// Extra bottom inset reserved for the built-in macOS toolbar overlay.
     var toolbarBottomInset: CGFloat = 0 {
         didSet {
@@ -54,39 +111,43 @@ final class NativeTextView: NSTextView {
             applyBottomContentInset(on: scrollView)
         }
     }
+    /// Live NSScrollView per wide table; keyed by source-ID hash.
+    var wideTableOverlays: [Int: WideTableOverlay] = [:]
 
-    // MARK: Highlights (see `EditorHighlights.swift`)
-    var highlights: [EditorHighlight] = [] {
-        didSet {
-            highlightTracker.track(highlights.isEmpty ? nil : textStorage)
-            for range in highlights.changedRanges(from: oldValue) {
-                layoutBridge?.invalidateLayout(forCharacterRange: NSIntersectionRange(range, NSRange(location: 0, length: (string as NSString).length)))
+    private(set) var mdHighlights: [EditorHighlight] = []
+
+    private var needsAnnotationReposition = false
+    private var pendingAnnotationOverlayUpdate = false
+    private var shiftingHighlights = false
+
+    private func invalidateHighlightLayout(_ ranges: [NSRange]) {
+        guard !ranges.isEmpty else { return }
+        // TextKit cannot lay out the viewport from inside didProcessEditing.
+        if shiftingHighlights {
+            DispatchQueue.main.async { [weak self] in
+                self?.layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
             }
+        } else {
+            layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
         }
     }
-    var annotationHighlights: [EditorHighlight] = [] {
-        didSet {
-            let length = (string as NSString).length
-            for range in annotationHighlights.changedRanges(from: oldValue) {
-                layoutBridge?.invalidateLayout(forCharacterRange: NSIntersectionRange(range, NSRange(location: 0, length: length)))
-            }
-        }
-    }
-    var highlightConfig = MarkdownHighlightConfig() {
-        didSet {
-            guard highlightConfig != oldValue else { return }
-            let length = (string as NSString).length
-            for highlight in mdHighlights {
-                let clipped = NSIntersectionRange(highlight.range, NSRange(location: 0, length: length))
-                guard clipped.length > 0 else { continue }
-                layoutBridge?.invalidateLayout(forCharacterRange: clipped)
-            }
-        }
-    }
-    let annotationOverlays = AnnotationOverlayController()
 
     func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {
         annotationOverlays.reconcile(annotations, in: self)
+    }
+
+    func scheduleAnnotationOverlayReposition(forceAll: Bool = true) {
+        guard !annotationOverlays.isEmpty else { return }
+        needsAnnotationReposition = needsAnnotationReposition || forceAll
+        guard !pendingAnnotationOverlayUpdate else { return }
+        pendingAnnotationOverlayUpdate = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            let forceAll = self.needsAnnotationReposition
+            self.needsAnnotationReposition = false
+            self.pendingAnnotationOverlayUpdate = false
+            self.annotationOverlays.reposition(forceAll: forceAll, in: self)
+        }
     }
 
     func repositionAnnotationOverlays() {
@@ -102,51 +163,6 @@ final class NativeTextView: NSTextView {
         annotationOverlays.removeAll()
         annotationHighlights = []
     }
-    /// Called when typing moved the highlights; the embedder re-anchors them.
-    var onHighlightsShifted: (() -> Void)?
-    /// A plain click landed on this highlight.
-    var onHighlightClick: ((String) -> Void)?
-    /// Extra items for the context menu when text is selected (the host's "Highlight").
-    var selectionMenu: (() -> [EditorMenuEntry])?
-    lazy var highlightTracker: HighlightTracker = {
-        let tracker = HighlightTracker()
-        tracker.onEdit = { [weak self] location, old, new in
-            guard let self, !self.highlights.isEmpty else { return }
-            let moved = self.highlights.moved(forEditAt: location, oldLength: old, newLength: new)
-            self.highlights = moved
-            self.onHighlightsShifted?()
-        }
-        return tracker
-    }()
-
-    // MARK: Caret-workaround state
-    var caretIndicatorObservation: NSKeyValueObservation?
-    weak var observedCaretIndicator: NSView?
-    var isApplyingCaretShift: Bool = false
-
-    // MARK: Drag-select state
-    var dragStartMouseScreenLoc: CGPoint?
-
-    // MARK: Image / link bar (see `MarkerBar.swift`)
-    lazy var markerBar: MarkerBarPresenter = {
-        let presenter = MarkerBarPresenter()
-        presenter.textView = self
-        return presenter
-    }()
-
-    // MARK: Placeholder state
-    /// Click-through ghost-text label shown while the document is empty;
-    /// managed by `NativeTextView+Placeholder.swift`.
-    weak var placeholderView: PlaceholderLabelView?
-
-    // MARK: Wide-table overlay state
-    /// Live NSScrollView per wide table; keyed by source-ID hash.
-    var wideTableOverlays: [Int: WideTableOverlay] = [:]
-    /// Persisted horizontal scroll offset per wide table; survives restyles.
-    var tableHorizontalScrollOffsets: [Int: CGFloat] = [:]
-    /// Cell to start editing once the table at `tableLocation` is re-rendered
-    /// (after a grid edit replaced its source). See `NativeTextView+Tables.swift`.
-    var pendingTableFocus: TableCellFocus?
 
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()

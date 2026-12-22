@@ -12,45 +12,95 @@
 import UIKit
 
 final class MarkdownUITextView: UITextView {
-    var configuration: MarkdownEditorConfiguration = .default
+    var annotationHighlights: [EditorHighlight] = [] {
+        didSet {
+            mdHighlights = highlights + annotationHighlights
+            invalidateHighlightLayout(annotationHighlights.changedRanges(from: oldValue))
+        }
+    }
+    let annotationOverlays = AnnotationOverlayController()
     var baseFont: PlatformFont = .preferredFont(forTextStyle: .body)
-    var layoutBridge: LayoutBridge?
-    /// Embedder hook for files dropped onto the editor; see `+FileDrop.swift`.
-    var onDropFiles: FileDropHandler?
-    /// Embedder hook for pasted images; see `+Paste.swift`.
-    var onPasteImage: ((UIPasteboard) -> String?)?
+    override var bounds: CGRect {
+        willSet { noteWidthChange(to: newValue.width) }
+    }
+    var configuration: MarkdownEditorConfiguration = .default
     /// Told when the selection moves (formatting bar state).
     weak var editorController: MarkdownEditorController?
-
-    /// Strongly held: NSTextLayoutManager.delegate is weak.
-    private(set) var layoutDelegate = MarkdownLayoutManagerDelegate()
-
-    // Table grid state; see `MarkdownUITextView+Tables.swift`.
-    var tableOverlays: [Int: TableOverlayUIView] = [:]
+    override var frame: CGRect {
+        willSet { noteWidthChange(to: newValue.width) }
+    }
+    var highlightConfig = MarkdownHighlightConfig() {
+        didSet {
+            guard highlightConfig != oldValue else { return }
+            invalidateHighlightLayout(mdHighlights.map(\.range))
+        }
+    }
+    lazy var highlightTracker: HighlightTracker = {
+        let tracker = HighlightTracker()
+        tracker.onEdit = { [weak self] location, old, new in
+            guard let self, !self.highlights.isEmpty else { return }
+            self.shiftingHighlights = true
+            defer { self.shiftingHighlights = false }
+            self.highlights = self.highlights.moved(forEditAt: location, newLength: new, oldLength: old)
+            self.onHighlightsShifted?()
+        }
+        return tracker
+    }()
+    var highlights: [EditorHighlight] = [] {
+        didSet {
+            highlightTracker.track(highlights.isEmpty ? nil : textStorage)
+            mdHighlights = highlights + annotationHighlights
+            invalidateHighlightLayout(highlights.changedRanges(from: oldValue))
+        }
+    }
+    var layoutBridge: LayoutBridge?
     /// The image / link bar; see `MarkerBar.swift`.
     lazy var markerBar: MarkerBarPresenter = {
         let presenter = MarkerBarPresenter()
         presenter.textView = self
         return presenter
     }()
-    var pendingTableOverlayUpdate = false
+    /// Embedder hook for files dropped onto the editor; see `+FileDrop.swift`.
+    var onDropFiles: FileDropHandler?
+    var onHighlightClick: ((String) -> Void)?
+    var onHighlightsShifted: (() -> Void)?
+    /// Embedder hook for pasted images; see `+Paste.swift`.
+    var onPasteImage: ((UIPasteboard) -> String?)?
     var pendingTableFocus: TableCellFocus?
+    var pendingTableOverlayUpdate = false
+    /// Extra items for the edit menu when text is selected (the host's "Highlight").
+    var selectionMenu: (() -> [EditorMenuEntry])?
+    // Table grid state; see `MarkdownUITextView+Tables.swift`.
+    var tableOverlays: [Int: TableOverlayUIView] = [:]
+
     private(set) lazy var keyboardKeeper: UITextField = {
         let field = UITextField(frame: .zero)
         field.isHidden = true
         return field
     }()
-    private var lastLayoutWidth: CGFloat = 0
+    /// Strongly held: NSTextLayoutManager.delegate is weak.
+    private(set) var layoutDelegate = MarkdownLayoutManagerDelegate()
+    private(set) var mdHighlights: [EditorHighlight] = []
+
     /// The character at the top of the screen when the width started to change (the outline closing,
     /// a sidebar, rotation); the text rewraps, and the view is put back on it.
     private var anchorBeforeResize: Int?
-
-    override var bounds: CGRect {
-        willSet { noteWidthChange(to: newValue.width) }
-    }
-    override var frame: CGRect {
-        willSet { noteWidthChange(to: newValue.width) }
-    }
+    private lazy var checkboxTap: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleCheckboxTap(_:)))
+        tap.delegate = self
+        return tap
+    }()
+    private lazy var highlightTap: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleHighlightTap(_:)))
+        tap.delegate = self
+        tap.cancelsTouchesInView = false
+        return tap
+    }()
+    private var lastAnnotationLayoutWidth: CGFloat = 0
+    private var lastLayoutWidth: CGFloat = 0
+    private var needsAnnotationReposition = false
+    private var pendingAnnotationOverlayUpdate = false
+    private var shiftingHighlights = false
 
     private func noteWidthChange(to width: CGFloat) {
         guard anchorBeforeResize == nil, lastLayoutWidth > 0, abs(width - bounds.width) > 0.5,
@@ -73,46 +123,17 @@ final class MarkdownUITextView: UITextView {
         setContentOffset(CGPoint(x: 0, y: min(max(top, -adjustedContentInset.top), maxY)), animated: false)
     }
 
-    // MARK: Highlights (see `EditorHighlights.swift`)
-    var highlights: [EditorHighlight] = [] {
-        didSet {
-            highlightTracker.track(highlights.isEmpty ? nil : textStorage)
-            let changed = highlights.changedRanges(from: oldValue)
-            // Typing shifts them from inside `didProcessEditing`, where invalidating makes TextKit 2 lay
-            // out the viewport and raise an exception (a crash when typing next to a highlight).
-            if shiftingHighlights {
-                DispatchQueue.main.async { [weak self] in self?.invalidateHighlightLayout(changed) }
-            } else {
-                invalidateHighlightLayout(changed)
+    private func invalidateHighlightLayout(_ ranges: [NSRange]) {
+        guard !ranges.isEmpty else { return }
+        // TextKit cannot lay out the viewport from inside didProcessEditing.
+        if shiftingHighlights {
+            DispatchQueue.main.async { [weak self] in
+                self?.layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
             }
+        } else {
+            layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
         }
     }
-    var annotationHighlights: [EditorHighlight] = [] {
-        didSet {
-            let changed = annotationHighlights.changedRanges(from: oldValue)
-            if shiftingHighlights {
-                DispatchQueue.main.async { [weak self] in self?.invalidateHighlightLayout(changed) }
-            } else {
-                invalidateHighlightLayout(changed)
-            }
-        }
-    }
-    var highlightConfig = MarkdownHighlightConfig() {
-        didSet {
-            guard highlightConfig != oldValue else { return }
-            let ranges = mdHighlights.map(\.range)
-            guard !ranges.isEmpty else { return }
-            if shiftingHighlights {
-                DispatchQueue.main.async { [weak self] in self?.invalidateHighlightLayout(ranges) }
-            } else {
-                invalidateHighlightLayout(ranges)
-            }
-        }
-    }
-    let annotationOverlays = AnnotationOverlayController()
-    private var lastAnnotationLayoutWidth: CGFloat = 0
-    private var needsAnnotationReposition = false
-    private var pendingAnnotationOverlayUpdate = false
 
     func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {
         annotationOverlays.reconcile(annotations, in: self)
@@ -140,36 +161,8 @@ final class MarkdownUITextView: UITextView {
     func repositionAnnotationOverlays(forceAll: Bool = true) {
         guard !annotationOverlays.isEmpty else { return }
         needsAnnotationReposition = false
-        annotationOverlays.reposition(in: self, forceAll: forceAll)
+        annotationOverlays.reposition(forceAll: forceAll, in: self)
     }
-    private var shiftingHighlights = false
-    private func invalidateHighlightLayout(_ ranges: [NSRange]) {
-        for range in ranges {
-            layoutBridge?.invalidateLayout(forCharacterRange: NSIntersectionRange(range, NSRange(location: 0, length: textStorage.length)))
-        }
-    }
-    var onHighlightsShifted: (() -> Void)?
-    var onHighlightClick: ((String) -> Void)?
-    /// Extra items for the edit menu when text is selected (the host's "Highlight").
-    var selectionMenu: (() -> [EditorMenuEntry])?
-    lazy var highlightTracker: HighlightTracker = {
-        let tracker = HighlightTracker()
-        tracker.onEdit = { [weak self] location, old, new in
-            guard let self, !self.highlights.isEmpty else { return }
-            self.shiftingHighlights = true
-            self.highlights = self.highlights.moved(forEditAt: location, oldLength: old, newLength: new)
-            self.shiftingHighlights = false
-            self.onHighlightsShifted?()
-        }
-        return tracker
-    }()
-
-    private lazy var highlightTap: UITapGestureRecognizer = {
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleHighlightTap(_:)))
-        tap.delegate = self
-        tap.cancelsTouchesInView = false
-        return tap
-    }()
 
     private func highlight(at point: CGPoint) -> EditorHighlight? {
         guard !highlights.isEmpty, let position = closestPosition(to: point) else { return nil }
@@ -234,22 +227,12 @@ final class MarkdownUITextView: UITextView {
         }
     }
 
-    // MARK: Appearance
-
     private func appearanceChanged() {
         if let name = configuration.services.syntaxHighlighter.appearanceDidChangeNotification {
             NotificationCenter.default.post(name: name, object: self)
         }
         (delegate as? MarkdownUICoordinator)?.rebuildAll(self)
     }
-
-    // MARK: Task checkboxes
-
-    private lazy var checkboxTap: UITapGestureRecognizer = {
-        let tap = UITapGestureRecognizer(target: self, action: #selector(handleCheckboxTap(_:)))
-        tap.delegate = self
-        return tap
-    }()
 
     /// Range of the `[ ]` / `[x]` under `point` (view coordinates), if any.
     private func checkboxRange(at point: CGPoint) -> (range: NSRange, checked: Bool)? {
@@ -311,9 +294,8 @@ extension MarkdownUITextView: UIGestureRecognizerDelegate {
 extension MarkdownUITextView: MarkdownLayoutHost {
     var mdBackingScale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
     var mdFont: PlatformFont? { font }
-    var mdSelectedRanges: [NSRange] { [selectedRange] }
     var mdHighlightConfig: MarkdownHighlightConfig { highlightConfig }
-    var mdHighlights: [EditorHighlight] { highlights + annotationHighlights }
+    var mdSelectedRanges: [NSRange] { [selectedRange] }
 
     func ensureVisibleLayout() {
         textLayoutManager?.textViewportLayoutController.layoutViewport()

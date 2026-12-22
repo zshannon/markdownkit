@@ -13,6 +13,11 @@
 import AppKit
 
 extension NativeTextView {
+    /// Fixed reading-column width = wrap width + horizontal insets on both sides.
+    var readingColumnWidth: CGFloat {
+        (configuration.readingWidth ?? 0) + configuration.textInsets.horizontal * 2
+    }
+
     /// Real content height including overscroll, excluding the click-below-text inflation.
     var scrollableContentHeight: CGFloat {
         max(ceil(baseContentHeight + activeBottomOverscroll), 0)
@@ -32,33 +37,35 @@ extension NativeTextView {
 
     func recalcOverscroll(
         for scrollView: NSScrollView,
-        targetWidth: CGFloat? = nil,
-        debugTag: String = "?"
+        forceFullLayout: Bool = true,
+        targetWidth: CGFloat? = nil
     ) {
-        scrollView.contentInsets.bottom = configuration.safeAreaInsets.bottom + max(0, toolbarBottomInset)
+        let desiredBottom = configuration.safeAreaInsets.bottom + max(0, toolbarBottomInset)
+        if abs(scrollView.contentInsets.bottom - desiredBottom) > 0.5 {
+            scrollView.contentInsets.bottom = desiredBottom
+        }
 
-        let lineHeight = layoutBridgeDefaultLineHeight(for: self.baseFont, using: layoutBridge)
-        // File switch/resize forces full layout until height settles; typing stays O(edit).
-        if debugTag == "?" { pendingFullLayoutMeasure = true }
-        let measured = measuredBaseContentHeight(
-            minimumHeight: lineHeight,
-            forceFullLayout: pendingFullLayoutMeasure
-        )
+        let lineHeight = layoutBridgeDefaultLineHeight(for: baseFont, using: layoutBridge)
+        let measured = measuredBaseContentHeight(forceFullLayout: forceFullLayout, minimumHeight: lineHeight)
         let visibleHeight = scrollView.contentView.bounds.height
         let resolvedOverscroll = resolvedOverscroll(
             baseContentHeight: measured,
-            visibleHeight: visibleHeight,
-            lineHeight: lineHeight
+            lineHeight: lineHeight,
+            visibleHeight: visibleHeight
         )
 
         let baseHeightChanged = abs(measured - baseContentHeight) > 0.5
         let overscrollChanged = abs(resolvedOverscroll - activeBottomOverscroll) > 0.5
-        // Height settled → stop forcing full layout (until the next switch/resize).
-        if !(baseHeightChanged || overscrollChanged) { pendingFullLayoutMeasure = false }
-        guard baseHeightChanged || overscrollChanged else { return }
-        baseContentHeight = measured
-        activeBottomOverscroll = resolvedOverscroll
-        applyManagedFrameSize(width: targetWidth ?? frame.size.width)
+        // Only a completed document measurement confirms the bottom. An unchanged
+        // estimate cannot confirm it, and a changed estimate invalidates it.
+        if baseHeightChanged || overscrollChanged {
+            baseContentHeight = measured
+            activeBottomOverscroll = resolvedOverscroll
+            needsFullLayoutOnClamp = !forceFullLayout
+            applyManagedFrameSize(width: targetWidth ?? frame.size.width)
+        } else if forceFullLayout {
+            needsFullLayoutOnClamp = false
+        }
     }
 
     /// Re-run the policy with the CURRENT base content height — no TextKit
@@ -67,10 +74,11 @@ extension NativeTextView {
         let lineHeight = layoutBridgeDefaultLineHeight(for: self.baseFont, using: layoutBridge)
         let resolved = resolvedOverscroll(
             baseContentHeight: baseContentHeight,
-            visibleHeight: scrollView.contentView.bounds.height,
-            lineHeight: lineHeight
+            lineHeight: lineHeight,
+            visibleHeight: scrollView.contentView.bounds.height
         )
         guard abs(resolved - activeBottomOverscroll) > 0.5 else { return }
+        needsFullLayoutOnClamp = true
         activeBottomOverscroll = resolved
         applyManagedFrameSize(width: frame.size.width)
     }
@@ -79,8 +87,8 @@ extension NativeTextView {
     /// without it, a short text under an expanded band gets no slack.
     private func resolvedOverscroll(
         baseContentHeight: CGFloat,
-        visibleHeight: CGFloat,
-        lineHeight: CGFloat
+        lineHeight: CGFloat,
+        visibleHeight: CGFloat
     ) -> CGFloat {
         let headerHeight = (superview as? NativeTextViewContainer)?.headerHeight ?? 0
         let policy = BottomOverscrollPolicy(
@@ -98,7 +106,7 @@ extension NativeTextView {
         )
     }
 
-    func measuredBaseContentHeight(minimumHeight: CGFloat, forceFullLayout: Bool = false) -> CGFloat {
+    func measuredBaseContentHeight(forceFullLayout: Bool, minimumHeight: CGFloat) -> CGFloat {
         let minimumContentHeight = ceil(max(minimumHeight, 0) + (textContainerInset.height * 2))
         guard let textLayoutManager else { return minimumContentHeight }
 
@@ -191,11 +199,6 @@ extension NativeTextView {
         return max(ceil(rawHeight + (textContainerInset.height * 2)), minimumContentHeight)
     }
 
-    /// Fixed reading-column width = wrap width + horizontal insets on both sides.
-    var readingColumnWidth: CGFloat {
-        (configuration.readingWidth ?? 0) + configuration.textInsets.horizontal * 2
-    }
-
     func applyManagedFrameSize(width: CGFloat) {
         let contentHeight = max(ceil(baseContentHeight + activeBottomOverscroll), 0)
         // The container stacks a header band ABOVE this text view, so the text view only
@@ -254,13 +257,13 @@ extension NativeTextView {
 
         let widthChanged = abs(newSize.width - frame.size.width) > 0.5
         if widthChanged {
-            pendingFullLayoutMeasure = true   // re-wrap → re-measure height against a full layout
+            needsFullLayoutOnClamp = true
             isApplyingManagedFrameSize = true
             super.setFrameSize(CGSize(width: newSize.width, height: frame.size.height))
             isApplyingManagedFrameSize = false
         }
 
-        recalcOverscroll(for: scrollView, targetWidth: newSize.width, debugTag: "setFrameSize")
+        recalcOverscroll(for: scrollView, forceFullLayout: widthChanged, targetWidth: newSize.width)
 
         // Width change → only wide-table paragraphs need restyling (their kern bakes in displayWidth).
         if widthChanged {
@@ -270,7 +273,7 @@ extension NativeTextView {
                     self.restyleWideTableParagraphsForWidthChange()
                 }
                 self.updateWideTableOverlays()
-                self.repositionAnnotationOverlays()
+                self.scheduleAnnotationOverlayReposition()
             }
         }
     }
@@ -389,17 +392,8 @@ extension NativeTextView {
         (scrollView as? ClampedScrollView)?.clampToInsets()
     }
 
-    /// Force TextKit 2 to lay out all fragments within the current visible rect.
     func ensureVisibleLayout() {
-        guard let tlm = textLayoutManager else { return }
-        let visTop = visibleRect.minY
-        let visBot = visibleRect.maxY
-        tlm.enumerateTextLayoutFragments(from: tlm.documentRange.location, options: [.ensuresLayout]) { fragment in
-            let fr = fragment.layoutFragmentFrame
-            if fr.maxY < visTop { return true }
-            if fr.minY > visBot { return false }
-            return true
-        }
+        textLayoutManager?.textViewportLayoutController.layoutViewport()
     }
 }
 

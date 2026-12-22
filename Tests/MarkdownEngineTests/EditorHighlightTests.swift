@@ -8,33 +8,44 @@ import AppKit
 @Suite("Editor highlights")
 struct EditorHighlightMovementTests {
     private func h(_ loc: Int, _ len: Int) -> EditorHighlight {
-        EditorHighlight(id: "a", range: NSRange(location: loc, length: len), color: .yellow)
+        EditorHighlight(color: .yellow, id: "a", range: NSRange(location: loc, length: len))
+    }
+
+    @Test func diffMatchesCompleteValuesIncludingDuplicateIDs() {
+        let original = (0..<600).map { h($0 * 2, 1) }
+        var next = original
+        next[1].color = .blue
+        next[400].range.location += 1
+        next.append(original[0])
+        #expect(next.changedRanges(from: original).map(\.location) == [2, 801, 0, 2, 800])
+        #expect(original.changedRanges(from: next).map(\.location) == [2, 800, 0, 2, 801])
+        #expect(original.changedRanges(from: original.reversed()).isEmpty)
     }
 
     @Test func insertBeforeShifts() {
-        #expect(h(10, 5).moved(forEditAt: 2, oldLength: 0, newLength: 3)?.range == NSRange(location: 13, length: 5))
+        #expect(h(10, 5).moved(forEditAt: 2, newLength: 3, oldLength: 0)?.range == NSRange(location: 13, length: 5))
     }
 
     @Test func insertAfterLeavesAlone() {
-        #expect(h(10, 5).moved(forEditAt: 20, oldLength: 0, newLength: 3)?.range == NSRange(location: 10, length: 5))
+        #expect(h(10, 5).moved(forEditAt: 20, newLength: 3, oldLength: 0)?.range == NSRange(location: 10, length: 5))
     }
 
     @Test func typingInsideGrows() {
-        #expect(h(10, 5).moved(forEditAt: 12, oldLength: 0, newLength: 2)?.range == NSRange(location: 10, length: 7))
+        #expect(h(10, 5).moved(forEditAt: 12, newLength: 2, oldLength: 0)?.range == NSRange(location: 10, length: 7))
     }
 
     @Test func typingAtEitherEdgeStaysOutside() {
-        #expect(h(10, 5).moved(forEditAt: 15, oldLength: 0, newLength: 2)?.range == NSRange(location: 10, length: 5))
-        #expect(h(10, 5).moved(forEditAt: 10, oldLength: 0, newLength: 2)?.range == NSRange(location: 12, length: 5))
+        #expect(h(10, 5).moved(forEditAt: 15, newLength: 2, oldLength: 0)?.range == NSRange(location: 10, length: 5))
+        #expect(h(10, 5).moved(forEditAt: 10, newLength: 2, oldLength: 0)?.range == NSRange(location: 12, length: 5))
     }
 
     @Test func deletingInsideShrinksAndDeletingAllRemoves() {
-        #expect(h(10, 5).moved(forEditAt: 11, oldLength: 2, newLength: 0)?.range == NSRange(location: 10, length: 3))
-        #expect(h(10, 5).moved(forEditAt: 8, oldLength: 10, newLength: 0) == nil)
+        #expect(h(10, 5).moved(forEditAt: 11, newLength: 0, oldLength: 2)?.range == NSRange(location: 10, length: 3))
+        #expect(h(10, 5).moved(forEditAt: 8, newLength: 0, oldLength: 10) == nil)
     }
 
     @Test func deletingTheStartKeepsTheRest() {
-        #expect(h(10, 5).moved(forEditAt: 8, oldLength: 4, newLength: 0)?.range == NSRange(location: 8, length: 3))
+        #expect(h(10, 5).moved(forEditAt: 8, newLength: 0, oldLength: 4)?.range == NSRange(location: 8, length: 3))
     }
 }
 
@@ -57,8 +68,9 @@ struct EditorHighlightDrawingTests {
         let layoutDelegate = MarkdownLayoutManagerDelegate()
         let tlm = try #require(textView.textLayoutManager)
         tlm.delegate = layoutDelegate
-        textView.layoutBridge = LayoutBridge(tlm)
-        defer { withExtendedLifetime(layoutDelegate) {} }
+        let bridge = LayoutBridge(tlm)
+        textView.layoutBridge = bridge
+        defer { withExtendedLifetime((bridge, layoutDelegate)) {} }
         textView.string = "Plain words here and a marked passage that wraps."
         textView.recalcOverscroll(for: scrollView)
         tlm.ensureLayout(for: tlm.documentRange)
@@ -77,7 +89,7 @@ struct EditorHighlightDrawingTests {
         }
         #expect(try magentaPixels() == 0)
         let range = (textView.string as NSString).range(of: "marked passage")
-        textView.highlights = [EditorHighlight(id: "h", range: range, color: NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1))]
+        textView.highlights = [EditorHighlight(color: NSColor(srgbRed: 1, green: 0, blue: 1, alpha: 1), id: "h", range: range)]
         #expect(try magentaPixels() > 200)
         textView.highlights = []
         #expect(try magentaPixels() == 0)
@@ -87,11 +99,74 @@ struct EditorHighlightDrawingTests {
 @MainActor
 @Suite("Editor highlights follow typing")
 struct EditorHighlightTrackingTests {
+    private final class ViewportCounter: NSObject, NSTextViewportLayoutControllerDelegate {
+        var passes = 0
+
+        func viewportBounds(for controller: NSTextViewportLayoutController) -> CGRect {
+            CGRect(x: 0, y: 0, width: 400, height: 200)
+        }
+
+        func textViewportLayoutController(
+            _ controller: NSTextViewportLayoutController,
+            configureRenderingSurfaceFor fragment: NSTextLayoutFragment
+        ) {}
+
+        func textViewportLayoutControllerWillLayout(_ controller: NSTextViewportLayoutController) {
+            passes += 1
+        }
+    }
+
+    @Test func oneViewportPassPerBatchAndNoneInsideStorageEditing() async throws {
+        let view = NativeTextView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        view.string = String(repeating: "abc ", count: 600)
+        // An independent viewport isolates bridge requests from NSTextView's own
+        // automatic response to editing the live storage.
+        let content = NSTextContentStorage()
+        content.textStorage = NSTextStorage(string: view.string)
+        let manager = NSTextLayoutManager()
+        content.addTextLayoutManager(manager)
+        manager.textContainer = NSTextContainer(size: view.frame.size)
+        let counter = ViewportCounter()
+        manager.textViewportLayoutController.delegate = counter
+        let bridge = LayoutBridge(manager)
+        view.layoutBridge = bridge
+        defer { withExtendedLifetime((bridge, content)) {} }
+
+        let batch = (0..<600).map {
+            EditorHighlight(color: .yellow, id: String($0), range: NSRange(location: 4 * $0, length: 2))
+        }
+        view.highlights = batch
+        #expect(counter.passes == 1)
+        view.highlights = batch
+        #expect(counter.passes == 1)
+        view.annotationHighlights = batch
+        #expect(counter.passes == 2)
+        #expect(view.mdHighlights.count == 1200)
+        view.highlightConfig = MarkdownHighlightConfig(padding: 3)
+        #expect(counter.passes == 3)
+        bridge.invalidateLayout(forCharacterRanges: [NSRange(location: 5000, length: 2)])
+        #expect(counter.passes == 3)
+
+        view.onHighlightsShifted = { [weak view] in
+            view?.highlights[0].color = .blue
+            #expect(counter.passes == 3)
+        }
+        let storage = try #require(view.textStorage)
+        storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
+        #expect(view.highlights.first?.range.location == 1)
+        #expect(counter.passes == 3)
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+        #expect(view.highlights.first?.color == .blue)
+        #expect(counter.passes == 5)
+    }
+
     @Test func highlightsStayOnTheirTextWhileTyping() {
         let textView = NativeTextView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
         textView.string = "alpha beta gamma"
         let range = (textView.string as NSString).range(of: "beta")
-        textView.highlights = [EditorHighlight(id: "h", range: range, color: .yellow)]
+        textView.highlights = [EditorHighlight(color: .yellow, id: "h", range: range)]
         var shifts = 0
         textView.onHighlightsShifted = { shifts += 1 }
 

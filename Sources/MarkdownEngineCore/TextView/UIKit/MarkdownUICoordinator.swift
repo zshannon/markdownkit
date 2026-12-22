@@ -26,6 +26,10 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
     /// Start of the table shown as raw markdown ("Edit as Markdown"); nil
     /// while every table is a grid.
     var revealedTableLocation: Int?
+    /// Character-edit generation of the text view's storage: token-cache hits
+    /// in O(1) instead of an O(doc) string compare per call (several per
+    /// keystroke). (Adapted from swift-markdown-engine #96.)
+    let storageEdits = TextStorageEditCounter()
     @Binding var text: String
 
     private var activeTokenIndices: Set<Int> = []
@@ -36,10 +40,6 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
     private var pendingPreEditActiveTokenIndices: Set<Int>?
     private var previousBacktickCount = 0
     private var previousCaretLocation: Int?
-    /// Character-edit generation of the text view's storage: token-cache hits
-    /// in O(1) instead of an O(doc) string compare per call (several per
-    /// keystroke). (Adapted from swift-markdown-engine #96.)
-    private let storageEdits = TextStorageEditCounter()
     private var tableRevealPolicy: MarkdownDetection.TableRevealPolicy {
         configuration.renderingMode == .formatted ? .only(revealedTableLocation) : .caret
     }
@@ -89,7 +89,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
     func load(_ text: String, deferControllerUpdates: Bool = false, into tv: MarkdownUITextView) {
         isProgrammaticEdit = true
         defer { isProgrammaticEdit = false }
-        if tv.text != text {
+        if !(tv.string as NSString).isEqual(to: text) {
             tv.removeAllTableOverlays(commitPendingEdits: false, deferControllerUpdates: deferControllerUpdates)
             tv.text = text
             tv.selectedRange = NSRange(location: 0, length: 0)
@@ -163,7 +163,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
 
     // MARK: Scoped restyle
 
-    private func restyle(_ tv: MarkdownUITextView, paragraphs: [NSRange], tokens: [MarkdownToken], activeCaret: Bool? = nil) {
+    private func restyle(_ tv: MarkdownUITextView, activeCaret: Bool? = nil, paragraphs: [NSRange], tokens: [MarkdownToken]) {
         let active = activeCaret ?? hasActiveCaret(tv)
         lastStyledActiveCaret = active
         let (baseFont, paragraphStyle) = baseFontAndStyle(tv)
@@ -182,7 +182,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         tv.scheduleAnnotationOverlayReposition()
     }
 
-    private func paragraphs(of tokens: [MarkdownToken], indices: Set<Int>, in ns: NSString) -> [NSRange] {
+    private func paragraphs(in ns: NSString, indices: Set<Int>, of tokens: [MarkdownToken]) -> [NSRange] {
         var result: [NSRange] = []
         for idx in indices where idx >= 0 && idx < tokens.count {
             let token = tokens[idx]
@@ -216,7 +216,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
     /// keystroke widened the restyle to the whole document in formula- or
     /// table-rich notes. An edit in a table's source also refreshes the tables
     /// whose formulas may read it. (Ported from swift-markdown-engine #96.)
-    private func overlayParagraphs(_ tokens: [MarkdownToken], touching edited: NSRange, in ns: NSString) -> [NSRange] {
+    private func overlayParagraphs(_ tokens: [MarkdownToken], in ns: NSString, touching edited: NSRange) -> [NSRange] {
         var result: [NSRange] = []
         for token in tokens where [.inlineLatex, .blockLatex, .imageLink, .table].contains(token.kind)
             && (NSIntersectionRange(token.range, edited).length > 0 || NSLocationInRange(edited.location, token.range)) {
@@ -315,7 +315,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         defer { previousBacktickCount = backticks }
         if backticks != previousBacktickCount {
             // Fence opened/closed: everything after it may have changed meaning.
-            restyle(tv, paragraphs: [NSRange(location: 0, length: ns.length)], tokens: tokens, activeCaret: active)
+            restyle(tv, activeCaret: active, paragraphs: [NSRange(location: 0, length: ns.length)], tokens: tokens)
             previousCaretLocation = active ? caret.location : nil
             tv.editorController?.refreshBlockStyle(tokens: tokens)
             return
@@ -331,9 +331,9 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         if NSMaxRange(current) < ns.length {
             candidates.append(ns.paragraphRange(for: NSRange(location: NSMaxRange(current), length: 0)))
         }
-        candidates += overlayParagraphs(tokens, touching: edited, in: ns)
-        candidates += paragraphs(of: tokens, indices: activeTokenIndices.union(preEdit), in: ns)
-        restyle(tv, paragraphs: candidates, tokens: tokens, activeCaret: active)
+        candidates += overlayParagraphs(tokens, in: ns, touching: edited)
+        candidates += paragraphs(in: ns, indices: activeTokenIndices.union(preEdit), of: tokens)
+        restyle(tv, activeCaret: active, paragraphs: candidates, tokens: tokens)
         previousCaretLocation = active ? caret.location : nil
         tv.editorController?.refreshBlockStyle(tokens: tokens)
     }
@@ -342,7 +342,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         guard let tv = textView as? MarkdownUITextView, !isProgrammaticEdit, tv.markedTextRange == nil else { return }
         let active = tv.isEditable
         guard active != lastStyledActiveCaret else { return }
-        refreshFocusStyling(in: tv, active: active)
+        refreshFocusStyling(active: active, in: tv)
     }
 
     public func textViewDidEndEditing(_ textView: UITextView) {
@@ -361,10 +361,10 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         } else {
             extraRanges = []
         }
-        refreshFocusStyling(in: tv, active: false, extraRanges: extraRanges)
+        refreshFocusStyling(active: false, extraRanges: extraRanges, in: tv)
     }
 
-    private func refreshFocusStyling(in tv: MarkdownUITextView, active: Bool, extraRanges: [NSRange] = []) {
+    private func refreshFocusStyling(active: Bool, extraRanges: [NSRange] = [], in tv: MarkdownUITextView) {
         guard active || lastStyledActiveCaret || !activeTokenIndices.isEmpty || !extraRanges.isEmpty else {
             previousCaretLocation = nil
             return
@@ -384,9 +384,9 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         for range in extraRanges {
             candidates += paragraphs(in: ns, intersecting: range)
         }
-        candidates += paragraphs(of: tokens, indices: activeTokenIndices.union(previous), in: ns)
+        candidates += paragraphs(in: ns, indices: activeTokenIndices.union(previous), of: tokens)
         previousCaretLocation = active ? sel.location : nil
-        restyle(tv, paragraphs: candidates, tokens: tokens, activeCaret: active)
+        restyle(tv, activeCaret: active, paragraphs: candidates, tokens: tokens)
     }
 
     public func textViewDidChangeSelection(_ textView: UITextView) {
@@ -430,8 +430,8 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
 
         var candidates = [caretParagraph]
         if let prevParagraph { candidates.append(prevParagraph) }
-        candidates += paragraphs(of: tokens, indices: activeTokenIndices.union(previous), in: ns)
-        restyle(tv, paragraphs: candidates, tokens: tokens, activeCaret: active)
+        candidates += paragraphs(in: ns, indices: activeTokenIndices.union(previous), of: tokens)
+        restyle(tv, activeCaret: active, paragraphs: candidates, tokens: tokens)
     }
 
     // MARK: Tables

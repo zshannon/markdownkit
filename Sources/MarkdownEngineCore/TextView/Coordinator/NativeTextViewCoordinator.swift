@@ -39,6 +39,13 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
             subscribeToAppearanceNotification()
         }
     }
+    var currentSpellCheckingPolicy: SpellCheckingPolicy {
+        SpellCheckingPolicy(
+            continuousSpellChecking: userPrefersContinuousSpellChecking,
+            grammarChecking: userPrefersGrammarChecking,
+            automaticSpellingCorrection: userPrefersAutomaticSpellingCorrection
+        )
+    }
     /// One-shot guard so `updateCodeBlockSelection` only forces a full-document layout once per document.
     var didEnsureLayoutForCurrentDocument: Bool = false
     var didInitialFormatting: Bool = false
@@ -57,6 +64,7 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     /// the `didEnsureLayoutForCurrentDocument` suppression pattern.
     var isRebuildingDocument = false
     var isWritingToolsActive: Bool = false
+    var lastCodeBlockSelections: [CodeBlockSelection]?
     /// Last `ImageProvider.fingerprint()` value we've reflected in
     /// the textView's attributes. We cache it here because embedders that
     /// MUTATE the same provider over time (async URL fetches, etc.) would
@@ -69,7 +77,15 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     var layoutDelegate: MarkdownLayoutManagerDelegate?
     /// Drag-select suppressed a restyle; replayed on the next non-drag selection change.
     var needsRestyleAfterDrag = false
-    var onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)?
+    var onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)? {
+        get { codeBlockSelectionHandler }
+        set {
+            // A direct assignment installs a new subscriber, even when replacing one.
+            codeBlockSelectionHandler = newValue
+            lastCodeBlockSelections = nil
+            if newValue != nil, let textView { updateCodeBlockSelection(textView: textView) }
+        }
+    }
     var onLinkClick: ((String) -> Void)?
     /// Fires after the user toggles a spell/grammar/auto-correction menu item.
     /// Embedders persist the returned policy (e.g. to `UserDefaults`) and feed
@@ -110,16 +126,10 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     var wtUndoneDuringSession: Bool = false
 
     private var busObservers: [NSObjectProtocol] = []
+    private var codeBlockSelectionHandler: (([CodeBlockSelection]) -> Void)?
     private var registeredAppearanceObserverName: Notification.Name?
+    private var scrollViewObservers: [NSObjectProtocol] = []
     private var undoObservers: [NSObjectProtocol] = []
-
-    var currentSpellCheckingPolicy: SpellCheckingPolicy {
-        SpellCheckingPolicy(
-            continuousSpellChecking: userPrefersContinuousSpellChecking,
-            grammarChecking: userPrefersGrammarChecking,
-            automaticSpellingCorrection: userPrefersAutomaticSpellingCorrection
-        )
-    }
 
     /// Called from ``NativeTextView`` toggle overrides after `super` flips the
     /// underlying property. Snapshots the text view's state, refreshes the
@@ -136,10 +146,10 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     }
 
     struct ParsedDocument {
-        let tokens: [MarkdownToken]
+        let blockLatexTokens: [MarkdownToken]
         let codeTokens: [MarkdownToken]
         let latexTokens: [MarkdownToken]
-        let blockLatexTokens: [MarkdownToken]
+        let tokens: [MarkdownToken]
     }
 
     init(text: Binding<String>,
@@ -239,6 +249,16 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
         }
     }
 
+    /// SwiftUI recreates closures on ordinary updates. Only a newly attached
+    /// subscriber needs a replay. A rebuild delivers after the new layout settles.
+    func updateCodeBlockSelectionHandler(_ handler: (([CodeBlockSelection]) -> Void)?, replay: Bool = true) {
+        if handler == nil || (replay && codeBlockSelectionHandler == nil) {
+            onCodeBlockSelectionChange = handler
+        } else {
+            codeBlockSelectionHandler = handler
+        }
+    }
+
     func updateTextBinding(_ binding: Binding<String>) {
         _text = binding
     }
@@ -277,7 +297,13 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
         }
     }
 
+    func setScrollViewObservers(_ observers: [NSObjectProtocol]) {
+        scrollViewObservers.forEach(NotificationCenter.default.removeObserver(_:))
+        scrollViewObservers = observers
+    }
+
     deinit {
+        setScrollViewObservers([])
         undoObservers.forEach(NotificationCenter.default.removeObserver(_:))
         NotificationCenter.default.removeObserver(self)
         busObservers.forEach(NotificationCenter.default.removeObserver(_:))

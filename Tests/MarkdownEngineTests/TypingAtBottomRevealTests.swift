@@ -20,7 +20,7 @@ final class RevealDelegate: NSObject, NSTextViewDelegate {
 
     func textDidChange(_ notification: Notification) {
         guard let tv = notification.object as? NativeTextView, let sv = tv.enclosingScrollView else { return }
-        tv.recalcOverscroll(for: sv, debugTag: "textDidChange")
+        tv.recalcOverscroll(for: sv, forceFullLayout: false)
         (sv as? ClampedScrollView)?.clampToInsets()
         tv.revealInsertionPointAfterEdit()
     }

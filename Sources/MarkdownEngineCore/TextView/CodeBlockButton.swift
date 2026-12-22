@@ -15,22 +15,21 @@ import SwiftUI
 /// Delivered to embedders through
 /// ``NativeTextViewWrapper/onCodeBlockSelectionChange`` so they can overlay
 /// a copy button (see ``CodeBlockButton``) at the right place.
-public struct CodeBlockSelection: Identifiable, Sendable {
-    /// Index of the source token, stable for as long as the block exists.
-    public let id: Int
-    /// Frame of the rendered code block in the text view's coordinate space.
-    public let rect: CGRect
-    /// Language tag declared after the opening fence (`` ```swift ``).
-    public let language: String?
+public struct CodeBlockSelection: Equatable, Identifiable, Sendable {
     /// Plain text content of the block, suitable for putting on the
     /// pasteboard.
     public let code: String
+    /// Index of the source token, stable for as long as the block exists.
+    public let id: Int
+    /// Language tag declared after the opening fence (`` ```swift ``).
+    public let language: String?
+    /// Frame of the rendered code block in the text view's coordinate space.
+    public let rect: CGRect
+}
 
+extension CodeBlockSelection {
     public init(id: Int, rect: CGRect, language: String?, code: String) {
-        self.id = id
-        self.rect = rect
-        self.language = language
-        self.code = code
+        self.init(code: code, id: id, language: language, rect: rect)
     }
 }
 

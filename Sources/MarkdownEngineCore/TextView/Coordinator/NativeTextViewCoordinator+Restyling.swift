@@ -26,6 +26,8 @@ extension NativeTextViewCoordinator {
         // redundant styling on a 346k note); the necessary side effects are replayed
         // once at the end of this method. (Ported from swift-markdown-engine #107.)
         isRebuildingDocument = true
+        lastCodeBlockSelections = nil
+        (textView as? NativeTextView)?.needsFullLayoutOnClamp = true
         defer { isRebuildingDocument = false }
         // Storage is raw Markdown, shown as-is.
         let displayText = text
@@ -145,11 +147,10 @@ extension NativeTextViewCoordinator {
         // bold/italic selection state for the loaded caret. Also seed the selection
         // bookkeeping the next real selection change diffs against, so it starts
         // from the loaded document instead of the previous one's stale caret.
-        // (The code-block overlay refresh is scheduled by the wrapper after the
-        // rebuild.) Active Writing Tools skips it, as the handler itself would.
+        // Active Writing Tools skips it, as the handler itself would.
         if !isWritingToolsActive {
             let finalSelection = textView.selectedRange()
-            updateSelectionStates(textView)
+            updateSelectionStates(in: nsDisplay, range: finalSelection)
             updateAutocorrectSettings(
                 textView,
                 caretLocation: finalSelection.location,
@@ -161,12 +162,14 @@ extension NativeTextViewCoordinator {
             previousCaretLocation = finalSelection.location
         }
 
-        // Reconcile wide-table overlays after layout settles.
+        // All rebuild paths, including rendering mode changes, need fresh geometry.
         if let nativeTextView = textView as? NativeTextView {
-            DispatchQueue.main.async { [weak nativeTextView] in
-                nativeTextView?.updateWideTableOverlays()
-                nativeTextView?.repositionAnnotationOverlays()
+            DispatchQueue.main.async { [weak self, weak nativeTextView] in
+                guard let nativeTextView else { return }
+                nativeTextView.updateWideTableOverlays()
+                self?.updateCodeBlockSelection(textView: nativeTextView)
             }
+            nativeTextView.scheduleAnnotationOverlayReposition()
         }
     }
 
@@ -200,6 +203,7 @@ extension NativeTextViewCoordinator {
             configuration: configuration
         )
 
+        (textView as? NativeTextView)?.needsFullLayoutOnClamp = true
         TextStylingService.restyle(
             textView: textView,
             layoutBridge: layoutBridge,
@@ -215,8 +219,8 @@ extension NativeTextViewCoordinator {
         if let nativeTextView = textView as? NativeTextView {
             DispatchQueue.main.async { [weak nativeTextView] in
                 nativeTextView?.updateWideTableOverlays()
-                nativeTextView?.repositionAnnotationOverlays()
             }
+            nativeTextView.scheduleAnnotationOverlayReposition()
         }
     }
 
@@ -251,22 +255,22 @@ extension NativeTextViewCoordinator {
 
         for token in tokens {
             switch token.kind {
+            case .blockLatex:
+                blockLatexTokens.append(token)
             case .codeBlock, .inlineCode:
                 codeTokens.append(token)
             case .inlineLatex:
                 latexTokens.append(token)
-            case .blockLatex:
-                blockLatexTokens.append(token)
             default:
                 break
             }
         }
 
         let parsed = ParsedDocument(
-            tokens: tokens,
+            blockLatexTokens: blockLatexTokens,
             codeTokens: codeTokens,
             latexTokens: latexTokens,
-            blockLatexTokens: blockLatexTokens
+            tokens: tokens
         )
         cachedParsedText = text
         cachedParsedLength = length
@@ -304,10 +308,10 @@ extension NativeTextViewCoordinator {
     }
 
     func tokenRestyleParagraphs(
-        in text: NSString,
-        tokens: [MarkdownToken],
         currentActiveTokenIndices: Set<Int>,
-        previousActiveTokenIndices: Set<Int>
+        in text: NSString,
+        previousActiveTokenIndices: Set<Int>,
+        tokens: [MarkdownToken]
     ) -> [NSRange] {
         var paragraphs: [NSRange] = []
         let indicesToStyle = currentActiveTokenIndices.union(previousActiveTokenIndices)
