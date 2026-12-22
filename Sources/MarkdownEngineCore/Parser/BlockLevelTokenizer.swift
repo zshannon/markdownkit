@@ -3,7 +3,7 @@
 //  MarkdownEngine
 //
 //  Builds the block-level MarkdownTokens (heading, blockquote, fenced code,
-//  table, block LaTeX) directly from already-classified block substrings —
+//  table, block LaTeX, directives) directly from already-classified block substrings —
 //  replacing the legacy `parseTokens` regexes. Inline tokens come from the AST
 //  (`InlineParser` → `InlineASTAdapter`); this only covers block-level kinds.
 //
@@ -50,6 +50,8 @@ enum BlockLevelTokenizer {
         case .table:       return table(in: sub)
         case .blockLatex:  return blockLatex(in: sub)
         case .frontmatter: return frontmatter(in: sub)
+        case .containerDirective: return containerDirective(in: sub)
+        case .leafDirective: return leafDirective(in: sub)
         case .paragraph, .list, .thematicBreak, .blank:
             // Safety-net table scan; tables/block LaTeX are their own blocks now, inline `$$…$$` stays plain.
             return table(in: sub)
@@ -224,6 +226,26 @@ enum BlockLevelTokenizer {
             contentRange: NSRange(location: open.nextStart, length: lastStart - open.nextStart),
             markerRanges: [NSRange(location: 0, length: open.contentEnd),
                            NSRange(location: lastStart, length: close.contentEnd - lastStart)])]
+    }
+
+    // MARK: - Directives (the block parser already checked the opening line)
+
+    private static func containerDirective(in s: NSString) -> [MarkdownToken] {
+        // Unclosed: like a code fence, it stays source until its closing line is typed.
+        guard let body = MarkdownDirective.bodyRange(inContainer: s) else { return [] }
+        let closing = s.lineRange(for: NSRange(location: s.length - 1, length: 0)).location
+        let fence = NSRange(location: closing, length: MarkdownDirective.colonCount(at: closing, in: s))
+        return [MarkdownToken(
+            kind: .containerDirective,
+            range: NSRange(location: 0, length: NSMaxRange(fence)),
+            contentRange: body,
+            markerRanges: [NSRange(location: 0, length: body.location), fence])]
+    }
+
+    private static func leafDirective(in s: NSString) -> [MarkdownToken] {
+        MarkdownDirective.Head(at: 2, in: s).map {
+            [MarkdownToken(directive: .leafDirective, head: $0, range: NSRange(location: 0, length: $0.end))]
+        } ?? []
     }
 
     // MARK: - Block LaTeX  (legacy `(?s)(?<!\$)\$\$(.+?)\$\$`)

@@ -136,7 +136,8 @@ public enum MarkdownAttributeEditing {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
         let claimed = nodes.compactMap { node -> NSRange? in
             switch node {
-            case .code(let r, _), .link(let r, _, _, _, _), .image(let r, _, _, _), .inlineLatex(let r, _, _): return r
+            case .code(let r, _), .link(let r, _, _, _, _), .image(let r, _, _, _), .inlineLatex(let r, _, _),
+                 .textDirective(_, let r): return r
             default: return nil
             }
         }

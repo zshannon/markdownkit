@@ -6,8 +6,8 @@
 //  block-level tokens (heading, blockquote, table, block LaTeX, code) come from
 //  `BlockLevelTokenizer` (hand scanners, no regex), while ALL inline tokens come
 //  from the AST (`InlineParser` → `InlineASTAdapter`). Results are offset back
-//  into document coordinates. Fenced-code blocks emit only their code-block
-//  token (no inline markup inside).
+//  into document coordinates. Fenced-code blocks and block directives emit only
+//  their own token (no inline markup inside).
 //
 
 import Foundation
@@ -15,10 +15,11 @@ import Foundation
 extension MarkdownTokenizer {
 
     /// Per-block memo (substring → block-relative tokens): only the edited block re-parses, O(change). FIFO-capped, locked.
-    private static let blockTokenLock = NSLock()
-    private static var blockTokenCache: [String: [MarkdownToken]] = [:]
-    private static var blockTokenOrder: [String] = []
+    /// Keyed by UTF-16 units, since a `String` equals its other normalizations, whose ranges differ.
+    private static var blockTokenCache: [[unichar]: [MarkdownToken]] = [:]
     private static let blockTokenCacheCap = 4096
+    private static let blockTokenLock = NSLock()
+    private static var blockTokenOrder: [[unichar]] = []
 
     // Document-level token memo: re-tokenize only the touched blocks; the rest shift by the delta.
     private static let tokensLock = NSLock()
@@ -120,7 +121,7 @@ extension MarkdownTokenizer {
     /// Cached block-relative tokens for `sub` (computed on miss); a pure memo over the token logic.
     private static func cachedBlockTokens(kind: BlockKind, sub: String) -> [MarkdownToken] {
         // Frontmatter text could also occur as another kind's block; key it apart.
-        let key = kind == .frontmatter ? "\u{1}fm\u{1}" + sub : sub
+        let key = Array((kind == .frontmatter ? "\u{1}fm\u{1}" + sub : sub).utf16)
         blockTokenLock.lock()
         if let cached = blockTokenCache[key] {
             blockTokenLock.unlock()
@@ -129,10 +130,11 @@ extension MarkdownTokenizer {
         blockTokenLock.unlock()
 
         let blockLevel = BlockLevelTokenizer.tokens(for: kind, in: sub as NSString)
-        // Fenced code and frontmatter are opaque — no inline markup inside.
-        let inline = kind == .fencedCode || kind == .frontmatter
-            ? []
-            : InlineASTAdapter.tokens(from: InlineParser.parse(sub))
+        // Fenced code, frontmatter and directives are opaque — no inline markup inside.
+        let inline: [MarkdownToken] = switch kind {
+        case .containerDirective, .fencedCode, .frontmatter, .leafDirective: []
+        default: InlineASTAdapter.tokens(from: InlineParser.parse(sub))
+        }
         let computed = blockLevel + inline
 
         blockTokenLock.lock()

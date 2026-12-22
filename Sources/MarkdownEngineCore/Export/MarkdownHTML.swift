@@ -167,6 +167,9 @@ struct Renderer {
             return table(range)
         case .thematicBreak:
             return "<hr>\n"
+        case .containerDirective(let range), .leafDirective(let range):
+            let raw = source(range).trimmingCharacters(in: .newlines)
+            return "<p>\(MarkdownHTML.escape(raw).replacingOccurrences(of: "\n", with: "<br>"))</p>\n"
         case .blank:
             return ""
         }
@@ -485,6 +488,7 @@ struct Renderer {
             case .image(_, let alt, _, _): return source(alt)
             case .inlineLatex(_, let c, _): return source(c)
             case .escape(_, let c, _): return source(c)
+            case .textDirective(_, let r): return source(r)
             }
         }.joined()
     }
@@ -516,6 +520,8 @@ struct Renderer {
                 html += latex(source(content), block: false)
             case .escape(_, let character, _):
                 html += MarkdownHTML.escape(source(character))
+            case .textDirective(_, let range):
+                html += MarkdownHTML.escape(source(range))
             }
         }
         return html

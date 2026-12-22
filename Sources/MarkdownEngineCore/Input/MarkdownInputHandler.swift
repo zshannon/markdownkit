@@ -50,7 +50,7 @@ enum MarkdownInputHandler {
     }
 
     /// Shared auto-wrap logic: ensures a block-level token stays on its own line.
-    private static func handleBlockAutoWrap(
+    static func handleBlockAutoWrap(
         textView: PlatformTextView,
         affectedCharRange: NSRange,
         replacementString: String?,
@@ -61,14 +61,18 @@ enum MarkdownInputHandler {
               replacement != "\n" else { return false }
 
         let text = textView.string as NSString
-        let newlineChar = UInt16(("\n" as Character).asciiValue!)
+        /// The ends of the text count as line breaks.
+        func isLineBreak(_ location: Int) -> Bool {
+            location < 0 || location >= text.length || text.character(at: location) == 0x0A
+        }
 
         for token in tokens {
             let tokenEnd = NSMaxRange(token.range)
 
             // Typing right after closing marker
             if affectedCharRange.location == tokenEnd {
-                if tokenEnd < text.length && text.character(at: tokenEnd) == newlineChar {
+                // Only an empty line is free to take the text.
+                if tokenEnd < text.length, isLineBreak(tokenEnd), isLineBreak(tokenEnd + 1) {
                     insertTextProgrammatically(textView, text: replacement,
                                                at: NSRange(location: tokenEnd + 1, length: 0),
                                                cursorAfter: tokenEnd + 1 + replacement.utf16.count)
@@ -82,7 +86,7 @@ enum MarkdownInputHandler {
 
             // Typing right before opening marker
             if affectedCharRange.location == token.range.location {
-                if token.range.location > 0 && text.character(at: token.range.location - 1) == newlineChar {
+                if token.range.location > 0, isLineBreak(token.range.location - 1), isLineBreak(token.range.location - 2) {
                     insertTextProgrammatically(textView, text: replacement,
                                                at: NSRange(location: token.range.location - 1, length: 0),
                                                cursorAfter: token.range.location - 1 + replacement.utf16.count)

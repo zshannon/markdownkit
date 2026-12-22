@@ -12,7 +12,9 @@
 //
 //  Pipeline (each pass claims spans only in regions not already claimed, so
 //  there are never partial overlaps and buildTree is a clean containment tree):
-//    1. scanCodeSpans   — highest precedence, opaque interior.
+//    1. scanCodeSpans   — highest precedence, opaque interior. Text directives
+//                          (`:name[label]{…}`) are just as opaque, so whichever
+//                          of the two starts first wins.
 //    2. scanEscapes      — `\x` becomes a claimed span, so the escaped char is
 //                          automatically inert for every pass below.
 //    3. scanLinkFamily   — ![…](…), […](…), ~~…~~, $…$ in
@@ -24,7 +26,7 @@
 //                          claimed span; may wrap claimed spans.
 //    5. buildTree        — containment tree. Emphasis nests already-collected
 //                          spans; link/strikethrough content is re-parsed
-//                          recursively; code/image/latex/escape are
+//                          recursively; code/directive/image/latex/escape are
 //                          opaque leaves.
 //
 //  Claimed spans therefore never PARTIALLY overlap. That is load-bearing for cost as well
@@ -57,11 +59,14 @@ indirect enum InlineNode: Equatable {
     case inlineLatex(range: NSRange, content: NSRange, markers: [NSRange])
     /// Backslash escape `\x`; `marker` is the `\`, `character` the now-literal punctuation.
     case escape(range: NSRange, character: NSRange, marker: NSRange)
+    /// `:name[label]{…}` — opaque, since what it shows is up to the component registered for it.
+    case textDirective(head: MarkdownDirective.Head, range: NSRange)
 }
 
 enum InlineParser {
 
     private static let backtick: unichar = 0x60
+    private static let colon: unichar = 0x3A
     private static let asterisk: unichar = 0x2A
     private static let underscore: unichar = 0x5F
     private static let newline: unichar = 0x0A
@@ -84,7 +89,7 @@ enum InlineParser {
         let len = ns.length
         guard len > 0 else { return [] }
 
-        var claimed = scanCodeSpans(ns, len: len)
+        var claimed = scanCodeSpansAndDirectives(ns, len: len)
         claimed += scanEscapes(ns, len: len, claimed: ClaimedIndex(claimed))
         claimed += scanLinkFamily(ns, len: len, claimed: ClaimedIndex(claimed))
         let emphasis = resolveEmphasis(ns, len: len, claimed: ClaimedIndex(claimed))
@@ -107,12 +112,14 @@ enum InlineParser {
         case mark(range: NSRange, contentRange: NSRange, markers: [NSRange])
         case inlineLatex(range: NSRange, content: NSRange, markers: [NSRange])
         case escape(range: NSRange, character: NSRange, marker: NSRange)
+        case textDirective(head: MarkdownDirective.Head, range: NSRange)
 
         var fullRange: NSRange {
             switch self {
             case .code(let r, _), .emphasis(_, let r, _, _), .link(let r, _, _, _),
                  .image(let r, _, _, _),
-                 .strikethrough(let r, _, _), .mark(let r, _, _), .inlineLatex(let r, _, _), .escape(let r, _, _):
+                 .strikethrough(let r, _, _), .mark(let r, _, _), .inlineLatex(let r, _, _), .escape(let r, _, _),
+                 .textDirective(_, let r):
                 return r
             }
         }
@@ -153,12 +160,17 @@ enum InlineParser {
         }
     }
 
-    // MARK: - 1. Code spans
+    // MARK: - 1. Code spans and text directives
 
-    private static func scanCodeSpans(_ ns: NSString, len: Int) -> [Span] {
+    private static func scanCodeSpansAndDirectives(_ ns: NSString, len: Int) -> [Span] {
         var spans: [Span] = []
         var i = 0
         while i < len {
+            if ns.character(at: i) == colon, let head = matchTextDirective(ns, start: i) {
+                spans.append(.textDirective(head: head, range: NSRange(location: i, length: head.end - i)))
+                i = head.end
+                continue
+            }
             guard ns.character(at: i) == backtick, !isEscaped(i, ns) else { i += 1; continue }
             let runStart = i
             var j = i
@@ -173,6 +185,18 @@ enum InlineParser {
             i = close + runLen
         }
         return spans
+    }
+
+    /// `:name[label]{…}`. A name alone is prose, and so is a colon that follows a word or
+    /// another colon (`10:30`, `:smile:`).
+    private static func matchTextDirective(_ ns: NSString, start i: Int) -> MarkdownDirective.Head? {
+        if i > 0 {
+            let before = ns.character(at: i - 1)
+            guard before != colon, !isAsciiWordChar(before), !isEscaped(i, ns) else { return nil }
+        }
+        guard let head = MarkdownDirective.Head(at: i + 1, in: ns),
+              head.label != nil || head.attributes != nil else { return nil }
+        return head
     }
 
     private static func closingBacktickRun(in ns: NSString, from: Int, length len: Int, runLen: Int) -> Int? {
@@ -624,6 +648,8 @@ enum InlineParser {
                 result.append(.inlineLatex(range: range, content: content, markers: markers))
             case .escape(let range, let character, let marker):
                 result.append(.escape(range: range, character: character, marker: marker))
+            case .textDirective(let head, let range):
+                result.append(.textDirective(head: head, range: range))
             }
             // Every span but emphasis is opaque, so nothing should remain
             // inside one. Skipping keeps the walk well-formed if that ever
@@ -660,6 +686,7 @@ enum InlineParser {
         case .mark(let r, let m, let ch): return .mark(range: s(r), markers: m.map(s), children: offsetNodes(ch, by: d))
         case .inlineLatex(let r, let c, let m): return .inlineLatex(range: s(r), content: s(c), markers: m.map(s))
         case .escape(let r, let c, let m): return .escape(range: s(r), character: s(c), marker: s(m))
+        case .textDirective(let h, let r): return .textDirective(head: h.shifted(by: d), range: s(r))
         }
     }
 
@@ -676,6 +703,10 @@ enum InlineParser {
     private static func isAsciiPunctuation(_ idx: Int, _ ns: NSString, _ len: Int) -> Bool {
         guard idx >= 0, idx < len else { return false }
         return isAsciiPunctuationChar(ns.character(at: idx))
+    }
+
+    private static func isAsciiWordChar(_ c: unichar) -> Bool {
+        (c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || c == underscore
     }
 
     private static func isAsciiPunctuationChar(_ c: unichar) -> Bool {

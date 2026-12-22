@@ -136,11 +136,11 @@ public struct MarkdownAttributes: Equatable, Sendable {
         return items
     }
 
-    private static func isNameChar(_ c: Unicode.Scalar) -> Bool {
+    static func isNameChar(_ c: Unicode.Scalar) -> Bool {
         CharacterSet.alphanumerics.contains(c) || c == "-" || c == "_" || c == ":"
     }
 
-    private static func isValueChar(_ c: Unicode.Scalar) -> Bool {
+    static func isValueChar(_ c: Unicode.Scalar) -> Bool {
         !CharacterSet.whitespacesAndNewlines.contains(c) && c != "\"" && c != "{" && c != "}" && c != "="
     }
 

@@ -36,12 +36,15 @@ indirect enum BlockNode: Equatable {
     case thematicBreak(range: NSRange)
     case blank(range: NSRange)
     case frontmatter(range: NSRange)
+    case containerDirective(range: NSRange)
+    case leafDirective(range: NSRange)
 
     var range: NSRange {
         switch self {
         case .paragraph(let r, _), .heading(_, let r, _, _), .blockquote(let r, _),
              .list(let r, _), .codeBlock(let r), .blockLatex(let r), .table(let r),
-             .thematicBreak(let r), .blank(let r), .frontmatter(let r):
+             .thematicBreak(let r), .blank(let r), .frontmatter(let r),
+             .containerDirective(let r), .leafDirective(let r):
             return r
         }
     }
@@ -138,6 +141,10 @@ enum DocumentAST {
             return .blank(range: block.range)
         case .frontmatter:
             return .frontmatter(range: block.range)
+        case .containerDirective:
+            return .containerDirective(range: block.range)
+        case .leafDirective:
+            return .leafDirective(range: block.range)
         }
     }
 

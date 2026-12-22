@@ -106,7 +106,7 @@ public enum MarkdownFormatting {
         for token in tokens {
             let tokenRange = token.range
             switch token.kind {
-            case .codeBlock, .frontmatter, .blockLatex, .table:
+            case .codeBlock, .frontmatter, .blockLatex, .table, .containerDirective, .leafDirective:
                 if selectionTouchesOpaqueBlock(clamped, blockRange: tokenRange, documentLength: ns.length) {
                     return []
                 }
@@ -138,7 +138,7 @@ public enum MarkdownFormatting {
                 if clamped.length == 0, touchesOpaqueLeaf(clamped.location, range: tokenRange) {
                     insideOpaqueLeaf = true
                 }
-            case .inlineLatex, .imageLink, .backslashEscape:
+            case .inlineLatex, .imageLink, .backslashEscape, .textDirective:
                 if clamped.length == 0, touchesOpaqueLeaf(clamped.location, range: tokenRange) {
                     insideOpaqueLeaf = true
                 }
@@ -283,7 +283,7 @@ public enum MarkdownFormatting {
             return inlines
         case .list(_, let items):
             return items.first { rangeContains($0.range, selection: selection, documentLength: documentLength) }?.inlines
-        case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontmatter:
+        case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontmatter, .containerDirective, .leafDirective:
             return nil
         }
     }
@@ -387,7 +387,8 @@ public enum MarkdownFormatting {
                 if selection.length == 0, touchesOpaqueLeaf(selection.location, range: range) {
                     insideOpaqueLeaf = true
                 }
-            case .inlineLatex(let range, _, _), .image(let range, _, _, _), .escape(let range, _, _):
+            case .inlineLatex(let range, _, _), .image(let range, _, _, _), .escape(let range, _, _),
+                 .textDirective(_, let range):
                 if selection.length == 0, touchesOpaqueLeaf(selection.location, range: range) {
                     insideOpaqueLeaf = true
                 }

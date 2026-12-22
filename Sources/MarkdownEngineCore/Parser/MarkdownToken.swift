@@ -40,6 +40,17 @@ enum MarkdownTokenKind {
     /// YAML frontmatter opening the document. `markerRanges` are the two
     /// fence lines (`---`, `---`/`...`), `contentRange` the lines between.
     case frontmatter
+    /// `:::name[label]{…}` through its closing fence. `markerRanges` are the opening
+    /// line and the fence, `contentRange` the raw body between them.
+    case containerDirective
+    /// `::name[label]{…}` on a line of its own. `contentRange` is the label.
+    case leafDirective
+    /// `:name[label]{…}` inside a line. `contentRange` is the label.
+    case textDirective
+
+    var isDirective: Bool {
+        self == .containerDirective || self == .leafDirective || self == .textDirective
+    }
 }
 
 struct MarkdownToken {
@@ -50,6 +61,16 @@ struct MarkdownToken {
 }
 
 extension MarkdownToken {
+    /// A leaf or text directive. Whatever surrounds the label is marker, and without one
+    /// the content is the empty spot behind the name.
+    init(directive kind: MarkdownTokenKind, head: MarkdownDirective.Head, range: NSRange) {
+        let content = head.label ?? NSRange(location: NSMaxRange(head.name), length: 0)
+        self.init(kind: kind, range: range, contentRange: content, markerRanges: [
+            NSRange(location: range.location, length: content.location - range.location),
+            NSRange(location: NSMaxRange(content), length: NSMaxRange(range) - NSMaxRange(content)),
+        ])
+    }
+
     func standaloneParagraphRange(in text: NSString) -> NSRange? {
         let paragraphRange = text.paragraphRange(for: range)
         let paragraphText = text.substring(with: paragraphRange) as NSString

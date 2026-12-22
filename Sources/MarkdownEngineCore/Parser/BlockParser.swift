@@ -18,22 +18,25 @@
 //    • thematic break — styler HR pattern   `^\s*(-{3,}|\*{3,}|_{3,})\s*$`
 //    • fenced code    — codeBlockRegex       opening/closing ``` line
 //    • blockquote     — blockquoteRegex     `^[ \t]{0,3}(>…)`
+//    • directives     — MarkdownDirective    `::name…` line, `:::name…` … `:::`
 //
 
 import Foundation
 
 /// The block-level classification of a run of lines.
 enum BlockKind: Equatable {
-    case paragraph       // inline-bearing
-    case heading         // single ATX line (`# …`), inline-bearing content
-    case blockquote      // consecutive `>` lines, inline-bearing per line
-    case list            // consecutive list-item lines (`-`/`*`/`+` or `1.`/`1)`)
-    case fencedCode      // ```…``` — opaque (no inline parsing inside)
-    case blockLatex      // $$…$$ — opaque
-    case table           // GFM table — opaque (rendered as a unit)
-    case thematicBreak   // `---` / `***` / `___` — produces no token today
-    case blank           // blank / whitespace-only line(s) — separator
-    case frontmatter     // YAML `---` … `---` at the very start of the document — opaque
+    case blank               // blank / whitespace-only line(s) — separator
+    case blockLatex          // $$…$$ — opaque
+    case blockquote          // consecutive `>` lines, inline-bearing per line
+    case containerDirective  // `:::name[label]{…}` … `:::` — opaque, its body belongs to the component
+    case fencedCode          // ```…``` — opaque (no inline parsing inside)
+    case frontmatter         // YAML `---` … `---` at the very start of the document — opaque
+    case heading             // single ATX line (`# …`), inline-bearing content
+    case leafDirective       // `::name[label]{…}`, a line of its own — opaque
+    case list                // consecutive list-item lines (`-`/`*`/`+` or `1.`/`1)`)
+    case paragraph           // inline-bearing
+    case table               // GFM table — opaque (rendered as a unit)
+    case thematicBreak       // `---` / `***` / `___` — produces no token today
 }
 
 /// One block; `range` is the absolute UTF-16 span of its lines, tiling with no gaps.
@@ -85,19 +88,31 @@ enum BlockParser {
         }
     }
 
-    /// Does `[lo, hi)` (± margin for an edit-boundary delimiter) contain a `$$` or ``` that can ripple?
+    /// Does `[lo, hi)` (± margin for an edit-boundary delimiter) contain a `$$`, ``` or `:::` that can ripple?
+    /// So can the rest of a line that opens with `:::`, since the label and attributes decide whether it is a fence.
     static func hasBlockDelimiter(_ buf: [unichar], _ lo: Int, _ hi: Int) -> Bool {
         var i = max(0, lo - 3)
         let end = min(buf.count, hi + 3)
         while i < end {
             if buf[i] == 0x24 {                                          // $
                 if i + 1 < end, buf[i + 1] == 0x24 { return true }       // $$
-            } else if buf[i] == 0x60, i + 2 < end, buf[i + 1] == 0x60, buf[i + 2] == 0x60 {
-                return true                                              // ```
+            } else if buf[i] == 0x60 || buf[i] == 0x3A, i + 2 < end, buf[i + 1] == buf[i], buf[i + 2] == buf[i] {
+                return true                                              // ``` or :::
             }
             i += 1
         }
-        return false
+        var lineStart = min(lo, buf.count)
+        while lineStart > 0, !isLineBreak(buf[lineStart - 1]) { lineStart -= 1 }
+        return buf[lineStart...].prefix(3).elementsEqual([0x3A, 0x3A, 0x3A])
+    }
+
+    private static func isLineBreak(_ c: unichar) -> Bool {
+        c == 0x0A || c == 0x0D || c == 0x85 || c == 0x2028 || c == 0x2029
+    }
+
+    /// Opaque blocks that run until a delimiter closes them, however far away it is.
+    private static func isOpaqueRun(_ kind: BlockKind) -> Bool {
+        kind == .blockLatex || kind == .containerDirective || kind == .fencedCode
     }
 
     /// Diff old→new, reparse the affected window, splice between untouched prefix/suffix; nil to fall back to full.
@@ -136,8 +151,8 @@ enum BlockParser {
         let winFirst = max(0, min(firstIdx, lastIdx) - 1)
         let winLast = min(oldBlocks.count - 1, max(firstIdx, lastIdx) + 1)
 
-        // 3. Bail on opaque multi-line blocks — fences / block LaTeX can ripple.
-        for b in oldBlocks[winFirst...winLast] where b.kind == .fencedCode || b.kind == .blockLatex {
+        // 3. Bail on opaque multi-line blocks — fences / block LaTeX / containers can ripple.
+        for b in oldBlocks[winFirst...winLast] where isOpaqueRun(b.kind) {
             return nil
         }
 
@@ -149,9 +164,8 @@ enum BlockParser {
         // 5. Reparse just the window substring, shift to absolute new coords.
         let windowText = newNS.substring(with: NSRange(location: winStart, length: winEndNew - winStart))
         let reparsed = computeBlocks(windowText, atDocumentStart: winStart == 0).map { $0.shifted(by: winStart) }
-        // A trailing fence/latex reaching the window end might continue past it.
-        if let last = reparsed.last, last.kind == .fencedCode || last.kind == .blockLatex,
-           NSMaxRange(last.range) >= winEndNew {
+        // A trailing fence/latex/container reaching the window end might continue past it.
+        if let last = reparsed.last, isOpaqueRun(last.kind), NSMaxRange(last.range) >= winEndNew {
             return nil
         }
 
@@ -225,6 +239,16 @@ enum BlockParser {
                 blocks.append(Block(kind: .fencedCode, range: union(lines[i...end])))
                 i = end + 1
 
+            } else if let directive = MarkdownDirective.line(line) {
+                // A container is opaque through the fence that closes it (or to EOF if none).
+                let isContainer = directive.colons > 2
+                let end = isContainer
+                    ? (i + 1..<lines.count).first { MarkdownDirective.closesContainer(lineText($0), colons: directive.colons) }
+                        ?? lines.count - 1
+                    : i
+                blocks.append(Block(kind: isContainer ? .containerDirective : .leafDirective, range: union(lines[i...end])))
+                i = end + 1
+
             } else if isThematicBreak(line) {
                 blocks.append(Block(kind: .thematicBreak, range: lines[i]))
                 i += 1
@@ -266,7 +290,8 @@ enum BlockParser {
                 while end + 1 < lines.count {
                     let next = lineText(end + 1)
                     if isBlank(next) || isFence(next) || isThematicBreak(next)
-                        || isHeading(next) || isBlockquote(next) || isListItem(next) { break }
+                        || isHeading(next) || isBlockquote(next) || isListItem(next)
+                        || MarkdownDirective.line(next) != nil { break }
                     // A table (row + separator) or a block-LaTeX run interrupts it.
                     if isTableRow(next), end + 2 < lines.count, isTableSeparator(lineText(end + 2)) { break }
                     if isBlockLatexOpen(next), blockLatexCloseIndex(from: end + 1) != nil { break }

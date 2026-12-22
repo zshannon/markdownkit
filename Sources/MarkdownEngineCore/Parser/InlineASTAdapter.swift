@@ -57,6 +57,9 @@ enum InlineASTAdapter {
 
         case .escape(let range, let character, let marker):
             result.append(MarkdownToken(kind: .backslashEscape, range: range, contentRange: character, markerRanges: [marker]))
+
+        case .textDirective(let head, let range):
+            result.append(MarkdownToken(directive: .textDirective, head: head, range: range))
         }
     }
 

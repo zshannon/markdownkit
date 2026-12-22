@@ -39,6 +39,8 @@ enum MarkdownDetection {
                 if token.range.location == revealed { indices.insert(index) }
                 continue
             }
+            // A directive opens on request rather than because the caret got there.
+            if token.kind.isDirective { continue }
             let start = token.range.location
             let end = NSMaxRange(token.range)
             if token.kind == .frontmatter {
@@ -141,6 +143,24 @@ enum MarkdownDetection {
         return count
     }
 
+    /// The container fences of the whole text, see ``FenceCensus/directives``.
+    static func directiveFences(in text: NSString) -> [Int] {
+        var fences: [Int] = []
+        var start = 0
+        while start < text.length {
+            let hit = text.range(
+                of: ":::", options: .literal, range: NSRange(location: start, length: text.length - start)
+            )
+            guard hit.location != NSNotFound else { break }
+            let line = text.lineRange(for: hit)
+            if line.location == hit.location, let fence = MarkdownDirective.fence(text.substring(with: line)) {
+                fences.append(fence)
+            }
+            start = NSMaxRange(line)
+        }
+        return fences
+    }
+
     // MARK: - LaTeX Detection
 
     static func isInsideLatex(location: Int, in text: String) -> Bool {
@@ -159,4 +179,13 @@ enum MarkdownDetection {
         return false
     }
 
+}
+
+extension FenceCensus {
+    init(in text: NSString) {
+        self.init(
+            backticks: MarkdownDetection.tripleBacktickCount(in: text),
+            directives: MarkdownDetection.directiveFences(in: text)
+        )
+    }
 }
