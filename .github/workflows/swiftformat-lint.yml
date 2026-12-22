@@ -1,14 +1,16 @@
 name: SwiftFormat Lint
 
+# Pull requests must stay disabled on this public repo: workflows target Crayon's
+# self-hosted macos-xl runner, and a fork's PR can bring its own workflow targeting it.
+
 on:
-  pull_request:
-    paths: ['**/*.swift', '**/.swiftformat', '**/.swift-version', 'Mintfile', '.github/workflows/swiftformat-lint.yml']
   push:
     branches: [main]
     paths: ['**/*.swift', '**/.swiftformat', '**/.swift-version', 'Mintfile', '.github/workflows/swiftformat-lint.yml']
+  workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -16,18 +18,17 @@ permissions:
 
 jobs:
   lint:
-    runs-on: macos-26
+    if: github.repository == 'zshannon/markdownkit'
+    runs-on: macos-xl
+    timeout-minutes: 15
     steps:
       - name: Check out
-        uses: actions/checkout@v4
-
-      - name: Select Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+        uses: actions/checkout@v7.0.1
         with:
-          xcode-version: latest-stable
+          persist-credentials: false
 
       - name: Cache Mint
-        uses: actions/cache@v4
+        uses: actions/cache@v6.1.0
         with:
           path: ~/.mint
           key: ${{ runner.os }}-mint-${{ hashFiles('Mintfile') }}
