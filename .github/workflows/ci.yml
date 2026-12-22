@@ -26,10 +26,35 @@ jobs:
         run: swift --version
 
       - name: Build
-        run: swift build -v
+        run: swift build --build-tests --enable-index-store -Xswiftc -index-include-locals -v
 
+      - name: Lint EffectSwift
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          key="$(git -C .build/checkouts/swift-effect rev-parse \
+            HEAD:.github/workflows/effect-lint-release.yml \
+            HEAD:Package.resolved HEAD:Package.swift HEAD:Sources/CIndexStore \
+            HEAD:Sources/EffectSwiftLintCore HEAD:Sources/effect-lint \
+            | shasum -a 256 | cut -d ' ' -f 1)"
+          url="https://github.com/zshannon/swift-effect/releases/download/effect-lint-$key/effect-lint.artifactbundle.zip"
+          archive="$RUNNER_TEMP/effect-lint.artifactbundle.zip"
+          curl -fsSL --retry 5 --retry-all-errors --retry-max-time 60 -o "$archive" "$url"
+          gh attestation verify "$archive" --repo zshannon/swift-effect
+          ditto -x -k "$archive" "$RUNNER_TEMP/effect-lint"
+          "$RUNNER_TEMP/effect-lint/effect-lint.artifactbundle/effect-lint" --stats \
+            --config effect-lint.json \
+            --index-store "$(swift build --show-bin-path)/index/store" \
+            --source-root .build/checkouts/swift-effect \
+            --source-root Sources/MarkdownEngineCore \
+            --source-root Tests/MarkdownEngineTests/MarkdownEditorPipelineTests.swift \
+            --module EffectSwift --module EffectSwiftCore --module EffectSwiftPipe \
+            --module MarkdownEngineCore --module MarkdownEngineTests
+
+      # The same flags as Build, so nothing compiles twice.
       - name: Test
-        run: swift test --parallel
+        run: swift test --parallel --enable-index-store -Xswiftc -index-include-locals
 
   test-ios:
     name: Test (iOS Simulator)
