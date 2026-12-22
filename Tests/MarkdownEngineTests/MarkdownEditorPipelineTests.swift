@@ -6,6 +6,8 @@ import Testing
 @MainActor
 struct MarkdownEditorPipelineTests {
     private let cell = TableCellFocus(column: 1, row: 2, tableLocation: 8)
+    /// The directive around the caret.
+    private let directive = CaretComponent(location: 8, token: 5)
     private let next = TableCellFocus(column: 0, row: 3, tableLocation: 8)
     private let selection = TextSpan(length: 20, location: 2)
     private let shape = TableShape(columns: 2, location: 8, rows: 4)
@@ -18,8 +20,8 @@ struct MarkdownEditorPipelineTests {
         pipe.observeTurn = { rows = pipeOwnershipRows($0.frame, prefix: "editor") }
         await pipe.send(\.change, update("a"))
         #expect(rows.map(\.name).sorted() == [
-            "editor.caret", "editor.codeBlocks", "editor.document", "editor.documentIdentity", "editor.pendingEdit",
-            "editor.presentation", "editor.restyle", "editor.table", "editor.writingTools",
+            "editor.caret", "editor.codeBlocks", "editor.component", "editor.document", "editor.documentIdentity",
+            "editor.pendingEdit", "editor.presentation", "editor.restyle", "editor.table", "editor.writingTools",
         ])
         #expect(Set(rows.map(\.owns)).count == rows.count)
         for row in rows { #expect(namesOneConcept(row.owns), "\(row.name): \(row.owns)") }
@@ -372,7 +374,7 @@ struct MarkdownEditorPipelineTests {
             await reveal(in: pipe)
             func change(_ facts: RestyleFacts) async {
                 if isEdit {
-                    await pipe.send(\.editChange, .commit(backticks: 0, facts: facts, fallback: TextSpan()))
+                    await pipe.send(\.editChange, .commit(facts: facts, fallback: TextSpan(), fences: FenceCensus()))
                 } else {
                     await pipe.send(\.restyleChange, .refresh(facts: facts, spans: []))
                 }
@@ -400,7 +402,7 @@ struct MarkdownEditorPipelineTests {
         #expect(pipe.session.table == TableSessionStage(revealed: 8))
         #expect(pipe.value(\.tableStep) == nil)
         await pipe.send(\.editChange, .commit(
-            backticks: 0, facts: select(15, table: moved).facts, fallback: TextSpan()
+            facts: select(15, table: moved).facts, fallback: TextSpan(), fences: FenceCensus()
         ))
         #expect(pipe.session.table == TableSessionStage(revealed: 11))
         #expect(pipe.session.activeTokens == [7, 8])
@@ -412,7 +414,7 @@ struct MarkdownEditorPipelineTests {
     @Test func aRevealSurvivesTheEditsThatPrecedeItsCaret() async {
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
         await pipe.send(\.tableIntent, .revealTable(location: 8, source: 8))
-        await pipe.send(\.editChange, .commit(backticks: 0, facts: select(50).facts, fallback: TextSpan()))
+        await pipe.send(\.editChange, .commit(facts: select(50).facts, fallback: TextSpan(), fences: FenceCensus()))
         #expect(pipe.session.table == TableSessionStage(cell: .leaving, revealed: 8))
         await pipe.send(\.selectionChange, select(8, table: table))
         await pipe.send(\.tableIntent, .left)
@@ -428,6 +430,179 @@ struct MarkdownEditorPipelineTests {
             await pipe.send(\.selectionChange, select(10, table: table))
             #expect((pipe.value(\.tableStep) != nil) == (platform == .macOS))
         }
+    }
+
+    // MARK: ComponentSessionStage
+
+    @Test func revealingADirectiveShowsItsSourceUntilItIsConcealed() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        let inside = select(12, component: directive)
+        await pipe.send(\.selectionChange, inside)
+        #expect(pipe.session.component == ComponentSessionStage())
+        #expect(pipe.session.activeTokens.isEmpty)
+        for (intent, revealed, tokens) in [
+            (ComponentIntent.reveal(source: 8), 8, [5]), (.conceal, nil, []),
+        ] as [(ComponentIntent, Int?, Set<Int>)] {
+            log.actions = []
+            await pipe.send(\.componentIntent, intent)
+            #expect(pipe.session.component.revealed == revealed)
+            #expect(log.decisions == [.refreshComponent(location: 8)])
+            await pipe.send(\.restyleChange, .refresh(facts: inside.facts, spans: []))
+            #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == tokens)
+            // Asking again changes nothing.
+            log.actions = []
+            await pipe.send(\.componentIntent, intent)
+            #expect(log.actions.isEmpty)
+        }
+    }
+
+    /// The mouse opens nothing, since it can miss a component and hit its hidden source.
+    @Test func aCaretThatMovesIntoHiddenSourceOpensIt() async {
+        let inside = CaretComponent(location: 8, position: .inside, token: 5)
+        for (change, revealed) in [
+            (select(12, component: inside), 8), (select(12, component: inside, interaction: .keyboard), 8),
+            (select(12, component: inside, interaction: .click), nil), (select(12, component: inside, interaction: .drag), nil),
+            (select(12, component: inside, length: 2), nil), (select(20, component: directive), nil),
+            (select(8, component: CaretComponent(location: 8, position: .before, token: 5)), nil),
+        ] as [(SelectionChange, Int?)] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            await pipe.send(\.selectionChange, change)
+            #expect(pipe.session.component.revealed == revealed)
+            #expect(pipe.session.activeTokens == (revealed == nil ? [] : [5]))
+            if revealed != nil { #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [5]) }
+        }
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.isEditable, false)
+        await pipe.send(\.selectionChange, select(12, component: inside))
+        #expect(pipe.session.component == ComponentSessionStage())
+    }
+
+    /// UIKit conceals with the focus, which can come back to the same caret.
+    @Test func focusOpensTheSourceAroundTheCaret() async {
+        let inside = select(12, component: CaretComponent(location: 8, position: .inside, token: 5))
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        await pipe.send(\.selectionChange, inside)
+        #expect(pipe.session.component.revealed == nil)
+        for isFocused in [true, false, true] {
+            await pipe.send(\.isFocused, isFocused)
+            if !isFocused { await pipe.send(\.componentIntent, .conceal) }
+            await pipe.send(\.restyleChange, .focus(facts: inside.facts, spans: []))
+            #expect(pipe.session.component.revealed == (isFocused ? 8 : nil))
+            #expect(pipe.session.activeTokens == (isFocused ? [5] : []))
+        }
+    }
+
+    @Test(arguments: [
+        (true, 1, true, CaretComponent.Position.inside), (true, 0, true, .inside), (true, 1, true, .behind),
+        (true, 0, false, .behind), (true, 1, false, .before), (false, 1, false, .behind), (false, 1, false, .inside),
+    ])
+    func onlySourceWrittenByHandOpens(
+        isTyped: Bool, length: Int, opens: Bool, position: CaretComponent.Position
+    ) async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let component = CaretComponent(location: 8, position: position, token: 5)
+        await pipe.send(\.editChange, .prepare(activeTokens: isTyped ? [] : nil, span: TextSpan(length: length, location: 12)))
+        await pipe.send(\.editChange, .commit(
+            facts: select(12, component: component).facts, fallback: TextSpan(), fences: FenceCensus()
+        ))
+        #expect(pipe.session.component.revealed == (opens ? 8 : nil))
+        #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == (opens ? [5] : []))
+    }
+
+    @Test func revealingAnotherDirectiveClosesTheFirst() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await reveal(directive, in: pipe)
+        log.actions = []
+        await pipe.send(\.componentIntent, .reveal(source: 90))
+        #expect(pipe.session.component.revealed == 90)
+        #expect(log.decisions == [.refreshComponent(location: 8), .refreshComponent(location: 90)])
+    }
+
+    @Test func leavingARevealedDirectiveRestylesIt() async {
+        let other = CaretComponent(location: 90, token: 7)
+        for change in [
+            select(50), select(50, followsLink: true), select(50, interaction: .drag), select(95, component: other),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            await reveal(directive, in: pipe)
+            await pipe.send(\.selectionChange, select(14, component: directive))
+            #expect(pipe.session.component.revealed == 8)
+            #expect(pipe.value(\.restyleStep)?.plan == nil)
+            await pipe.send(\.selectionChange, change)
+            #expect(pipe.session.component.revealed == nil)
+            #expect(pipe.value(\.restyleStep)?.plan?.closedComponent == 8)
+            #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == nil)
+            #expect(pipe.session.activeTokens.isEmpty)
+        }
+    }
+
+    @Test func editsAboveARevealedDirectiveMoveItWithItsCaret() async {
+        let moved = CaretComponent(location: 11, token: 6)
+        for isEdit in [false, true] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            await reveal(directive, in: pipe)
+            func change(_ facts: RestyleFacts) async {
+                if isEdit {
+                    await pipe.send(\.editChange, .commit(facts: facts, fallback: TextSpan(), fences: FenceCensus()))
+                } else {
+                    await pipe.send(\.restyleChange, .refresh(facts: facts, spans: []))
+                }
+            }
+            await change(select(15, component: moved).facts)
+            #expect(pipe.session.component.revealed == 11)
+            #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [6])
+            #expect(pipe.value(\.restyleStep)?.plan?.closedComponent == nil)
+            // The edit left no directive around the caret.
+            await change(select(15).facts)
+            #expect(pipe.session.component.revealed == nil)
+            #expect(pipe.value(\.restyleStep)?.plan?.closedComponent == 11)
+        }
+    }
+
+    /// AppKit reports the moved caret before it reports the edit that moved it.
+    @Test(arguments: [EditorPlatform.iOS, .macOS])
+    func aPendingEditKeepsTheDirectiveRevealed(platform: EditorPlatform) async {
+        let moved = CaretComponent(location: 11, token: 6)
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+        await reveal(directive, in: pipe)
+        await pipe.send(\.editChange, .prepare(activeTokens: [5], span: TextSpan(length: 3, location: 0)))
+        await pipe.send(\.selectionChange, select(15, component: moved))
+        #expect(pipe.session.component.revealed == 8)
+        #expect(pipe.value(\.componentStep) == nil)
+        await pipe.send(\.editChange, .commit(
+            facts: select(15, component: moved).facts, fallback: TextSpan(), fences: FenceCensus()
+        ))
+        #expect(pipe.session.component.revealed == 11)
+        #expect(pipe.session.activeTokens == [6])
+        #expect(pipe.value(\.restyleStep)?.plan?.closedComponent == nil)
+    }
+
+    @Test func otherContentsTakeTheRevealedDirectiveWithThem() async {
+        for change in [update("b"), update("a", externalChanged: true)] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.change, update("a"))
+            await reveal(directive, in: pipe)
+            log.actions = []
+            await pipe.send(\.change, change)
+            #expect(pipe.session.component == ComponentSessionStage())
+            #expect(log.decisions.map(\.name) == ["updateDocument"])
+        }
+    }
+
+    /// The caret can only be in one of them, but the close of both may reach the same turn.
+    @Test func aTableAndADirectiveCloseIndependently() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await reveal(in: pipe)
+        await pipe.send(\.componentIntent, .reveal(source: 90))
+        await pipe.send(\.selectionChange, select(200))
+        let plan = pipe.value(\.restyleStep)?.plan
+        #expect(plan?.closedComponent == 90)
+        #expect(plan?.closedReveal == 8)
+        #expect(pipe.session.table == TableSessionStage())
+        #expect(pipe.session.component == ComponentSessionStage())
     }
 
     // MARK: CaretStage
@@ -493,27 +668,63 @@ struct MarkdownEditorPipelineTests {
 
     @Test func editConsumesOriginalSpanAndTokensEvenOnFenceChange() async {
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
-        await pipe.send(\.rebuilt, rebuilt(at: 2, activeTokens: [1], backticks: 2))
+        await pipe.send(\.rebuilt, rebuilt(activeTokens: [1], at: 2, fences: FenceCensus(backticks: 2)))
         await pipe.send(\.editChange, .prepare(activeTokens: [2], span: selection))
         await pipe.send(\.selectionChange, select(4, activeTokens: [3]))
         #expect(pipe.value(\.restyleStep)?.plan == nil)
         #expect(pipe.value(\.pendingEdit)?.isPending == true)
-        await pipe.send(\.editChange, edited(5, activeTokens: [4], backticks: 3, generation: 9))
+        await pipe.send(\.editChange, edited(5, activeTokens: [4], fences: FenceCensus(backticks: 3), generation: 9))
         #expect(pipe.value(\.restyleStep)?.plan == RestylePlan(
             activeTokens: [4], caret: 5, editedSpan: selection, previousActiveTokens: [2], previousCaret: 2,
             scope: .document, showsCaret: true, storageGeneration: 9
         ))
         #expect(pipe.value(\.pendingEdit)?.isPending == false)
-        await pipe.send(\.editChange, edited(6, backticks: 3, generation: 10))
+        await pipe.send(\.editChange, edited(6, fences: FenceCensus(backticks: 3), generation: 10))
         #expect(pipe.value(\.restyleStep)?.plan == RestylePlan(
             activeTokens: [], caret: 6, editedSpan: TextSpan(location: 6), previousActiveTokens: [4], previousCaret: 5,
             scope: .edit, showsCaret: true, storageGeneration: 10
         ))
     }
 
+    /// A component that outgrew its space restyles like everything else, so the pipe says whether the caret shows.
+    @Test func aRefreshThatKeepsTheTopLineIsPlannedWithTheCaretOfThePipe() async {
+        let facts = select(3, activeTokens: [1]).facts
+        for (platform, isEditable, isFocused, showsCaret) in [
+            (EditorPlatform.iOS, true, false, false), (.iOS, true, true, true), (.iOS, false, true, false),
+            (.macOS, true, false, true), (.macOS, false, true, false),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.isEditable, isEditable)
+            await pipe.send(\.isFocused, isFocused)
+            for keepsTopLine in [true, false] {
+                log.actions = []
+                let previous = pipe.session.activeTokens
+                await pipe.send(\.restyleChange, .refresh(facts: facts, keepsTopLine: keepsTopLine, spans: [selection]))
+                #expect(log.decisions == [.restyle(RestylePlan(
+                    activeTokens: showsCaret ? [1] : [], caret: 3, keepsTopLine: keepsTopLine,
+                    previousActiveTokens: previous, scope: .spans, showsCaret: showsCaret, spans: [selection],
+                    storageGeneration: 0
+                ))])
+            }
+        }
+    }
+
+    /// A container that opens or closes changes what everything below it is.
+    @Test func directiveFencesWidenAnEditToTheDocument() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.rebuilt, rebuilt(at: 0))
+        for (directives, scope) in [
+            ([3], .document), ([3], .edit), ([3, -3], .document), ([4, -3], .document), ([4, -3], .edit), ([], .document),
+        ] as [([Int], RestylePlan.Scope)] {
+            await pipe.send(\.editChange, edited(4, fences: FenceCensus(directives: directives)))
+            #expect(pipe.value(\.restyleStep)?.plan?.scope == scope)
+        }
+    }
+
     @Test func caretOnlyRestylesOnChangeAndDragReplaysOnce() async {
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
-        await pipe.send(\.rebuilt, rebuilt(at: 2, activeTokens: [1]))
+        await pipe.send(\.rebuilt, rebuilt(activeTokens: [1], at: 2))
         await pipe.send(\.selectionChange, select(3, activeTokens: [1]))
         #expect(pipe.value(\.restyleStep)?.plan == nil)
         await pipe.send(\.selectionChange, select(8, interaction: .drag))
@@ -577,7 +788,7 @@ struct MarkdownEditorPipelineTests {
 
     @Test func replacementClearsStyleHistory() async {
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
-        await pipe.send(\.rebuilt, rebuilt(at: 5, activeTokens: [4], backticks: 2))
+        await pipe.send(\.rebuilt, rebuilt(activeTokens: [4], at: 5, fences: FenceCensus(backticks: 2)))
         await pipe.send(\.change, edit(1))
         #expect(pipe.session.hasStyledDocument)
         await pipe.send(\.change, update("a", externalChanged: true))
@@ -680,10 +891,10 @@ struct MarkdownEditorPipelineTests {
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
         let log = ActionLog(pipe)
         await pipe.send(\.presentationWork, each: [
-            PresentationWork(annotations: .all), PresentationWork(tables: true),
+            PresentationWork(annotations: .all), PresentationWork(tables: true), PresentationWork(components: true),
             PresentationWork(annotations: .visible, tables: true),
         ])
-        #expect(log.actions == [.present(PresentationWork(annotations: .all, tables: true))])
+        #expect(log.actions == [.present(PresentationWork(annotations: .all, components: true, tables: true))])
         #expect(pipe.value(\.presentation) == PresentationFlushStage())
     }
 
@@ -795,6 +1006,19 @@ struct MarkdownEditorPipelineTests {
         })
     }
 
+    @Test func aClosedDirectiveRestylesAllItsLines() {
+        let text = "a\n:::note\nb\nc\n:::\nd\ne" as NSString
+        let directive = NSRange(location: 2, length: 15)
+        let token = MarkdownToken(kind: .containerDirective, range: directive, contentRange: directive, markerRanges: [])
+        let plan = RestylePlan(
+            activeTokens: [], caret: text.length, closedComponent: 2, previousActiveTokens: [], scope: .spans,
+            showsCaret: true, storageGeneration: 0
+        )
+        #expect(restyledParagraphs(in: text, plan: plan, platform: .macOS, tokens: [token]) == [
+            NSRange(location: 2, length: 16),
+        ])
+    }
+
     // MARK: Helpers
 
     /// Records every action in the order a mounted host would perform them.
@@ -828,11 +1052,11 @@ struct MarkdownEditorPipelineTests {
     }
 
     private func edited(
-        _ caret: Int, activeTokens: Set<Int> = [], backticks: Int = 0, generation: UInt64 = 0
+        _ caret: Int, activeTokens: Set<Int> = [], fences: FenceCensus = FenceCensus(), generation: UInt64 = 0
     ) -> PendingEditStage.Change {
-        .commit(backticks: backticks, facts: RestyleFacts(
+        .commit(facts: RestyleFacts(
             activeTokens: activeTokens, caret: CaretContext(location: caret), storageGeneration: generation
-        ), fallback: TextSpan(location: caret))
+        ), fallback: TextSpan(location: caret), fences: fences)
     }
 
     /// One sentence without a word or mark that could join a second concept to the first.
@@ -852,9 +1076,21 @@ struct MarkdownEditorPipelineTests {
         #expect(pipe.session.activeTokens == [5, 6])
     }
 
-    private func rebuilt(at caret: Int, activeTokens: Set<Int> = [], backticks: Int = 0) -> RebuiltDocument {
+    private func reveal(_ component: CaretComponent, in pipe: TestPipe<MarkdownEditorPipeline>) async {
+        let inside = select(component.location + 4, component: component)
+        await pipe.send(\.isFocused, true)
+        await pipe.send(\.selectionChange, inside)
+        await pipe.send(\.componentIntent, .reveal(source: component.location))
+        await pipe.send(\.restyleChange, .refresh(facts: inside.facts, spans: []))
+        #expect(pipe.session.component.revealed == component.location)
+        #expect(pipe.session.activeTokens == [component.token])
+    }
+
+    private func rebuilt(
+        activeTokens: Set<Int> = [], at caret: Int, fences: FenceCensus = FenceCensus()
+    ) -> RebuiltDocument {
         RebuiltDocument(
-            activeTokens: activeTokens, backticks: backticks, caret: CaretContext(location: caret),
+            activeTokens: activeTokens, caret: CaretContext(location: caret), fences: fences,
             selection: TextSpan(location: caret)
         )
     }
@@ -862,6 +1098,7 @@ struct MarkdownEditorPipelineTests {
     private func select(
         _ caret: Int,
         activeTokens: Set<Int> = [],
+        component: CaretComponent? = nil,
         followsLink: Bool = false,
         interaction: SelectionChange.Interaction = .other,
         length: Int = 0,
@@ -873,6 +1110,7 @@ struct MarkdownEditorPipelineTests {
             facts: RestyleFacts(
                 activeTokens: activeTokens,
                 caret: CaretContext(location: caret, paragraph: paragraph, task: task),
+                component: component,
                 storageGeneration: 0,
                 table: table
             ),

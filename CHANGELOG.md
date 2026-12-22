@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `NativeTextViewWrapper` takes the height of its text where its parent leaves the
+  height open, such as in a component or a `ScrollView`.
+- `MarkdownComponent` and `NativeTextViewWrapper.components { Component(Badge.self) { … } }`:
+  typed props and SwiftUI views for `remark-directive` syntax (`:name[label]{…}`,
+  `::name…`, `:::name…` … `:::`), shown live in place of their source on macOS and
+  iOS. A view keeps its state (and an editor inside a `:::` block its focus) while the
+  text changes around it, and edits its own directive through
+  `context.update(_:)`, `context.update(_:body:)` and `context.startEditing()`.
+  Directives without a component stay plain text, and attributes that don't fit the
+  props show the source with a note about the one at fault.
 - `MarkdownFormatting.inlineStyles(for:in:)` and
   `MarkdownEditorController.currentInlineStyles`: report inline styles
   (`.bold`, `.italic`, `.strikethrough`, `.code`, `.mark`) active at the
@@ -114,6 +124,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checking is enabled.
 
 ### Fixed
+- Typing right beside a `$$` block no longer joins the text to a line that isn't
+  empty. It gets a line of its own.
+- Text that differs from earlier text only in its Unicode normalization (`é` as one
+  character or two) no longer gets the token ranges of the other, which could crash.
 - iOS: keep markdown syntax collapsed when the editor does not have keyboard
   focus, reveal it on focus, and collapse active markers on blur.
 - macOS: an editor showing the top of its document stays at the top when its

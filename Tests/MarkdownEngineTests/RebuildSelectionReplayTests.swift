@@ -179,7 +179,7 @@ struct RebuildSelectionReplayTests {
     @Test func rebuildSeedsSelectionBookkeeping() {
         let (coord, tv) = makeEditor()
         coord.runtime.send(RebuiltDocument(
-            activeTokens: [7, 8, 9], backticks: 2, caret: CaretContext(location: 9_999),
+            activeTokens: [7, 8, 9], caret: CaretContext(location: 9_999), fences: FenceCensus(backticks: 2),
             selection: TextSpan(location: 9_999)
         ))
 
@@ -188,7 +188,7 @@ struct RebuildSelectionReplayTests {
         #expect(coord.isMutatingStorage == false)   // defer cleared it
         let parsed = coord.parsedDocument(for: tv.string)
         let expected = coord.activeIndices(
-            in: tv.string as NSString, revealed: nil, selection: tv.selectedRange(), tokens: parsed.tokens
+            in: tv.string as NSString, revealed: RevealedSource(), selection: tv.selectedRange(), tokens: parsed.tokens
         )
         #expect(coord.session.activeTokens == expected)
     }

@@ -67,6 +67,12 @@ configuration.services = services
 
 - ``NativeTextViewWrapper``
 
+### Components
+
+- ``MarkdownComponent``
+- ``MarkdownComponentContext``
+- ``MarkdownContainerContext``
+
 ### Configuration
 
 - ``MarkdownEditorConfiguration``

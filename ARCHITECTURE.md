@@ -36,7 +36,8 @@ regexes are gone, replaced by hand-written scanners and a real syntax tree.
 
 1. **`BlockParser`** splits the document into a flat, gap-free (tiling)
    sequence of `Block`s: `heading`, `paragraph`, `blockquote`, `list`,
-   `fencedCode`, `blockLatex`, `table`, `thematicBreak`, `blank`. Hand-written
+   `fencedCode`, `blockLatex`, `table`, `thematicBreak`, `blank`, and the
+   `remark-directive` blocks `leafDirective` and `containerDirective`. Hand-written
    line scanners. It memoizes the last parse (UTF-16 buffer cache) so the
    per-keystroke callers share one line-scan.
 2. **`InlineParser`** turns a single inline-bearing block's text into an inline
@@ -64,6 +65,20 @@ shapes are reproduced 1:1 from the old regex tokenizer (parity-checked), so the
 consumers that still read tokens — the NSImage render passes, code-block
 handling, `MarkdownInputHandler`, `ContextMenu`, and `MarkdownDetection`
 (caret-aware active-token indices) — keep working unchanged.
+
+**Invariant:** Directives (`MarkdownDirective`) parse the same whatever an editor
+has registered with `.components { … }`. The parse caches are shared by every
+editor in the process, so the registry stays out of the parser. A container's
+body is raw text to the editor around it. The grammar tracks
+[`remark-directive` 4.0.0](https://github.com/remarkjs/remark-directive/tree/23b8f416da165b6ddaa4c5e7e82addaf6dcb96a9)
+and [`micromark-extension-directive` 4.0.0](https://github.com/micromark/micromark-extension-directive/tree/d56ea8df2d3308f4f302ac2b260a2b700172f63b)
+([`directive-text.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/directive-text.js),
+[`directive-leaf.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/directive-leaf.js),
+[`directive-container.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/directive-container.js),
+[`factory-name.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/factory-name.js),
+[`factory-label.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/factory-label.js),
+[`factory-attributes.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/factory-attributes.js),
+[`test/index.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/test/index.js)).
 
 **Invariant:** Ranges everywhere are absolute UTF-16 `NSRange`s into the source
 (the editor is TextKit-2 / `NSTextView`-based, so UTF-16 offsets are the native
@@ -102,6 +117,11 @@ links (`+Images`), and rendered tables (`+Tables`). `MarkdownStyler+TaskCheckbox
 and `+BulletMarkers` no longer style (the AST styler does); they keep only the
 caret / selection range helpers (`taskSyntaxRange`, `bulletSyntaxRange`,
 `hrLineRange`) the text-view delegate uses.
+
+`+Components` collapses directives the same way, but leaves the measured size of a live
+SwiftUI view free instead of attaching an image. The coordinator resolves which directives
+have a component and measures their views first (`ComponentOverlayController.resolve`), so
+the styler itself never sees SwiftUI.
 
 If the coordinator passes `scopedRanges`, only the intersecting blocks are
 re-styled — the optimization that keeps per-keystroke restyling cheap.
@@ -147,6 +167,15 @@ Two sub-folders matter:
   boost, spell policy, caret workarounds, frame/overscroll management)
 - `Coordinator/` — `NSTextViewDelegate` glue, split by concern (restyling,
   writing-tools, find, code-blocks, inline selection, autocorrect)
+
+`ComponentOverlayController` keeps one live view per directive that has a component and puts
+it over the space the styler left. `EditorComponentSession` is what the user and the views do
+with them: stepping into the source, deleting, writing props back.
+
+**Invariant:** A component is found through the storage, never through a remembered range. Its
+directive's whole source carries `.componentID`, which moves with the text, survives a rewrite of
+the directive, and leads to the view. Whether a directive is open as Markdown is the pipe's to
+know (`ComponentSessionStage`).
 
 Application of `[StyledRange]` to text storage happens in
 `Coordinator/NativeTextViewCoordinator+Restyling.swift` →

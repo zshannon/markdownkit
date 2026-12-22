@@ -96,6 +96,41 @@ struct EditorUIKitTests {
         #expect(writes == ["Restored!"])
     }
 
+    private struct Note: MarkdownComponent {
+        static let name = "note"
+        var label: String?
+    }
+
+    @Test func nestedEditorOutlivesUpdatesOfItsContainer() throws {
+        func registration(fontSize: CGFloat) -> MarkdownComponentRegistration {
+            Component(Note.self) { note, body, context in
+                Text(note.label ?? "")
+                NativeTextViewWrapper(
+                    text: Binding(get: { body }, set: { context.update(note, body: $0) }), fontSize: fontSize
+                )
+            }
+        }
+        func directive(_ source: String) throws -> MarkdownDirective {
+            try #require(MarkdownDirective(source: source))
+        }
+        let actions = MarkdownComponentActions(replaceSource: { _ in }, revealSource: {})
+        let host = try registration(fontSize: 14).makeHost(directive(":::note[A]\nx\n:::"), true, actions)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.rootViewController = host.viewController
+        window.isHidden = false
+        window.layoutIfNeeded()
+        let nested = try #require(Harness.find(MarkdownUITextView.self, in: window))
+        #expect(nested.string == "x")
+        try host.update(directive(":::note[B]\nx **y**\n:::"), isEditable: true)
+        #expect(registration(fontSize: 18).refresh(host))
+        window.layoutIfNeeded()
+        #expect(Harness.find(MarkdownUITextView.self, in: window) === nested)
+        #expect(nested.string == "x **y**")
+        #expect(nested.baseFont.pointSize == 18)
+    }
+
     @Test func tableCellCommitSurvivesTypingImmediatelyAboveTable() throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try #require(scene.keyWindow)
@@ -1554,6 +1589,559 @@ struct EditorUIKitTests {
         await h.spin(0.2)
         #expect(tv.string == committed)
         #expect(boxB.text == committed)
+    }
+}
+
+// MARK: - Components
+
+private struct Callout: MarkdownComponent {
+    static let name = "callout"
+    var label: String?
+}
+
+private struct Pill: MarkdownComponent {
+    static let name = "pill"
+    var height: Double?
+    var label: String
+}
+
+private struct Video: MarkdownComponent {
+    static let name = "video"
+    let id: String
+}
+
+/// Directives shown as SwiftUI views in the real wrapper.
+@MainActor
+@Suite("Components in the UIKit editor", .serialized)
+struct ComponentUIKitTests {
+    @MainActor
+    @Observable
+    final class Model {
+        @ObservationIgnored fileprivate var callout: MarkdownContainerContext<Callout>?
+        var calloutHeight: CGFloat = 60
+        var configuration = MarkdownEditorConfiguration.default
+        var documentId = "a"
+        /// Identities SwiftUI gave the callouts, which only survive an update in place.
+        @ObservationIgnored var identities: [UUID] = []
+        var isRegistered = true
+        @ObservationIgnored fileprivate var pill: MarkdownComponentContext<Pill>?
+        var text: String
+        @ObservationIgnored fileprivate var video: MarkdownComponentContext<Video>?
+
+        init(_ text: String) {
+            self.text = text
+        }
+    }
+
+    private struct CalloutView: View {
+        let bodyText: String
+        @State private var identity = UUID()
+        let model: Model
+        let update: (String) -> Void
+
+        var body: some View {
+            model.identities.append(identity)
+            return VStack(alignment: .leading, spacing: 0) {
+                Color.orange.frame(height: model.calloutHeight)
+                NativeTextViewWrapper(text: Binding(get: { bodyText }, set: update), fontSize: 15)
+            }
+        }
+    }
+
+    private struct Root: View {
+        let controller: MarkdownEditorController
+        let model: Model
+
+        var body: some View {
+            let isRegistered = model.isRegistered
+            NativeTextViewWrapper(
+                text: Bindable(model).text,
+                configuration: model.configuration,
+                fontSize: 15,
+                documentId: model.documentId,
+                controller: controller
+            )
+            .components {
+                if isRegistered {
+                    Component(Pill.self) { pill, context in
+                        model.pill = context
+                        return Text(pill.label).frame(height: pill.height ?? 12)
+                    }
+                    Component(Video.self) { video, context in
+                        model.video = context
+                        return Color.blue.aspectRatio(4, contentMode: .fit).overlay { Text(video.id) }
+                    }
+                    Component(Callout.self) { callout, body, context in
+                        model.callout = context
+                        return CalloutView(bodyText: body, model: model) { context.update(callout, body: $0) }
+                    }
+                }
+            }
+        }
+    }
+
+    @MainActor
+    private struct Mounted {
+        let model: Model
+        var ns: NSString { tv.string as NSString }
+        let tv: MarkdownUITextView
+        let window: UIWindow
+
+        func attribute<Value>(_ key: NSAttributedString.Key, at location: Int) -> Value? {
+            guard location < tv.textStorage.length else { return nil }
+            return tv.textStorage.attribute(key, at: location, effectiveRange: nil) as? Value
+        }
+
+        func box(at location: Int) -> (any HostedComponentBox)? {
+            attribute(.componentID, at: location).flatMap { tv.componentOverlays.box($0) }
+        }
+
+        func isHidden(_ range: NSRange) -> Bool {
+            guard range.location != NSNotFound else { return false }
+            return (range.location..<NSMaxRange(range)).allSatisfy { index in
+                let color: UIColor? = attribute(.foregroundColor, at: index)
+                let font: UIFont? = attribute(.font, at: index)
+                return color == .clear && ((font?.pointSize ?? 15) <= 0.2 || space(at: index) != nil)
+            }
+        }
+
+        func range(of string: String) -> NSRange {
+            ns.range(of: string)
+        }
+
+        func space(at location: Int) -> CGSize? {
+            (attribute(.componentAnchor, at: location) as NSValue?)?.cgRectValue.size
+        }
+
+        /// Presses Return or, without `text`, Backspace. The keyboard asks the delegate first.
+        func press(_ text: String = "") {
+            var range = tv.selectedRange
+            if text.isEmpty, range.length == 0 { range = NSRange(location: range.location - 1, length: 1) }
+            guard tv.delegate?.textView?(tv, shouldChangeTextIn: range, replacementText: text) != false else { return }
+            if text.isEmpty { tv.deleteBackward() } else { tv.insertText(text) }
+        }
+
+        /// Runs whatever SwiftUI and the pipe have put off, without waiting on the clock.
+        func settle() async {
+            for _ in 0..<4 {
+                window.layoutIfNeeded()
+                for _ in 0..<2 {
+                    await withCheckedContinuation { continuation in
+                        DispatchQueue.main.async { continuation.resume() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func mount(_ text: String) async throws -> Mounted {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let controller = MarkdownEditorController()
+        let model = Model(text)
+        window.rootViewController = UIHostingController(rootView: Root(controller: controller, model: model))
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        let mounted = Mounted(model: model, tv: try #require(controller.textView), window: window)
+        await mounted.settle()
+        return mounted
+    }
+
+    private let sources = ["See :pill[x] here", "::video{id=abc}", ":::callout[A]\nbody\n:::"]
+
+    @Test func everyFormShowsAsItsView() async throws {
+        let h = try await mount("Intro\n\n" + sources.joined(separator: "\n\n") + "\n\n::unknown\n\nOutro")
+        defer { h.window.isHidden = true }
+        let column = h.tv.textContainer.size.width
+        for (source, isBlock) in [(":pill[x]", false), ("::video{id=abc}", true), (":::callout[A]\nbody\n:::", true)] {
+            let range = h.range(of: source)
+            #expect(h.isHidden(range))
+            let anchor = source.hasPrefix(":::") ? NSMaxRange(range) - 3 : range.location
+            let box = try #require(h.box(at: anchor))
+            let view = try #require(box.viewController.view)
+            #expect(h.space(at: anchor) == box.size)
+            #expect(isBlock ? abs(box.size.width - column) < 1 : box.size.width < 60)
+            #expect(view.isHidden == false)
+            #expect(view.superview === h.tv)
+            #expect(view.frame.size == box.size)
+            let segment = try #require(h.tv.layoutBridge?.segment(at: anchor))
+            #expect(abs(view.frame.minX - h.tv.textContainerInset.left - segment.rect.minX) < 0.5)
+            if isBlock {
+                #expect(abs(segment.rect.height - box.size.height) < 0.5)
+                #expect(abs(view.frame.minY - h.tv.textContainerInset.top - segment.rect.minY) < 0.5)
+            }
+            // Its touches are not for the text underneath.
+            let point = CGPoint(x: view.frame.minX + 4, y: view.frame.midY)
+            #expect(h.tv.componentOverlays.containsOverlay(at: point, in: h.tv))
+        }
+        #expect(!h.isHidden(h.range(of: "::unknown")))
+        #expect((h.attribute(.componentID, at: h.range(of: "::unknown").location) as Int?) == nil)
+        let video = try #require(h.box(at: h.range(of: "::video").location))
+        #expect(video.size.height == (column / 4).rounded(.up))
+    }
+
+    @Test func malformedPropsStayAndSayWhy() async throws {
+        let h = try await mount("::video{start=1}\n\nOutro")
+        defer { h.window.isHidden = true }
+        #expect(!h.isHidden(h.range(of: "::video{start=1}")))
+        let message: String = try #require(h.attribute(.componentError, at: h.range(of: "}").location))
+        #expect(message.contains("“id”"))
+    }
+
+    @Test(arguments: ["::video{id=abc}", ":::callout[A]\nbody\n:::"])
+    func startEditingOpensTheSourceUntilFocusIsLost(source: String) async throws {
+        let h = try await mount("Intro\n\n\(source)\n\nOutro")
+        defer { h.window.isHidden = true }
+        let range = h.range(of: source)
+        let view = try #require(h.box(at: range.location)?.viewController.view)
+        if source.hasPrefix(":::") { h.model.callout?.startEditing() } else { h.model.video?.startEditing() }
+        #expect(h.tv.isFirstResponder)
+        #expect(h.tv.session.component.revealed == range.location)
+        #expect(h.tv.selectedRange.length == 0)
+        #expect(h.tv.selectedRange.location > range.location && h.tv.selectedRange.location < NSMaxRange(range))
+        #expect(!h.isHidden(range))
+        #expect(view.isHidden)
+        await h.settle()
+        #expect(!h.isHidden(range))
+
+        try #require(h.tv.resignFirstResponder())
+        #expect(h.tv.session.component.revealed == nil)
+        #expect(h.isHidden(range))
+        await h.settle()
+        #expect(h.box(at: range.location)?.viewController.view === view)
+        #expect(view.isHidden == false)
+
+        // The caret is still in there, so coming back opens it again.
+        try #require(h.tv.becomeFirstResponder())
+        #expect(h.tv.session.component.revealed == range.location)
+        #expect(!h.isHidden(range))
+        h.tv.selectedRange = NSRange(location: 0, length: 0)
+        await h.settle()
+        #expect(h.isHidden(range))
+        #expect(view.isHidden == false)
+    }
+
+    @Test func aTapLeavesTheKeyboardWhereItIs() async throws {
+        let h = try await mount("Intro\n\n\(sources[2])\n\nOutro")
+        defer { h.window.isHidden = true }
+        let range = h.range(of: sources[2])
+        let id: Int = try #require(h.attribute(.componentID, at: range.location))
+        h.tv.touchedComponent(id)
+        #expect(h.tv.selectedRange == NSRange(location: NSMaxRange(range), length: 0))
+        #expect(!h.tv.isFirstResponder)
+        let view = try #require(h.box(at: range.location)?.viewController.view)
+        let nested = try #require(EditorUIKitTests.Harness.find(MarkdownUITextView.self, in: view))
+        try #require(nested.becomeFirstResponder())
+        h.tv.touchedComponent(id)
+        await h.settle()
+        #expect(nested.isFirstResponder)
+        #expect(h.isHidden(range))
+        #expect(view.isHidden == false)
+    }
+
+    /// The focus a component takes from a cell above it writes that cell, which moves the component.
+    @Test func aCellThatIsWrittenFirstMovesNothingElse() async throws {
+        let source = "::video{id=abc}"
+        let h = try await mount("| a | b |\n|---|---|\n| 1 | 2 |\n\n\(source)\n\nOutro")
+        defer { h.window.isHidden = true }
+        let before = h.range(of: source)
+        let grid = try #require(h.tv.tableOverlays.values.first?.gridView)
+        grid.beginEditing(column: 0, row: 1)
+        let field = try #require(grid.field)
+        try #require(field.isFirstResponder)
+        field.text = "a longer cell"
+        h.model.video?.startEditing()
+        #expect(h.tv.string.contains("a longer cell"))
+        let after = h.range(of: source)
+        #expect(after.location > before.location)
+        #expect(h.tv.isFirstResponder)
+        #expect(h.tv.session.component.revealed == after.location)
+        let caret = h.tv.selectedRange
+        #expect(caret.length == 0 && NSLocationInRange(caret.location, after))
+        #expect(!h.isHidden(after))
+        await h.settle()
+        #expect(h.tv.selectedRange == caret)
+        #expect(!h.isHidden(after))
+    }
+
+    /// Swift says that both labels are equal, but only one of them has two UTF-16 units.
+    @Test func aLabelIsAsLongAsItIsWritten() async throws {
+        for label in ["e\u{301}", "\u{E9}", "e\u{301}"] {
+            let source = ":pill[\(label)]"
+            let h = try await mount(source)
+            defer { h.window.isHidden = true }
+            try #require(h.ns.length == source.utf16.count)
+            #expect(h.isHidden(NSRange(location: 0, length: h.ns.length)))
+        }
+    }
+
+    @Test func openOrInvalidSourceIgnoresItsComponent() async throws {
+        let h = try await mount("Intro\n\n::pill[b]{height=20}\n\nOutro")
+        defer { h.window.isHidden = true }
+        let pill = try #require(h.model.pill)
+        pill.startEditing()
+        h.tv.selectedRange = NSRange(location: h.range(of: "}").location, length: 0)
+        h.press("x")
+        pill.update(Pill(label: "new"))
+        await h.settle()
+        pill.update(Pill(label: "new"))
+        #expect(h.tv.string == "Intro\n\n::pill[b]{height=20x}\n\nOutro")
+        h.tv.selectedRange = NSRange(location: 0, length: 0)
+        await h.settle()
+        #expect(h.tv.session.component.revealed == nil)
+        try #require(h.attribute(.componentError, at: h.range(of: "}").location) as String? != nil)
+        pill.update(Pill(label: "new"))
+        #expect(h.tv.string == "Intro\n\n::pill[b]{height=20x}\n\nOutro")
+    }
+
+    @Test func typingBetweenTwoBlocksLeavesBothAlone() async throws {
+        let h = try await mount("::video{id=a}\n::video{id=b}")
+        defer { h.window.isHidden = true }
+        try #require(h.tv.becomeFirstResponder())
+        h.tv.selectedRange = NSRange(location: NSMaxRange(h.range(of: "::video{id=a}")), length: 0)
+        h.press("x")
+        #expect(h.tv.string == "::video{id=a}\nx\n::video{id=b}")
+        await h.settle()
+        #expect(h.isHidden(h.range(of: "::video{id=a}")))
+        #expect(h.isHidden(h.range(of: "::video{id=b}")))
+    }
+
+    @Test func keysStepInSelectAndDelete() async throws {
+        let text = "Intro\n\n::video{id=abc}\n\nOutro"
+        let h = try await mount(text)
+        defer { h.window.isHidden = true }
+        let range = h.range(of: "::video{id=abc}")
+        try #require(h.tv.becomeFirstResponder())
+        let behind = NSRange(location: NSMaxRange(range), length: 0)
+        h.tv.selectedRange = behind
+        #expect(h.isHidden(range))
+        let keys = try #require(h.tv.keyCommands).filter(\.wantsPriorityOverSystemBehavior)
+        #expect(Set(keys.compactMap(\.input)) == [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputUpArrow])
+        let left = try #require(keys.first { $0.input == UIKeyCommand.inputLeftArrow })
+        _ = h.tv.perform(left.action, with: left)
+        #expect(h.tv.selectedRange == NSRange(location: NSMaxRange(range) - 1, length: 0))
+        #expect(!h.isHidden(range))
+        #expect(h.tv.keyCommands?.contains(where: \.wantsPriorityOverSystemBehavior) != true)
+
+        h.tv.selectedRange = NSRange(location: 0, length: 0)
+        h.tv.selectedRange = behind
+        h.press()
+        #expect(h.tv.string == text)
+        #expect(h.tv.selectedRange == range)
+        h.press("\n")
+        #expect(h.tv.string == text)
+        #expect(!h.isHidden(range))
+        h.tv.selectedRange = NSRange(location: 0, length: 0)
+        h.tv.selectedRange = behind
+        h.press("x")
+        #expect(h.tv.string == "Intro\n\n::video{id=abc}\nx\nOutro")
+        h.press()
+        h.tv.selectedRange = behind
+        h.press()
+        h.press()
+        // UIKit takes a blank line along with a whole paragraph.
+        #expect(h.tv.string.split(separator: "\n") == ["Intro", "Outro"])
+        await h.settle()
+        #expect(h.model.text == h.tv.string)
+        #expect(h.tv.componentOverlays.isEmpty)
+    }
+
+    @Test func updatesRewriteTheDirective() async throws {
+        let h = try await mount("Intro :pill[a]{gone=1} on\n\n:::callout[A]{gone=1}\nold\n:::\n\nOutro")
+        defer { h.window.isHidden = true }
+        let pill = try #require(h.box(at: h.range(of: ":pill").location))
+        h.model.pill?.update(Pill(height: 40, label: "b"))
+        #expect(h.tv.string.hasPrefix("Intro :pill[b]{height=40.0} on\n"))
+        // Not yet: a button's action runs while SwiftUI still hands out the old text.
+        #expect(h.model.text.hasPrefix("Intro :pill[a]{gone=1} on\n"))
+        await h.settle()
+        #expect(h.model.text == h.tv.string)
+        #expect(h.box(at: h.range(of: ":pill").location) === pill)
+        #expect(pill.viewController.view.frame.height == 40)
+
+        let callout = try #require(h.box(at: h.range(of: ":::callout").location))
+        let before = h.tv.string
+        h.model.callout?.update(Callout(), body: "new\n:::")
+        #expect(h.tv.string == "Intro :pill[b]{height=40.0} on\n\n::::callout\nnew\n:::\n::::\n\nOutro")
+        await h.settle()
+        #expect(h.model.text == h.tv.string)
+        let written = h.range(of: "::::callout\nnew\n:::\n::::")
+        #expect(h.isHidden(written))
+        #expect(h.box(at: written.location) === callout)
+        h.tv.undoManager?.undo()
+        #expect(h.tv.string == before)
+        #expect(h.isHidden(h.range(of: ":::callout[A]{gone=1}\nold\n:::")))
+        await h.settle()
+        #expect(h.box(at: h.range(of: ":::callout").location)?.viewController.view.isHidden == false)
+        #expect(h.model.text == before)
+    }
+
+    /// The caret stays with its text, on either side of what a component rewrites.
+    @Test(arguments: [false, true], ["a", "longer"])
+    func updatesLeaveTheCaretWithItsText(isFocused: Bool, label: String) async throws {
+        let text = "Intro\n\n::pill[b]\n\nOutro"
+        for location in [3, NSMaxRange((text as NSString).range(of: "::pill[b]")), text.utf16.count - 2] {
+            let h = try await mount(text)
+            defer { h.window.isHidden = true }
+            if isFocused { try #require(h.tv.becomeFirstResponder()) }
+            h.tv.selectedRange = NSRange(location: location, length: 0)
+            h.model.pill?.update(Pill(label: label))
+            let expected = location == 3 ? 3 : location + label.count - 1
+            #expect(h.tv.selectedRange == NSRange(location: expected, length: 0))
+            await h.settle()
+            #expect(h.tv.string == "Intro\n\n::pill[\(label)]\n\nOutro")
+            #expect(h.tv.selectedRange == NSRange(location: expected, length: 0))
+        }
+    }
+
+    /// Keeps the text the way most apps do, and shows where the caret is.
+    private struct StatefulRoot: View {
+        let controller: MarkdownEditorController
+        let model: Model
+        @State var text: String
+
+        var body: some View {
+            VStack {
+                Text("\(controller.selection.location)")
+                NativeTextViewWrapper(text: $text, fontSize: 15, controller: controller).components {
+                    Component(Pill.self) { pill, context in
+                        Button(pill.label) { context.update(Pill(label: "c")) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func accessibilityButton(in element: NSObject) -> NSObject? {
+        if element.accessibilityTraits.contains(.button) { return element }
+        let children = (element.accessibilityElements ?? []) + ((element as? UIView)?.subviews ?? [])
+        return children.lazy.compactMap { $0 as? NSObject }.compactMap(accessibilityButton).first
+    }
+
+    /// SwiftUI still hands out the old text for a moment after a component has written a new one.
+    @Test func anUpdateFromASwiftUIActionIsNoNewDocument() async throws {
+        let h = try await mount("")
+        defer { h.window.isHidden = true }
+        let controller = MarkdownEditorController()
+        h.window.rootViewController = UIHostingController(
+            rootView: StatefulRoot(controller: controller, model: h.model, text: "Intro\n\n::pill[b]\n\nOutro")
+        )
+        h.window.layoutIfNeeded()
+        await h.settle()
+        let tv = try #require(controller.textView)
+        try #require(tv.becomeFirstResponder())
+        final class Edits { var ranges: [NSRange] = [] }
+        let edits = Edits()
+        let observer = NotificationCenter.default.addObserver(
+            forName: NSTextStorage.didProcessEditingNotification, object: tv.textStorage, queue: nil
+        ) { note in
+            MainActor.assumeIsolated {
+                if tv.textStorage.editedMask.contains(.editedCharacters) { edits.ranges.append(tv.textStorage.editedRange) }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        let id = try #require(tv.textStorage.attribute(.componentID, at: 7, effectiveRange: nil) as? Int)
+        let view = try #require(tv.componentOverlays.box(id)?.viewController.view)
+        let button = try #require(accessibilityButton(in: view))
+        // As a tap does, whose caret SwiftUI has yet to show when the button acts.
+        tv.touchedComponent(id)
+        #expect(button.accessibilityActivate())
+        await h.settle()
+        #expect(tv.string == "Intro\n\n::pill[c]\n\nOutro")
+        #expect(tv.selectedRange == NSRange(location: 16, length: 0))
+        #expect(edits.ranges.count == 1)
+    }
+
+    @Test func anEditorInAContainerWritesItsBodyAndGrows() async throws {
+        let h = try await mount("Intro\n\n:::callout[A]\nbody\n:::\n\nOutro")
+        defer { h.window.isHidden = true }
+        let source = h.range(of: ":::callout").location
+        let box = try #require(h.box(at: source))
+        let nested = try #require(EditorUIKitTests.Harness.find(MarkdownUITextView.self, in: box.viewController.view))
+        #expect(nested.string == "body")
+        let height = box.size.height
+        try #require(nested.becomeFirstResponder())
+        nested.selectedRange = NSRange(location: 4, length: 0)
+        for (typed, body) in [(" **a**", "body **a**"), ("\nb\nc", "body **a**\nb\nc")] {
+            nested.insertText(typed)
+            await h.settle()
+            #expect(h.tv.string == "Intro\n\n:::callout[A]\n\(body)\n:::\n\nOutro")
+            #expect(h.model.text == h.tv.string)
+            #expect(nested.isFirstResponder)
+            #expect(nested.string == body)
+            #expect(nested.selectedRange == NSRange(location: body.utf16.count, length: 0))
+        }
+        #expect(EditorUIKitTests.Harness.find(MarkdownUITextView.self, in: box.viewController.view) === nested)
+        #expect(h.box(at: source) === box)
+        #expect(Set(h.model.identities).count == 1)
+        #expect(box.size.height > height + 20)
+        #expect(h.space(at: h.ns.range(of: ":::", options: .backwards).location) == box.size)
+        #expect(box.viewController.view.frame.size == box.size)
+    }
+
+    @Test func viewsGrowWithTheirContentAndTheColumn() async throws {
+        let h = try await mount("Intro\n\n:::callout[A]\nbody\n:::\n\n::video{id=a}\n\nOutro")
+        defer { h.window.isHidden = true }
+        let anchor = h.ns.range(of: ":::\n\n").location
+        let callout = try #require(h.box(at: anchor)), video = try #require(h.box(at: h.range(of: "::video").location))
+        let height = callout.size.height, top = video.viewController.view.frame.minY
+        h.model.calloutHeight += 80
+        await h.settle()
+        #expect(h.space(at: anchor)?.height == height + 80)
+        #expect(callout.viewController.view.frame.height == height + 80)
+        #expect(abs(video.viewController.view.frame.minY - top - 80) < 1)
+        h.window.frame.size.width = 600
+        await h.settle()
+        let column = h.tv.textContainer.size.width
+        #expect(column > 500)
+        #expect(video.size == CGSize(width: column, height: (column / 4).rounded(.up)))
+        #expect(video.viewController.view.frame.size == video.size)
+    }
+
+    @Test func registrationsModesAndDocumentsTakeTheirViewsAway() async throws {
+        let h = try await mount("::video{id=a}\n\nOutro")
+        defer { h.window.isHidden = true }
+        func view() -> UIView? { h.box(at: 0)?.viewController.view }
+        h.model.isRegistered = false
+        await h.settle()
+        #expect(h.tv.componentOverlays.isEmpty)
+        #expect(!h.isHidden(h.range(of: "::video{id=a}")))
+        h.model.isRegistered = true
+        await h.settle()
+        #expect(view()?.isHidden == false)
+        h.model.video?.startEditing()
+        try #require(h.tv.session.component.revealed == 0)
+        h.model.configuration.renderingMode = .source
+        await h.settle()
+        #expect(h.tv.session.component.revealed == nil)
+        #expect(h.tv.componentOverlays.isEmpty)
+        h.model.configuration.renderingMode = .formatted
+        await h.settle()
+        let first = try #require(view())
+        h.model.documentId = "b"
+        h.model.text = "::video{id=b}"
+        await h.settle()
+        #expect(first.superview == nil)
+        #expect(view() != nil && view() !== first)
+    }
+
+    @Test func viewsFarFromTheViewportStayHidden() async throws {
+        let filler = String(repeating: "A line of text that takes some space.\n\n", count: 120)
+        let h = try await mount("::video{id=a}\n\n\(filler)::video{id=b}")
+        defer { h.window.isHidden = true }
+        let near = try #require(h.box(at: 0)?.viewController.view)
+        let far = try #require(h.box(at: h.range(of: "::video{id=b}").location)?.viewController.view)
+        #expect(near.isHidden == false)
+        #expect(far.isHidden)
+        h.tv.setContentOffset(CGPoint(x: 0, y: h.tv.contentSize.height - h.tv.bounds.height), animated: false)
+        await h.settle()
+        // Laying out the end can move it.
+        h.tv.setContentOffset(CGPoint(x: 0, y: h.tv.contentSize.height - h.tv.bounds.height), animated: false)
+        await h.settle()
+        #expect(far.isHidden == false)
+        #expect(far.frame.intersects(h.tv.bounds))
+        #expect(near.isHidden)
     }
 }
 #endif

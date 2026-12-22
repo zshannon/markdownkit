@@ -258,6 +258,51 @@ Card widths are in `configuration.linkPreviews`. Link destinations reach
 `onLinkClick` as written: relative paths and `mailto:` are no longer turned
 into `https://` URLs.
 
+### SwiftUI Components
+
+Show your own views for [`remark-directive` 4.0.0](https://github.com/remarkjs/remark-directive/tree/23b8f416da165b6ddaa4c5e7e82addaf6dcb96a9)
+([readme](https://github.com/remarkjs/remark-directive/blob/23b8f416da165b6ddaa4c5e7e82addaf6dcb96a9/readme.md))
+syntax: `:name[label]{…}` inside a line, `::name…` on its own line, `:::name…` through
+`:::` around a body.
+
+The parser mirrors the grammar of [`micromark-extension-directive` 4.0.0](https://github.com/micromark/micromark-extension-directive/tree/d56ea8df2d3308f4f302ac2b260a2b700172f63b)
+([`directive-text.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/directive-text.js),
+[`directive-leaf.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/directive-leaf.js),
+[`directive-container.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/directive-container.js),
+[`factory-name.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/factory-name.js),
+[`factory-label.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/factory-label.js),
+[`factory-attributes.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/dev/lib/factory-attributes.js),
+[`test/index.js`](https://github.com/micromark/micromark-extension-directive/blob/d56ea8df2d3308f4f302ac2b260a2b700172f63b/test/index.js)).
+One intentional tightening applies to inline `:name` directives: they require `[` or `{`
+and cannot follow a letter, digit, underscore, or colon, so `10:30` and `:smile:` stay prose.
+
+```swift
+struct Callout: MarkdownComponent {
+    static let name = "callout"
+    var label: String?
+    var tone: Tone?
+}
+
+NativeTextViewWrapper(text: $text)
+    .components {
+        Component(Badge.self) { badge in BadgeView(badge) }
+        Component(Callout.self) { callout, body, context in
+            CalloutView(callout) {
+                // Any view, including another editor for the body.
+                NativeTextViewWrapper(text: Binding(
+                    get: { body }, set: { context.update(callout, body: $0) }
+                ))
+            }
+        }
+    }
+```
+
+Props are read from the attributes by their coding keys. `context.update` rewrites the
+directive from the props (and body) alone, as one undoable edit, and `context.startEditing()`
+shows its Markdown. A directive without a component stays plain text, and one whose attributes
+don't fit the props says which one is at fault. Views don't inherit the SwiftUI environment
+around the editor, so inject what they need.
+
 ### Dropping Files
 
 Pass `onDropFiles` to accept files dragged onto the editor (Finder, Files,

@@ -78,7 +78,8 @@ struct FileDropAppKitTests {
             DroppedFile(url: URL(fileURLWithPath: "/tmp/notes.pdf")),
         ]
         tv.insertDroppedFiles(files, at: ("Before\n" as NSString).length)
-        try? await Task.sleep(for: .seconds(0.4))
+        // The binding hears of it a turn later, however long other tests hold up the main thread.
+        await drainEditorCallbacks()
 
         #expect(received == files)
         #expect(box.text == "Before\n![](_attachments/cat.png)\n[notes.pdf](_attachments/notes.pdf)After")
