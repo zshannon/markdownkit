@@ -39,298 +39,104 @@ extension NativeTextViewCoordinator {
     }
 
     public func textDidChange(_ notification: Notification) {
-        guard let tv = notification.object as? NSTextView else { return }
+        guard !isMutatingStorage, let tv = notification.object as? NSTextView else { return }
         // Before the early returns: the first keystroke must hide the placeholder.
         if let native = tv as? NativeTextView {
             native.needsFullLayoutOnClamp = true
             native.refreshPlaceholderVisibility()
             MainActor.assumeIsolated { native.markerBar.textDidChange() }
         }
-        let wtActive = isWritingToolsActive
-        if wtActive, wtDetectedMode == .unknown {
-            let firstEditLen = tv.textStorage?.editedRange.length ?? 0
-            if let sel = wtInitialSelectionRange, sel.length > 0 {
-                let threshold = max(10, Int(Double(sel.length) * 0.6))
-                wtDetectedMode = firstEditLen >= threshold ? .rewrite : .proofread
-            } else {
-                wtDetectedMode = .rewrite
-            }
-        }
-        if wtActive && wtDetectedMode == .proofread { return }
-
+        let edited = tv.textStorage?.editedRange
+        runtime.send(.editWritingTools(length: edited?.length ?? 0))
         guard !tv.hasMarkedText() else { return }
+        syncNative(deferred: true, in: tv)
+
         let text = tv.string
         let nsText = text as NSString
-        let safeLocation = min(tv.selectedRange().location, nsText.length)
-        let safeSelRange = NSRange(location: safeLocation, length: 0)
-        previousCaretLocation = safeSelRange.location
-        if !wtActive, !nsText.isEqual(to: lastSyncedText) {
-            scheduleBindingPublish(text, for: tv)
-        }
-
-        let paragraphRange = nsText.paragraphRange(for: safeSelRange)
-        let documentLength = nsText.length
-        let nextLocation = min(documentLength, NSMaxRange(paragraphRange))
-        let previousParagraph = paragraphRange.location > 0
-            ? nsText.paragraphRange(for: NSRange(location: max(0, paragraphRange.location - 1), length: 0))
-            : NSRange(location: NSNotFound, length: 0)
-        let nextParagraph = nextLocation < documentLength
-            ? nsText.paragraphRange(for: NSRange(location: nextLocation, length: 0))
-            : NSRange(location: NSNotFound, length: 0)
-        let editedRange = pendingEditedRange ?? tv.textStorage?.editedRange ?? safeSelRange
-        pendingEditedRange = nil
-        let wtEditedFallback: NSRange? = {
-            guard wtActive, let sel = wtInitialSelectionRange else { return nil }
-            let docLength = nsText.length
-            let loc = min(sel.location, docLength)
-            let len = min(sel.length, docLength - loc)
-            return NSRange(location: loc, length: len)
-        }()
-        let safeEditedRange: NSRange = {
-            if let wtRange = wtEditedFallback { return wtRange }
-            return editedRange.location == NSNotFound ? safeSelRange : editedRange
-        }()
-        let editedParagraphs = paragraphRanges(in: nsText, intersecting: safeEditedRange)
-        let paragraphCandidates: [NSRange] = [
-            previousParagraph,
-            paragraphRange,
-            nextParagraph
-        ] + editedParagraphs
-
-        // One allocation-free UTF-16 scan instead of a whole-document substring
-        // array per keystroke. (Ported from swift-markdown-engine #96.)
-        let backtickCount = MarkdownDetection.tripleBacktickCount(in: nsText)
-        let codeBlockStructureChanged = backtickCount != previousBacktickCount
-        previousBacktickCount = backtickCount
-
+        let caret = NSRange(location: min(tv.selectedRange().location, nsText.length), length: 0)
         let parsed = parsedDocument(for: text)
-        let tokens = parsed.tokens
-        let codeTokens = parsed.codeTokens
-        let latexTokens = parsed.latexTokens
-        let blockLatexTokens = parsed.blockLatexTokens
-        let preEditActiveTokenIndices = pendingPreEditActiveTokenIndices ?? previousActiveTokenIndices
-        pendingPreEditActiveTokenIndices = nil
-
-        activeTokenIndices = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: safeSelRange,
-            tokens: tokens,
-            in: nsText,
-            suppressed: !tv.isEditable, tableReveal: tableRevealPolicy
-        )
         updateAutocorrectSettings(
             tv,
-            caretLocation: safeSelRange.location,
-            codeTokens: codeTokens,
-            latexTokens: latexTokens,
-            allTokens: tokens
+            caretLocation: caret.location,
+            codeTokens: parsed.codeTokens,
+            latexTokens: parsed.latexTokens,
+            allTokens: parsed.tokens
         )
-
-        var effectiveParagraphCandidates = paragraphCandidates
-        if codeBlockStructureChanged {
-            effectiveParagraphCandidates = [NSRange(location: 0, length: nsText.length)]
-        }
-        // Restyle the latex paragraphs the EDIT touches; the caret entering or
-        // leaving a formula (rendered <-> raw) is covered by tokenRestyleParagraphs.
-        // Restyling every formula paragraph in the document on every keystroke
-        // widened the restyle to the whole document in formula-rich notes.
-        // (Ported from swift-markdown-engine #96.)
-        for token in latexTokens + blockLatexTokens
-        where NSIntersectionRange(token.range, safeEditedRange).length > 0
-            || NSLocationInRange(safeEditedRange.location, token.range) {
-            effectiveParagraphCandidates.append(nsText.paragraphRange(for: token.range))
-        }
-        effectiveParagraphCandidates.append(contentsOf: tokenRestyleParagraphs(
-            currentActiveTokenIndices: activeTokenIndices,
-            in: nsText,
-            previousActiveTokenIndices: preEditActiveTokenIndices,
-            tokens: tokens
+        observe(tv)
+        runtime.send(.commit(
+            backticks: MarkdownDetection.tripleBacktickCount(in: nsText),
+            facts: restyleFacts(in: tv, selection: caret, tokens: parsed.tokens),
+            fallback: TextSpan(edited.flatMap { $0.location == NSNotFound ? nil : $0 } ?? caret)
         ))
+    }
 
-        restyleTextView(tv, paragraphCandidates: effectiveParagraphCandidates, tokens: tokens)
-        updateCodeBlockSelection(textView: tv, tokens: tokens)
-        if wtActive {
-            previousActiveTokenIndices = activeTokenIndices
-            return
-        }
-        if let bottomTextView = tv as? NativeTextView,
-           let scrollView = tv.enclosingScrollView {
-            bottomTextView.recalcOverscroll(for: scrollView, forceFullLayout: false)
-            (scrollView as? ClampedScrollView)?.clampToInsets()
-            bottomTextView.revealInsertionPointAfterEdit()
-        }
-        previousActiveTokenIndices = activeTokenIndices
+    func settleEdit(in textView: NativeTextView) {
+        scheduleCodeBlockSelection(tokens: documentTokens(in: textView))
+        guard let scrollView = textView.enclosingScrollView else { return }
+        textView.recalcOverscroll(for: scrollView, forceFullLayout: false)
+        (scrollView as? ClampedScrollView)?.clampToInsets()
+        textView.revealInsertionPointAfterEdit()
     }
 
     public func textViewDidChangeSelection(_ notification: Notification) {
-        guard let tv = notification.object as? NSTextView else { return }
+        guard !isMutatingStorage, let tv = notification.object as? NSTextView else { return }
         MainActor.assumeIsolated { (tv as? NativeTextView)?.markerBar.selectionDidChange() }
-        if isWritingToolsActive { return }
-        let text = tv.string
-        if routeSelectionThroughTableGrid(tv, text: text) { return }
-        // During a document rebuild this fires re-entrantly (string assign + styled-string
-        // transfer both reset the selection). The rebuild produces the full styling and
-        // selection-derived state itself, so the rest of this pass is redundant — it
-        // replays the surviving side effects (selection states, autocorrect toggles,
-        // selection bookkeeping) at its end. (Ported from swift-markdown-engine #107.)
-        if isRebuildingDocument { return }
-        let nsText = text as NSString
-        let selRange = tv.selectedRange()
-        let currentEventType = NSApp.currentEvent?.type
-        // Mouse focus landing on a rendered link: navigate, do not reveal its source.
-        if currentEventType != .keyDown,
-           selRange.location < nsText.length,
-           tv.textStorage?.attribute(.link, at: selRange.location, effectiveRange: nil) != nil {
-            return
+        guard !session.writingTools.isActive, let native = tv as? NativeTextView else { return }
+        let selection = tv.selectedRange()
+        let interaction: SelectionChange.Interaction = switch NSApp.currentEvent?.type {
+        case .keyDown: .keyboard
+        case .leftMouseDown, .leftMouseUp: .click
+        case .leftMouseDragged, .periodic: .drag
+        default: .other
         }
-        updateSelectionStates(in: nsText, range: selRange)
-        let selLoc = selRange.location
+        observe(tv)
+        runtime.send(selectionChange(
+            // Mouse focus landing on a rendered link: navigate, do not reveal its source.
+            followsLink: interaction != .keyboard
+                && selection.location < (tv.string as NSString).length
+                && tv.textStorage?.attribute(.link, at: selection.location, effectiveRange: nil) != nil,
+            in: native,
+            interaction: interaction,
+            tokens: documentTokens(in: tv)
+        ))
+    }
 
+    /// Runs after the restyle, since revealing markers can change the line's height.
+    /// `previous` tells a keyboard move which edge of the selection moved.
+    func settleSelection(in textView: NativeTextView, previous: NSRange?, revealsCaret: Bool) {
+        let selection = textView.selectedRange()
+        let text = textView.string
         let parsed = parsedDocument(for: text)
-        let tokens = parsed.tokens
-        let codeTokens = parsed.codeTokens
-        let latexTokens = parsed.latexTokens
-        let blockLatexTokens = parsed.blockLatexTokens
-        let prevActive = activeTokenIndices
-        activeTokenIndices = MarkdownDetection.computeActiveTokenIndices(selectionRange: selRange, tokens: tokens, in: nsText, suppressed: !tv.isEditable, tableReveal: tableRevealPolicy)
+        updateSelectionStates(in: text as NSString, range: selection)
         updateAutocorrectSettings(
-            tv,
-            caretLocation: selLoc,
-            codeTokens: codeTokens,
-            latexTokens: latexTokens,
-            allTokens: tokens
+            textView,
+            caretLocation: selection.location,
+            codeTokens: parsed.codeTokens,
+            latexTokens: parsed.latexTokens,
+            allTokens: parsed.tokens
         )
-        let caretLoc = selRange.location
-        let paragraphRange = nsText.paragraphRange(for: NSRange(location: caretLoc, length: 0))
-
-        let shouldSkipSelectionRestyle = pendingEditedRange != nil
-        let tokensChanged = activeTokenIndices != prevActive
-        // Caret crossings in/out of `- [ ]` syntax need a restyle too: task
-        // checkboxes aren't tracked as tokens, so `tokensChanged` won't
-        // notice them, but the styler suppresses the checkbox glyph while
-        // the caret sits inside the syntax. Without this signal a
-        // cursor-out (after editing the brackets) leaves the line stuck on
-        // raw chars.
-        let prevTaskSyntax = previousCaretLocation.flatMap {
-            MarkdownStyler.taskSyntaxRange(at: $0, in: text)
-        }
-        let currentTaskSyntax = MarkdownStyler.taskSyntaxRange(at: selLoc, in: text)
-        let taskSyntaxChanged = prevTaskSyntax?.location != currentTaskSyntax?.location
-            || prevTaskSyntax?.length != currentTaskSyntax?.length
-        // Caret crossings in/out of a thematic-break (HR) line also need a
-        // restyle: HR rendering is a pure attribute (no MarkdownToken), so
-        // `tokensChanged` won't notice when the caret enters/leaves an
-        // `---` / `***` / `___` line. Without this, clicking on a rendered
-        // HR wouldn't reveal the source dashes for editing.
-        let prevHRLine = previousCaretLocation.flatMap {
-            MarkdownStyler.hrLineRange(at: $0, in: text)
-        }
-        let currentHRLine = MarkdownStyler.hrLineRange(at: selLoc, in: text)
-        let hrLineChanged = prevHRLine?.location != currentHRLine?.location
-            || prevHRLine?.length != currentHRLine?.length
-        // Bullet markers: caret in/out of `- ` syntax flips glyph ↔ raw.
-        let prevBulletSyntax = previousCaretLocation.flatMap {
-            MarkdownStyler.bulletSyntaxRange(at: $0, in: text)
-        }
-        let currentBulletSyntax = MarkdownStyler.bulletSyntaxRange(at: selLoc, in: text)
-        let bulletSyntaxChanged = prevBulletSyntax?.location != currentBulletSyntax?.location
-            || prevBulletSyntax?.length != currentBulletSyntax?.length
-        // Mid-drag restyle is suppressed (revealing markers shifts the layout → drag hit-test lands short, dropping trailing chars) and replayed on release.
-        let isDragSelecting = currentEventType == .leftMouseDragged || currentEventType == .periodic
-        if shouldSkipSelectionRestyle {
-            needsRestyleAfterDrag = false // textDidChange restyles this edit cycle.
-        } else if isDragSelecting {
-            needsRestyleAfterDrag = true
-        } else if tokensChanged || taskSyntaxChanged || hrLineChanged || bulletSyntaxChanged || needsRestyleAfterDrag {
-            needsRestyleAfterDrag = false
-            // Candidates are built ONLY when a restyle actually runs — this used to
-            // happen on every selection change, including the mid-keystroke one
-            // whose restyle is skipped. (Ported from swift-markdown-engine #96.)
-            var paragraphCandidates: [NSRange] = [paragraphRange]
-            if paragraphRange.length == 0 && caretLoc > 0 {
-                paragraphCandidates.append(nsText.paragraphRange(for: NSRange(location: max(0, caretLoc - 1), length: 0)))
-            }
-            if let prevLoc = previousCaretLocation, prevLoc != caretLoc {
-                let safePrev = min(prevLoc, nsText.length)
-                let prevPara = nsText.paragraphRange(for: NSRange(location: safePrev, length: 0))
-                paragraphCandidates.append(prevPara)
-            }
-            // Latex paragraphs only between the caret and previous-caret paragraphs;
-            // a formula the caret entered or left is covered by tokenRestyleParagraphs.
-            // Mapping EVERY formula in the document widened each caret-move restyle
-            // to the whole document.
-            let scopeLo = paragraphCandidates.map(\.location).min() ?? 0
-            let scopeHi = paragraphCandidates.map { NSMaxRange($0) }.max() ?? 0
-            for token in latexTokens + blockLatexTokens
-            where token.range.location < scopeHi && NSMaxRange(token.range) > scopeLo {
-                paragraphCandidates.append(nsText.paragraphRange(for: token.range))
-            }
-            paragraphCandidates.append(contentsOf: tokenRestyleParagraphs(
-                currentActiveTokenIndices: activeTokenIndices,
-                in: nsText,
-                previousActiveTokenIndices: previousActiveTokenIndices,
-                tokens: tokens
-            ))
-            restyleTextView(tv, paragraphCandidates: paragraphCandidates, tokens: tokens)
-        }
-
-        // Auto-select content when clicking (mouse) into a rendered (previously inactive) latex or image
-        if selRange.length == 0,
-           let eventType = currentEventType,
-           eventType == .leftMouseUp || eventType == .leftMouseDown {
-            let newlyActive = activeTokenIndices.subtracting(previousActiveTokenIndices)
-            for idx in newlyActive {
-                let token = tokens[idx]
-                guard token.kind == .inlineLatex
-                    || token.kind == .blockLatex
-                    || token.kind == .imageLink else {
-                    continue
-                }
-                let selectRange = token.contentRange
-                if selectRange.length > 0 {
-                    tv.setSelectedRange(selectRange)
-                    break
-                }
-            }
-        }
-
-        self.previousActiveTokenIndices = self.activeTokenIndices
-        self.previousCaretLocation = caretLoc
-
-        // Skip during a pending edit — viewRect is stale until textDidChange's restyle runs; otherwise the overlay flashes to the old Y before settling.
-        if !shouldSkipSelectionRestyle {
-            updateCodeBlockSelection(textView: tv, tokens: tokens)
-            // Arrow keys and friends: AppKit's own reveal doesn't follow the caret here. Runs after the
-            // restyle above, since revealing markers can change the line's height.
-            if currentEventType == .keyDown, let native = tv as? NativeTextView {
-                native.revealSelectionEdge(previous: previousRevealSelection)
-            }
-        }
-        previousRevealSelection = selRange
+        scheduleCodeBlockSelection(tokens: parsed.tokens)
+        // Arrow keys and friends: AppKit's own reveal doesn't follow the caret here.
+        if revealsCaret { textView.revealSelectionEdge(previous: previous) }
     }
 
     public func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        if isProgrammaticEdit { return true }
-        if isWritingToolsActive { return true }
-        pendingEditedRange = NSRange(location: affectedCharRange.location, length: replacementString?.utf16.count ?? 0)
+        if isMutatingStorage || session.writingTools.isActive { return true }
         let text = textView.string
         let nsText = text as NSString
-        let currentLen = nsText.length
-        let maxR = affectedCharRange.location + affectedCharRange.length
-        if affectedCharRange.location > currentLen || maxR > currentLen {
-            pendingPreEditActiveTokenIndices = nil
+        guard affectedCharRange.location <= nsText.length, NSMaxRange(affectedCharRange) <= nsText.length else {
             return false
         }
+        let span = TextSpan(length: replacementString?.utf16.count ?? 0, location: affectedCharRange.location)
         if textView.undoManager?.isUndoing == true || textView.undoManager?.isRedoing == true {
-            pendingPreEditActiveTokenIndices = nil
+            runtime.send(.prepare(activeTokens: nil, span: span))
             return true
         }
         let parsed = parsedDocument(for: text)
-        pendingPreEditActiveTokenIndices = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: textView.selectedRange(),
-            tokens: parsed.tokens,
-            in: nsText,
-            suppressed: !textView.isEditable, tableReveal: tableRevealPolicy
+        let activeTokens = activeIndices(
+            in: nsText, revealed: session.table.revealed, selection: textView.selectedRange(), tokens: parsed.tokens
         )
+        runtime.send(.prepare(activeTokens: activeTokens, span: span))
 
         // Block LaTeX auto-wrap: insert newlines to keep $$ on its own line
         if MarkdownInputHandler.handleBlockLatexAutoWrap(

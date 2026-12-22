@@ -20,10 +20,7 @@ final class MarkdownEditorUIContainerView: UIView {
     private var appliedToolbarBottomInset: CGFloat = 0
     private weak var controller: MarkdownEditorController?
     private var hostingController: UIHostingController<MarkdownToolbarHostView>?
-    private lazy var observer = ToolbarHostObserver { [weak self] in
-        self?.refreshVisibility()
-    }
-    private var pendingVisibilityRefreshTask: Task<Void, Never>?
+    private var observer: ToolbarHostObserver?
     private var toolbarConstraints: [NSLayoutConstraint] = []
 
     init(textView: MarkdownUITextView) {
@@ -51,36 +48,25 @@ final class MarkdownEditorUIContainerView: UIView {
         hideToolbar()
         hostingController = nil
         self.controller = controller
-        observer.attach(to: window == nil ? nil : controller)
-        scheduleVisibilityRefresh()
+        observeVisibility()
     }
 
     func detach() {
-        pendingVisibilityRefreshTask?.cancel()
-        pendingVisibilityRefreshTask = nil
-        observer.detach()
+        observer = nil
         controller = nil
         hideToolbar()
         hostingController = nil
     }
 
-    private func scheduleVisibilityRefresh() {
-        guard pendingVisibilityRefreshTask == nil else { return }
-        pendingVisibilityRefreshTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.pendingVisibilityRefreshTask = nil
-            self.refreshVisibility()
+    private func observeVisibility() {
+        observer = ToolbarHostObserver(controller: window == nil ? nil : controller) { [weak self] in
+            self?.refreshVisibility()
         }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil {
-            observer.detach()
-        } else {
-            observer.attach(to: controller)
-            refreshVisibility()
-        }
+        observeVisibility()
     }
 
     override func layoutSubviews() {

@@ -671,6 +671,10 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 // MARK: - Layout Manager Delegate
 
 final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate {
+    #if os(iOS) || os(visionOS)
+    weak var host: MarkdownLayoutHost?
+    #endif
+
     func textLayoutManager(
         _ textLayoutManager: NSTextLayoutManager,
         textLayoutFragmentFor location: any NSTextLocation,

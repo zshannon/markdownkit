@@ -445,49 +445,32 @@ private struct FormatButtonLeaf<Style: MarkdownToolbarStyle>: View {
 
 // MARK: - Observation helper
 
-/// Tracks `hasExternalToolbarHost`, `isEditingAnything`, and
-/// `toolbarPresenceRevision` using `withObservationTracking` (iOS 17+ /
-/// macOS 14+) and delivers coalesced follow-ups via `@MainActor` tasks.
+/// One observation per attachment. Detaching releases the observer, so an
+/// old controller cannot resubscribe or refresh a replacement host.
 @MainActor
 final class ToolbarHostObserver {
     private weak var controller: MarkdownEditorController?
-    private var generation = 0
-    private var isTracking = false
     private let onChange: @MainActor () -> Void
 
-    init(onChange: @escaping @MainActor () -> Void) {
-        self.onChange = onChange
-    }
-
-    func attach(to controller: MarkdownEditorController?) {
-        guard self.controller !== controller else { return }
-        detach()
+    init?(controller: MarkdownEditorController?, onChange: @escaping @MainActor () -> Void) {
+        guard let controller else { return nil }
         self.controller = controller
-        guard let controller else { return }
-        track(controller)
+        self.onChange = onChange
+        schedule()
     }
 
-    func detach() {
-        generation &+= 1
-        isTracking = false
-        controller = nil
-    }
-
-    private func track(_ controller: MarkdownEditorController) {
-        guard !isTracking else { return }
-        isTracking = true
-        let token = generation
-        withObservationTracking {
-            _ = controller.hasExternalToolbarHost
-            _ = controller.isEditingAnything
-            _ = controller.toolbarPresenceRevision
-        } onChange: { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == token, let current = self.controller else { return }
-                self.isTracking = false
-                self.onChange()
-                self.track(current)
+    private func schedule() {
+        controller?.scheduleToolbarRefresh { [weak self] in
+            guard let self, let controller else { return }
+            withObservationTracking {
+                _ = controller.hasExternalToolbarHost
+                _ = controller.isEditingAnything
+                _ = controller.toolbarPresenceRevision
+            } onChange: { [weak self] in
+                // All three properties are mutated by the main-actor controller.
+                MainActor.assumeIsolated { self?.schedule() }
             }
+            onChange()
         }
     }
 }

@@ -140,16 +140,10 @@ extension NativeTextView {
     /// Coalesce overlay updates to one per runloop tick (resize fires bursts); first run is sync to avoid a load flash.
     func updateWideTableOverlays() {
         if wideTableOverlays.isEmpty {
-            performWideTableOverlayUpdate()
+            performTableOverlayUpdate()
             return
         }
-        if pendingWideTableOverlayUpdate { return }
-        pendingWideTableOverlayUpdate = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.pendingWideTableOverlayUpdate = false
-            self.performWideTableOverlayUpdate()
-        }
+        scheduleTableOverlayUpdate()
     }
 
     /// Cheap per-frame overlay shift when the container moves the text view
@@ -181,22 +175,19 @@ extension NativeTextView {
     }
 
     /// Walk storage; create / position / destroy overlays to match attrs.
-    func performWideTableOverlayUpdate() {
+    func performTableOverlayUpdate() {
         guard let storage = textStorage,
               let bridge = layoutBridge,
               let container = bridge.firstTextContainer,
               let tlm = textLayoutManager,
               let tcs = tlm.textContentManager as? NSTextContentStorage else {
-            if !wideTableOverlays.isEmpty || pendingTableFocus != nil {
-                removeAllWideTableOverlays()
-            }
+            removeAllWideTableOverlays()
             return
         }
 
         let containerWidth = container.size.width
         guard containerWidth.isFinite, containerWidth > 0 else {
-            pendingTableFocus = nil
-            editorController?.endTableCellTransition()
+            reportRenderedTables()
             return
         }
         // Breakout: tables span full width, flush with the text column's left.
@@ -264,39 +255,29 @@ extension NativeTextView {
             }
         }
 
-        if seenSourceIDs.isEmpty {
-            if !wideTableOverlays.isEmpty || pendingTableFocus != nil { removeAllWideTableOverlays() }
-            return
-        }
-        var removedEditingOverlay = false
         for (sourceID, overlay) in wideTableOverlays where !seenSourceIDs.contains(sourceID) {
-            if overlay.gridView.editingCell != nil {
-                removedEditingOverlay = true
-            }
+            sendTable(.removeTable(location: overlay.tableLocation))
             overlay.gridView.prepareForRemoval()
             host.setNeedsDisplay(overlay.frame)
             overlay.removeFromSuperview()
             wideTableOverlays.removeValue(forKey: sourceID)
         }
-        applyPendingTableFocus()
-        let hasActiveCell = wideTableOverlays.values.contains { $0.gridView.editingCell != nil }
-        if removedEditingOverlay && !hasActiveCell {
-            editorController?.clearTableCellState(deferred: false)
-        }
+        reportRenderedTables()
     }
 
-    /// Drop all overlays synchronously (file switch / mode switch path).
-    func removeAllWideTableOverlays(
-        commitPendingEdits: Bool = false,
-        deferControllerUpdates: Bool = false
-    ) {
+    /// Drops the grids alone. A document write has already reset the table session.
+    func discardWideTableOverlays(commitPendingEdits: Bool = false) {
         for (_, overlay) in wideTableOverlays {
             overlay.gridView.prepareForRemoval(commitPendingEdit: commitPendingEdits)
             overlay.removeFromSuperview()
         }
         wideTableOverlays.removeAll()
-        pendingTableFocus = nil
-        editorController?.clearTableCellState(deferred: deferControllerUpdates)
+    }
+
+    /// Drops the grids of a document that stays, along with the cell being edited.
+    func removeAllWideTableOverlays(commitPendingEdits: Bool = false) {
+        discardWideTableOverlays(commitPendingEdits: commitPendingEdits)
+        sendTable(.dismiss)
     }
 }
 

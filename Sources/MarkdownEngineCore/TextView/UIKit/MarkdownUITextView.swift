@@ -66,8 +66,6 @@ final class MarkdownUITextView: UITextView {
     var onHighlightsShifted: (() -> Void)?
     /// Embedder hook for pasted images; see `+Paste.swift`.
     var onPasteImage: ((UIPasteboard) -> String?)?
-    var pendingTableFocus: TableCellFocus?
-    var pendingTableOverlayUpdate = false
     /// Extra items for the edit menu when text is selected (the host's "Highlight").
     var selectionMenu: (() -> [EditorMenuEntry])?
     // Table grid state; see `MarkdownUITextView+Tables.swift`.
@@ -98,8 +96,6 @@ final class MarkdownUITextView: UITextView {
     }()
     private var lastAnnotationLayoutWidth: CGFloat = 0
     private var lastLayoutWidth: CGFloat = 0
-    private var needsAnnotationReposition = false
-    private var pendingAnnotationOverlayUpdate = false
     private var shiftingHighlights = false
 
     private func noteWidthChange(to width: CGFloat) {
@@ -145,25 +141,6 @@ final class MarkdownUITextView: UITextView {
         annotationHighlights = []
     }
 
-    func scheduleAnnotationOverlayReposition() {
-        guard !annotationOverlays.isEmpty else { return }
-        needsAnnotationReposition = true
-        guard !pendingAnnotationOverlayUpdate else { return }
-        pendingAnnotationOverlayUpdate = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.pendingAnnotationOverlayUpdate = false
-            self.needsAnnotationReposition = false
-            self.annotationOverlays.reposition(in: self)
-        }
-    }
-
-    func repositionAnnotationOverlays(forceAll: Bool = true) {
-        guard !annotationOverlays.isEmpty else { return }
-        needsAnnotationReposition = false
-        annotationOverlays.reposition(forceAll: forceAll, in: self)
-    }
-
     private func highlight(at point: CGPoint) -> EditorHighlight? {
         guard !highlights.isEmpty, let position = closestPosition(to: point) else { return nil }
         return highlights.highlight(at: offset(from: beginningOfDocument, to: position))
@@ -182,8 +159,8 @@ final class MarkdownUITextView: UITextView {
             assertionFailure("MarkdownUITextView requires TextKit 2")
             return
         }
+        layoutDelegate.host = self
         tlm.delegate = layoutDelegate
-        tlm.mdHost = self
         layoutBridge = LayoutBridge(tlm)
         layoutBridge?.textView = self
 
@@ -210,7 +187,7 @@ final class MarkdownUITextView: UITextView {
         // Wide-table decisions and overlay frames depend on the column width.
         if abs(bounds.width - lastLayoutWidth) > 0.5 {
             lastLayoutWidth = bounds.width
-            (delegate as? MarkdownUICoordinator)?.rebuildAll(self)
+            markdownCoordinator?.rebuildAll(self, revealed: session.table.revealed)
             restoreAnchorAfterResize()
         }
         // Text above a table can change height without a restyle of the table
@@ -220,9 +197,8 @@ final class MarkdownUITextView: UITextView {
         if !annotationOverlays.isEmpty {
             let widthChanged = abs(bounds.width - lastAnnotationLayoutWidth) > 0.5
             if widthChanged { lastAnnotationLayoutWidth = bounds.width }
-            let forceAll = widthChanged || needsAnnotationReposition
-            if forceAll || annotationOverlays.hasDeferredOffscreenEntries {
-                repositionAnnotationOverlays(forceAll: forceAll)
+            if widthChanged || annotationOverlays.hasDeferredOffscreenEntries {
+                repositionAnnotationOverlays(forceAll: widthChanged)
             }
         }
     }
@@ -231,7 +207,7 @@ final class MarkdownUITextView: UITextView {
         if let name = configuration.services.syntaxHighlighter.appearanceDidChangeNotification {
             NotificationCenter.default.post(name: name, object: self)
         }
-        (delegate as? MarkdownUICoordinator)?.rebuildAll(self)
+        markdownCoordinator?.rebuildAll(self, revealed: session.table.revealed)
     }
 
     /// Range of the `[ ]` / `[x]` under `point` (view coordinates), if any.

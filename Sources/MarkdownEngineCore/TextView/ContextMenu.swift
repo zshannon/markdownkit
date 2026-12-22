@@ -110,10 +110,13 @@ extension NativeTextViewWrapper.Coordinator {
     private func replaceFromMenu(_ range: NSRange, in tv: NSTextView, with replacement: String) -> Bool {
         tv.breakUndoCoalescing()
         defer {
-            pendingEditedRange = nil
+            // Drops the span if AppKit refused the edit. Otherwise the edit has already used it.
+            runtime.send(.cancel)
             tv.breakUndoCoalescing()
         }
-        pendingEditedRange = NSRange(location: range.location, length: (replacement as NSString).length)
+        runtime.send(.prepare(
+            activeTokens: nil, span: TextSpan(length: replacement.utf16.count, location: range.location)
+        ))
         return tv.mdReplace(range, with: replacement)
     }
 

@@ -91,11 +91,6 @@ final class NativeTextView: NSTextView {
     var onHighlightsShifted: (() -> Void)?
     var onPasteImage: ((NSPasteboard) -> String?)?
     var overscrollPercent: CGFloat = MarkdownEditorConfiguration.default.overscroll.percent
-    /// Cell to start editing once the table at `tableLocation` is re-rendered
-    /// (after a grid edit replaced its source). See `NativeTextView+Tables.swift`.
-    var pendingTableFocus: TableCellFocus?
-    /// Coalesces wide-table overlay updates to once per runloop (resize fires many per frame).
-    var pendingWideTableOverlayUpdate = false
     /// Click-through ghost-text label shown while the document is empty;
     /// managed by `NativeTextView+Placeholder.swift`.
     weak var placeholderView: PlaceholderLabelView?
@@ -116,8 +111,6 @@ final class NativeTextView: NSTextView {
 
     private(set) var mdHighlights: [EditorHighlight] = []
 
-    private var needsAnnotationReposition = false
-    private var pendingAnnotationOverlayUpdate = false
     private var shiftingHighlights = false
 
     private func invalidateHighlightLayout(_ ranges: [NSRange]) {
@@ -136,25 +129,6 @@ final class NativeTextView: NSTextView {
         annotationOverlays.reconcile(annotations, in: self)
     }
 
-    func scheduleAnnotationOverlayReposition(forceAll: Bool = true) {
-        guard !annotationOverlays.isEmpty else { return }
-        needsAnnotationReposition = needsAnnotationReposition || forceAll
-        guard !pendingAnnotationOverlayUpdate else { return }
-        pendingAnnotationOverlayUpdate = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            let forceAll = self.needsAnnotationReposition
-            self.needsAnnotationReposition = false
-            self.pendingAnnotationOverlayUpdate = false
-            self.annotationOverlays.reposition(forceAll: forceAll, in: self)
-        }
-    }
-
-    func repositionAnnotationOverlays() {
-        guard !annotationOverlays.isEmpty else { return }
-        annotationOverlays.reposition(in: self)
-    }
-
     func shiftAnnotationOverlays(by delta: CGPoint) {
         annotationOverlays.shiftOverlays(by: delta)
     }
@@ -167,7 +141,7 @@ final class NativeTextView: NSTextView {
     override func becomeFirstResponder() -> Bool {
         let accepted = super.becomeFirstResponder()
         if accepted {
-            editorController?.setEditing(true)
+            coordinator?.runtime.observe(isFocused: true)
         }
         return accepted
     }
@@ -175,7 +149,7 @@ final class NativeTextView: NSTextView {
     override func resignFirstResponder() -> Bool {
         let accepted = super.resignFirstResponder()
         if accepted {
-            editorController?.setEditing(false)
+            coordinator?.runtime.observe(isFocused: false)
         }
         return accepted
     }

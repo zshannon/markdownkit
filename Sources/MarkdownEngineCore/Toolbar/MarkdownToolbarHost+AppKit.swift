@@ -17,10 +17,7 @@ final class MarkdownToolbarAppKitHost {
 
     private weak var controller: MarkdownEditorController?
     private var hostingController: NSHostingController<MarkdownToolbarHostView>?
-    private lazy var observer = ToolbarHostObserver { [weak self] in
-        self?.refreshVisibility()
-    }
-    private var pendingVisibilityRefreshTask: Task<Void, Never>?
+    private var observer: ToolbarHostObserver?
     private weak var scrollView: NSScrollView?
     private var scrollViewFrameObserver: NSObjectProtocol?
     private weak var textView: NativeTextView?
@@ -50,14 +47,11 @@ final class MarkdownToolbarAppKitHost {
         hideToolbar()
         hostingController = nil
         self.controller = controller
-        observer.attach(to: controller)
-        scheduleVisibilityRefresh()
+        observer = ToolbarHostObserver(controller: controller) { [weak self] in self?.refreshVisibility() }
     }
 
     func detach() {
-        pendingVisibilityRefreshTask?.cancel()
-        pendingVisibilityRefreshTask = nil
-        observer.detach()
+        observer = nil
         if let scrollViewFrameObserver {
             NotificationCenter.default.removeObserver(scrollViewFrameObserver)
             self.scrollViewFrameObserver = nil
@@ -65,15 +59,6 @@ final class MarkdownToolbarAppKitHost {
         controller = nil
         hideToolbar()
         hostingController = nil
-    }
-
-    private func scheduleVisibilityRefresh() {
-        guard pendingVisibilityRefreshTask == nil else { return }
-        pendingVisibilityRefreshTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            self.pendingVisibilityRefreshTask = nil
-            self.refreshVisibility()
-        }
     }
 
     func refreshVisibility() {

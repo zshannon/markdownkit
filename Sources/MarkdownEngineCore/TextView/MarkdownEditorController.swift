@@ -18,10 +18,8 @@ import Observation
 
 #if os(macOS)
 typealias PlatformCellField = NSTextField
-typealias PlatformEditorTextView = NativeTextView
 #else
 typealias PlatformCellField = UITextField
-typealias PlatformEditorTextView = MarkdownUITextView
 #endif
 
 @MainActor
@@ -66,46 +64,53 @@ public final class MarkdownEditorController {
     @ObservationIgnored public var selectionMenu: (() -> [EditorMenuEntry])?
 
     /// The editor or one of its table cells has the keyboard.
-    public var isEditingAnything: Bool { isEditing || isTransitioningTableCell || tableCell != nil }
+    public var isEditingAnything: Bool { isEditing || isTransitioning || tableCell != nil }
 
+    private var isTransitioning = false
     private(set) var externalToolbarHostCount = 0
-    private var isTransitioningTableCell = false
     private(set) var toolbarContentRevision = 0
     private(set) var toolbarPresenceRevision = 0
+
+    /// What this controller has yet to tell its observers. It outlives any editor,
+    /// so an update it promised survives moving to another one.
+    private struct Delivery {
+        var session = false
+        var toolbarContent = false
+        var toolbarPresence = false
+    }
 
     private enum StyleInput: Equatable {
         case cell(field: ObjectIdentifier, selection: NSRange, text: NSString)
         case document(generation: UInt64, selection: NSRange)
     }
 
-    @ObservationIgnored private weak var cellField: PlatformCellField?
+    private var cellField: PlatformCellField? { textView?.editingCellField }
     #if os(macOS)
     @ObservationIgnored private var cellSelectionObserver: NSObjectProtocol?
     #endif
+    @ObservationIgnored private var delivery: Delivery?
     @ObservationIgnored private var lastStyleInput: StyleInput?
+    #if os(macOS)
+    @ObservationIgnored private weak var observedCellField: NSTextField?
+    #endif
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     #if os(iOS) || os(visionOS)
     @ObservationIgnored private var offsetObservation: NSKeyValueObservation?
     #endif
-    @ObservationIgnored private var pendingAfterViewUpdate: [@MainActor (MarkdownEditorController) -> Void] = []
-    @ObservationIgnored private var pendingAfterViewUpdateTask: Task<Void, Never>?
-    @ObservationIgnored private var pendingNeedsRefreshBlockStyle = false
-    @ObservationIgnored private var pendingNeedsSelectionSync = false
-    @ObservationIgnored private var pendingToolbarContentBump = false
-    @ObservationIgnored private var pendingToolbarPresenceBump = false
+    @ObservationIgnored private var refreshToolbar: (@MainActor () -> Void)?
     @ObservationIgnored private var scrollObservers: [NSObjectProtocol] = []
     #if os(iOS) || os(visionOS)
     @ObservationIgnored private var scrollPoller: ScrollPoller?
     #endif
-    @ObservationIgnored private var stateSyncGeneration = 0
     @ObservationIgnored private var storedAnnotations: [MarkdownActiveAnnotation] = []
     @ObservationIgnored private var storedHighlights: [EditorHighlight] = []
     @ObservationIgnored private weak var storedTextView: PlatformEditorTextView?
-    @ObservationIgnored private var tableTransitionGeneration = 0
     @ObservationIgnored private(set) var toolbarConfiguration: MarkdownToolbarConfiguration?
 
     var hasExternalToolbarHost: Bool { hostsToolbarExternally || externalToolbarHostCount > 0 }
-    var isEditingTableCell: Bool { tableCell != nil || isTransitioningTableCell || cellField != nil }
+    var isEditingTableCell: Bool { tableCell != nil || isTransitioning }
+    /// The committed session, which commands obey before observers have heard of it.
+    private var session: EditorSession { textView?.session ?? EditorSession() }
 
     var textView: PlatformEditorTextView? {
         get { storedTextView }
@@ -140,151 +145,60 @@ public final class MarkdownEditorController {
         if oldValue !== storedTextView, oldValue?.editorController === self {
             oldValue?.editorController = nil
         }
-        stateSyncGeneration &+= 1
-        let token = stateSyncGeneration
-        if let textView = storedTextView {
-            textView.editorController = self
-            cellField = nil
-            #if os(macOS)
-            observeCellFieldSelection(nil)
-            #endif
-            tableTransitionGeneration &+= 1
-            let tableToken = tableTransitionGeneration
-            observeEditing()
-            attachHighlights()
-            if deferUpdates {
-                scheduleAfterViewUpdate { controller in
-                    guard controller.stateSyncGeneration == token, controller.storedTextView === textView else { return }
-                    let focusedNow = controller.isTextViewFocused(textView)
-                    if controller.isEditing != focusedNow {
-                        controller.isEditing = focusedNow
-                    }
-                    if controller.tableTransitionGeneration == tableToken {
-                        controller.syncTableCellSession(from: textView)
-                    }
-                    controller.refreshBlockStyle()
-                }
-            } else {
-                let isFocused = isTextViewFocused(textView)
-                if isEditing != isFocused { isEditing = isFocused }
-                syncTableCellSession(from: textView)
-                refreshBlockStyle()
-            }
+        if storedTextView == nil { storedAnnotations = [] }
+        storedTextView?.editorController = self
+        observeEditing()
+        attachHighlights()
+        if deferUpdates {
+            deliverLater { $0.session = true }
         } else {
-            cellField = nil
-            #if os(macOS)
-            observeCellFieldSelection(nil)
-            #endif
-            observeEditing()
-            attachHighlights()
-            if deferUpdates {
-                scheduleAfterViewUpdate { controller in
-                    guard controller.stateSyncGeneration == token, controller.storedTextView == nil else { return }
-                    controller.resetDetachedState()
-                }
-            } else {
-                resetDetachedState()
-            }
+            apply(session)
         }
     }
 
-    private func syncTableCellSession(from textView: PlatformEditorTextView) {
-        if let activeCell = textView.activeTableCellSession {
-            cellField = activeCell.field
-            tableCell = TableCell(row: activeCell.row, column: activeCell.column)
-            if isTransitioningTableCell {
-                isTransitioningTableCell = false
-            }
-            #if os(macOS)
-            observeCellFieldSelection(activeCell.field)
-            #endif
+    /// The one place the editor's state reaches this controller's observers.
+    func apply(_ session: EditorSession) {
+        let cell = session.table.active.map { TableCell(row: $0.row, column: $0.column) }
+        if isEditing != session.isFocused { isEditing = session.isFocused }
+        if isTransitioning != session.table.isTransitioning { isTransitioning = session.table.isTransitioning }
+        if tableCell != cell { tableCell = cell }
+        #if os(macOS)
+        observeCellFieldSelection(cellField)
+        #endif
+        if textView == nil {
+            if selection != NSRange(location: 0, length: 0) { selection = NSRange(location: 0, length: 0) }
+            if currentBlockStyle != .body { currentBlockStyle = .body }
+            if !currentInlineStyles.isEmpty { currentInlineStyles = [] }
         } else {
-            cellField = nil
-            #if os(macOS)
-            observeCellFieldSelection(nil)
-            #endif
-            let transitioning = textView.pendingTableFocus != nil
-            if isTransitioningTableCell != transitioning {
-                isTransitioningTableCell = transitioning
-            }
-            if tableCell != nil {
-                tableCell = nil
-            }
+            refreshBlockStyle()
         }
-    }
-
-    private func isTextViewFocused(_ textView: PlatformEditorTextView) -> Bool {
-        #if os(macOS)
-        textView.window?.firstResponder === textView
-        #else
-        textView.isFirstResponder
-        #endif
-    }
-
-    private func resetDetachedState() {
-        tableTransitionGeneration &+= 1
-        #if os(macOS)
-        observeCellFieldSelection(nil)
-        #endif
-        storedAnnotations = []
-        if isEditing { isEditing = false }
-        if isTransitioningTableCell { isTransitioningTableCell = false }
-        if tableCell != nil { tableCell = nil }
-        if selection.location != 0 || selection.length != 0 {
-            selection = NSRange(location: 0, length: 0)
-        }
-        if currentBlockStyle != .body { currentBlockStyle = .body }
-        if !currentInlineStyles.isEmpty { currentInlineStyles = [] }
         syncDerivedSelectionState()
     }
 
-    private func ensureAfterViewUpdateTask() {
-        guard pendingAfterViewUpdateTask == nil else { return }
-        pendingAfterViewUpdateTask = Task { @MainActor [weak self] in
-            self?.flushAfterViewUpdate()
-        }
+    /// SwiftUI must not see observable state change while it is updating the editor.
+    private func deliverLater(_ request: (inout Delivery) -> Void) {
+        let isScheduled = delivery != nil
+        var next = delivery ?? Delivery()
+        request(&next)
+        delivery = next
+        guard !isScheduled else { return }
+        DispatchQueue.main.async { [weak self] in self?.deliver() }
     }
 
-    private func flushAfterViewUpdate() {
-        pendingAfterViewUpdateTask = nil
-        let actions = pendingAfterViewUpdate
-        let shouldRefresh = pendingNeedsRefreshBlockStyle
-        let shouldSyncSelection = pendingNeedsSelectionSync
-        let bumpPresence = pendingToolbarPresenceBump
-        let bumpContent = pendingToolbarContentBump
-        pendingAfterViewUpdate = []
-        pendingNeedsRefreshBlockStyle = false
-        pendingNeedsSelectionSync = false
-        pendingToolbarPresenceBump = false
-        pendingToolbarContentBump = false
-
-        for action in actions {
-            action(self)
-        }
-        if shouldRefresh {
-            refreshBlockStyle()
-        }
-        if shouldSyncSelection {
-            syncDerivedSelectionState()
-        }
-        if bumpPresence {
-            toolbarPresenceRevision &+= 1
-        }
-        if bumpContent {
-            toolbarContentRevision &+= 1
-        }
+    private func deliver() {
+        guard let delivery else { return }
+        self.delivery = nil
+        if delivery.session { apply(session) }
+        if delivery.toolbarPresence { toolbarPresenceRevision &+= 1 }
+        if delivery.toolbarContent { toolbarContentRevision &+= 1 }
+        let refresh = refreshToolbar
+        refreshToolbar = nil
+        refresh?()
     }
 
-    private func scheduleAfterViewUpdate(
-        _ action: @escaping @MainActor (MarkdownEditorController) -> Void
-    ) {
-        pendingAfterViewUpdate.append(action)
-        ensureAfterViewUpdateTask()
-    }
-
-    func scheduleRefreshBlockStyle() {
-        pendingNeedsRefreshBlockStyle = true
-        ensureAfterViewUpdateTask()
+    func scheduleToolbarRefresh(_ refresh: @escaping @MainActor () -> Void) {
+        refreshToolbar = refresh
+        deliverLater { _ in }
     }
 
     private func syncDerivedSelectionState() {
@@ -298,53 +212,6 @@ public final class MarkdownEditorController {
         }
     }
 
-    func beginTableCellTransition() {
-        tableTransitionGeneration &+= 1
-        if !isTransitioningTableCell {
-            isTransitioningTableCell = true
-        }
-        syncDerivedSelectionState()
-    }
-
-    func clearTableCellState(deferred: Bool = false) {
-        cellField = nil
-        #if os(macOS)
-        observeCellFieldSelection(nil)
-        #endif
-        tableTransitionGeneration &+= 1
-        let token = tableTransitionGeneration
-        if !deferred {
-            if isTransitioningTableCell { isTransitioningTableCell = false }
-            if tableCell != nil { tableCell = nil }
-            refreshBlockStyle()
-            syncDerivedSelectionState()
-            return
-        }
-        scheduleAfterViewUpdate { controller in
-            guard controller.tableTransitionGeneration == token else { return }
-            if controller.isTransitioningTableCell { controller.isTransitioningTableCell = false }
-            if controller.tableCell != nil { controller.tableCell = nil }
-            controller.refreshBlockStyle()
-            controller.syncDerivedSelectionState()
-        }
-    }
-
-    func endTableCellTransition() {
-        guard isTransitioningTableCell else { return }
-        tableTransitionGeneration &+= 1
-        isTransitioningTableCell = false
-        syncDerivedSelectionState()
-    }
-
-    func setEditing(_ editing: Bool) {
-        if isEditing != editing {
-            isEditing = editing
-        }
-        if editing {
-            refreshBlockStyle()
-        }
-    }
-
     // MARK: Active annotations
 
     func updateAnnotations(
@@ -354,8 +221,7 @@ public final class MarkdownEditorController {
         guard next != storedAnnotations else { return }
         storedAnnotations = next
         if deferUpdates {
-            pendingNeedsSelectionSync = true
-            ensureAfterViewUpdateTask()
+            deliverLater { $0.session = true }
         } else {
             syncDerivedSelectionState()
         }
@@ -405,18 +271,18 @@ public final class MarkdownEditorController {
         let hasConfiguration = configuration != nil
         toolbarConfiguration = configuration
 
+        guard hadConfiguration || hasConfiguration else { return }
         let presenceChanged = hadConfiguration != hasConfiguration
-        let contentChanged = hadConfiguration || hasConfiguration
-        guard presenceChanged || contentChanged else { return }
 
-        if deferUpdates {
-            if presenceChanged { pendingToolbarPresenceBump = true }
-            if contentChanged { pendingToolbarContentBump = true }
-            ensureAfterViewUpdateTask()
-        } else {
-            if presenceChanged { toolbarPresenceRevision &+= 1 }
-            if contentChanged { toolbarContentRevision &+= 1 }
+        guard !deferUpdates else {
+            deliverLater {
+                $0.toolbarContent = true
+                $0.toolbarPresence = $0.toolbarPresence || presenceChanged
+            }
+            return
         }
+        if presenceChanged { toolbarPresenceRevision &+= 1 }
+        toolbarContentRevision &+= 1
     }
 
     func unregisterExternalToolbarHost() {
@@ -436,30 +302,10 @@ public final class MarkdownEditorController {
         }
     }
 
-    func tableCellDidBeginEditing(_ field: PlatformCellField, column: Int, row: Int) {
-        tableTransitionGeneration &+= 1
-        cellField = field
-        tableCell = TableCell(row: row, column: column)
-        isTransitioningTableCell = false
-        #if os(macOS)
-        observeCellFieldSelection(field)
-        #endif
-        refreshBlockStyle()
-    }
-
-    func tableCellDidEndEditing(_ field: PlatformCellField) {
-        guard cellField === field else { return }
-        cellField = nil
-        tableCell = nil
-        #if os(macOS)
-        observeCellFieldSelection(nil)
-        #endif
-        refreshBlockStyle()
-        syncDerivedSelectionState()
-    }
-
     #if os(macOS)
     private func observeCellFieldSelection(_ field: NSTextField?) {
+        guard field !== observedCellField else { return }
+        observedCellField = field
         if let cellSelectionObserver {
             NotificationCenter.default.removeObserver(cellSelectionObserver)
             self.cellSelectionObserver = nil
@@ -696,42 +542,18 @@ public final class MarkdownEditorController {
     private func observeEditing() {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
-        guard let textView else {
-            #if os(macOS)
-            observeCellFieldSelection(nil)
-            #endif
-            return
-        }
+        guard let textView else { return }
         #if os(macOS)
-        let names: [(Notification.Name, Bool?)] = [
-            (NSText.didBeginEditingNotification, true), (NSText.didEndEditingNotification, false),
-            (NSText.didChangeNotification, nil),
-            (NSTextView.didChangeSelectionNotification, nil),
-        ]
+        let names = [NSText.didChangeNotification, NSTextView.didChangeSelectionNotification]
         #else
-        let names: [(Notification.Name, Bool?)] = [
-            (UITextView.textDidBeginEditingNotification, true), (UITextView.textDidEndEditingNotification, false),
-            (UITextView.textDidChangeNotification, nil),
-        ]
+        let names = [UITextView.textDidChangeNotification]
         #endif
-        for (name, editing) in names {
+        for name in names {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: textView, queue: .main) { [weak self, weak textView] _ in
                 MainActor.assumeIsolated {
                     guard let self, let textView else { return }
-                    #if os(macOS)
-                    if (textView.delegate as? NativeTextViewCoordinator)?.isRebuildingDocument == true {
-                        if let editing {
-                            self.scheduleAfterViewUpdate { controller in
-                                if controller.isEditing != editing {
-                                    controller.isEditing = editing
-                                }
-                            }
-                        }
-                        self.scheduleRefreshBlockStyle()
-                        return
-                    }
-                    #endif
-                    if let editing, self.isEditing != editing { self.isEditing = editing }
+                    // A rebuild presents the controller once its styling is in.
+                    guard textView.mdEditTracker?.isMutatingStorage != true else { return }
                     self.refreshBlockStyle()
                 }
             })
@@ -771,12 +593,7 @@ public final class MarkdownEditorController {
             return
         }
         guard let textView, let range = selectedRange else { return }
-        #if os(macOS)
-        let edits = (textView.delegate as? NativeTextViewCoordinator)?.storageEdits
-        #else
-        let edits = (textView.delegate as? MarkdownUICoordinator)?.storageEdits
-        #endif
-        if let edits {
+        if let edits = textView.mdEditTracker?.storageEdits {
             edits.track(textView.mdTextStorage)
             let input = StyleInput.document(generation: edits.generation, selection: range)
             guard input != lastStyleInput else { return }
@@ -831,20 +648,20 @@ public final class MarkdownEditorController {
             return
         }
         #endif
-        guard !isEditingTableCell else { return }
+        guard !session.table.isEditing else { return }
         perform("Format") { MarkdownFormatting.toggle(style, in: $0, selection: $1) }
     }
 
     /// Makes the selected lines body text, a heading, a list or a quote
     /// (applying the style they already all have turns them back into body text).
     public func setBlockStyle(_ style: MarkdownFormatting.BlockStyle) {
-        guard !isEditingTableCell else { return }
+        guard !session.table.isEditing else { return }
         perform("Format") { MarkdownFormatting.setBlock(style, in: $0, selection: $1) }
     }
 
     /// Mark as checked, check / uncheck all, move checked to the bottom, delete checked.
     public func checklist(_ action: MarkdownFormatting.ChecklistAction) {
-        guard !isEditingTableCell, let textView, let selection = selectedRange,
+        guard !session.table.isEditing, let textView, let selection = selectedRange,
               let edit = MarkdownFormatting.checklist(action, in: textView.string, selection: selection) else { return }
         textView.insertMarkdown(edit.replacement, replacing: edit.range, actionName: "Checklist")
         let length = (textView.string as NSString).length
@@ -853,18 +670,18 @@ public final class MarkdownEditorController {
     }
 
     public func indent() {
-        guard !isEditingTableCell else { return }
+        guard !session.table.isEditing else { return }
         perform("Indent") { MarkdownFormatting.indent(true, in: $0, selection: $1) }
     }
 
     public func outdent() {
-        guard !isEditingTableCell else { return }
+        guard !session.table.isEditing else { return }
         perform("Outdent") { MarkdownFormatting.indent(false, in: $0, selection: $1) }
     }
 
     /// Inserts an empty table and puts the caret in its first cell.
     public func insertTable(columns: Int = 2, rows: Int = 2) {
-        guard !isEditingTableCell else { return }
+        guard !session.table.isEditing else { return }
         perform("Insert Table") { MarkdownFormatting.insertTable(columns: columns, rows: rows, in: $0, selection: $1) }
     }
 
@@ -893,32 +710,20 @@ public final class MarkdownEditorController {
 
     /// Hides the keyboard (iOS) / gives up focus.
     public func endEditing() {
-        tableTransitionGeneration &+= 1
-        isTransitioningTableCell = false
-        textView?.pendingTableFocus = nil
+        #if !os(macOS)
+        // Dismissing forgets which cell is active.
+        let field = cellField
+        #endif
+        textView?.sendTable(.dismiss)
         #if os(macOS)
         textView?.window?.makeFirstResponder(nil)
         #else
-        (cellField ?? textView?.activeTableCellSession?.field)?.resignFirstResponder()
-        if textView?.keyboardKeeper.isFirstResponder == true {
-            textView?.keyboardKeeper.resignFirstResponder()
-        }
+        // First, since UIKit then hands focus back to the text view.
+        field?.resignFirstResponder()
         textView?.resignFirstResponder()
         textView?.endEditing(true)
         #endif
-        if cellField == nil || textView?.activeTableCellSession == nil {
-            cellField = nil
-            #if os(macOS)
-            observeCellFieldSelection(nil)
-            #endif
-            if tableCell != nil {
-                tableCell = nil
-            }
-            if textView != nil {
-                refreshBlockStyle()
-            }
-        }
-        syncDerivedSelectionState()
+        apply(session)
     }
 
     /// The editor's text right now (the model's binding can lag a keystroke behind).
@@ -939,7 +744,7 @@ public final class MarkdownEditorController {
     /// Replaces the selection with `text` (raw markdown) as one undoable
     /// edit and puts the caret after it.
     public func insertText(_ text: String, actionName: String = "Insert") {
-        guard !isEditingTableCell, let textView else { return }
+        guard !session.table.isEditing, let textView else { return }
         #if os(macOS)
         let selection = textView.selectedRange()
         #else
@@ -952,7 +757,7 @@ public final class MarkdownEditorController {
     /// undoable edit and puts the caret after it, e.g. to turn typed
     /// `[[query` into a link.
     public func replace(_ range: NSRange, with text: String, actionName: String = "Insert") {
-        guard !isEditingTableCell else { return }
+        guard !session.table.isEditing else { return }
         textView?.insertMarkdown(text, replacing: range, actionName: actionName)
     }
 

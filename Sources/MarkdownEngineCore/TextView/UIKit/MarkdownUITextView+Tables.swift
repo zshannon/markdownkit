@@ -12,30 +12,11 @@ import UIKit
 
 extension MarkdownUITextView {
 
-    var activeTableCellSession: (column: Int, field: UITextField, row: Int)? {
-        for overlay in tableOverlays.values {
-            let grid = overlay.gridView
-            guard let field = grid.field, let editingCell = grid.editingCell else { continue }
-            if window != nil && !field.isFirstResponder { continue }
-            return (column: editingCell.column, field: field, row: editingCell.row)
-        }
-        return nil
-    }
+    var grids: [TableGridUIView] { tableOverlays.values.map(\.gridView) }
 
     var markdownCoordinator: MarkdownUICoordinator? { delegate as? MarkdownUICoordinator }
 
     // MARK: Overlays
-
-    /// Coalesces overlay updates to once per runloop turn, after layout settles.
-    func updateTableOverlays() {
-        guard !pendingTableOverlayUpdate else { return }
-        pendingTableOverlayUpdate = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.pendingTableOverlayUpdate = false
-            self.performTableOverlayUpdate()
-        }
-    }
 
     /// The anchor moves with the storage. Share one scan across a layout pass
     /// when edits have shifted several tables before overlay reconciliation.
@@ -69,9 +50,8 @@ extension MarkdownUITextView {
               tableOverlays[overlay.sourceID] === overlay,
               let anchor = tableAnchor(for: overlay, refreshedAnchors: &refreshedAnchors) else { return nil }
         let source = string
-        guard let range = markdownCoordinator?.tokens(for: source, in: self).first(where: {
-            $0.kind == .table && NSLocationInRange(anchor.location, $0.range)
-        })?.range,
+        guard let range = markdownCoordinator?.documentTokens(in: self).table(containing: anchor.location)?.range,
+              NSLocationInRange(anchor.location, range),
               range.length == grid.info.sourceRange.length,
               MarkdownTable(source: (source as NSString).substring(with: range)) == grid.info.table
         else { return nil }
@@ -98,14 +78,14 @@ extension MarkdownUITextView {
     func performTableOverlayUpdate() {
         guard let bridge = layoutBridge, let tlm = textLayoutManager,
               let tcs = tlm.textContentManager as? NSTextContentStorage else {
-            clearPendingTableFocus()
+            reportRenderedTables()
             return
         }
         let storage = textStorage
         let full = NSRange(location: 0, length: storage.length)
         let columnWidth = bounds.width - textContainerInset.left - textContainerInset.right
         guard columnWidth > 0 else {
-            clearPendingTableFocus()
+            reportRenderedTables()
             return
         }
 
@@ -152,90 +132,38 @@ extension MarkdownUITextView {
                 tableOverlays[sourceID] = overlay
             }
         }
-        var removedEditingOverlay = false
         for (id, overlay) in tableOverlays where !seen.contains(id) {
-            if overlay.gridView.editingCell != nil {
-                removedEditingOverlay = true
-            }
+            sendTable(.removeTable(location: overlay.tableLocation))
             overlay.gridView.prepareForRemoval()
             overlay.removeFromSuperview()
             tableOverlays.removeValue(forKey: id)
         }
-        applyPendingTableFocus()
-        let hasActiveCell = tableOverlays.values.contains { $0.gridView.editingCell != nil }
-        // The keeper only bridges a cell change; never leave the keyboard
-        // attached to it once there is no cell left to focus.
-        if pendingTableFocus == nil {
-            if removedEditingOverlay && !hasActiveCell {
-                editorController?.clearTableCellState(deferred: false)
-            }
-            if keyboardKeeper.isFirstResponder {
-                keyboardKeeper.resignFirstResponder()
-            }
-            if !hasActiveCell && editorController?.tableCell == nil {
-                editorController?.endTableCellTransition()
-            }
-        }
+        reportRenderedTables()
     }
 
-    func removeAllTableOverlays(
-        commitPendingEdits: Bool = false,
-        deferControllerUpdates: Bool = false
-    ) {
+    func removeAllTableOverlays(commitPendingEdits: Bool = false) {
+        discardTableOverlays(commitPendingEdits: commitPendingEdits)
+        sendTable(.dismiss)
+    }
+
+    /// Removes the grids alone. A document write has already reset the table session.
+    func discardTableOverlays(commitPendingEdits: Bool = false) {
         tableOverlays.values.forEach {
             $0.gridView.prepareForRemoval(commitPendingEdit: commitPendingEdits)
             $0.removeFromSuperview()
         }
         tableOverlays.removeAll()
-        pendingTableFocus = nil
-        if keyboardKeeper.isFirstResponder {
-            keyboardKeeper.resignFirstResponder()
-        }
-        editorController?.clearTableCellState(deferred: deferControllerUpdates)
-    }
-
-    private func clearPendingTableFocus() {
-        pendingTableFocus = nil
-        if keyboardKeeper.isFirstResponder {
-            keyboardKeeper.resignFirstResponder()
-        }
-        editorController?.endTableCellTransition()
     }
 
     // MARK: Editing
 
     /// Replaces the table source at `range` with `table`'s markdown as one
-    /// undoable edit, then (optionally) re-enters the grid at `focus`.
-    func replaceTable(actionName: String, at range: NSRange, focus: (row: Int, column: Int)?, with table: MarkdownTable) {
-        guard NSMaxRange(range) <= (string as NSString).length else { return }
-        if let focus {
-            pendingTableFocus = TableCellFocus(tableLocation: range.location, row: focus.row, column: focus.column)
-        }
+    /// undoable edit.
+    func replaceTable(actionName: String, at range: NSRange, with table: MarkdownTable) {
         let markdown = table.markdown()
-        mdReplace(range, with: markdown)
+        guard mdReplace(range, with: markdown) else { return }
         undoManager?.setActionName(EngineStrings.localized(actionName))
         markdownCoordinator?.programmaticEditDidChange(in: self, range: NSRange(location: range.location, length: (markdown as NSString).length))
-    }
-
-    @discardableResult
-    func focusTableCell(tableLocation: Int, row: Int, column: Int) -> Bool {
-        guard let overlay = tableOverlays.values.first(where: { $0.tableLocation == tableLocation }) else { return false }
-        overlay.gridView.beginEditing(column: column, row: row)
-        return true
-    }
-
-    /// Attempts once to apply `pendingTableFocus` after overlays reflect the new
-    /// source, clearing it either way and ending the cell transition if no grid
-    /// is available for that table.
-    func applyPendingTableFocus() {
-        guard let focus = pendingTableFocus else { return }
-        pendingTableFocus = nil
-        if !focusTableCell(tableLocation: focus.tableLocation, row: focus.row, column: focus.column) {
-            if keyboardKeeper.isFirstResponder {
-                keyboardKeeper.resignFirstResponder()
-            }
-            editorController?.endTableCellTransition()
-        }
     }
 
     /// Caret just above (end of the previous line) or below the table at `range`.
@@ -252,8 +180,12 @@ extension MarkdownUITextView {
             mdReplace(NSRange(location: 0, length: 0), with: "\n")
             selectedRange = NSRange(location: 0, length: 0)
         }
-        markdownCoordinator?.textChanged(self)
-        scrollRangeToVisible(selectedRange)
+        guard let coordinator = markdownCoordinator else { return }
+        coordinator.textChanged(self)
+        // Commits after the table's restyle and scrolls to the caret in its settled layout.
+        coordinator.runtime.send(coordinator.selectionChange(
+            in: self, interaction: .leftTable, tokens: coordinator.documentTokens(in: self)
+        ))
     }
 
     /// Keeps the software keyboard up across a cell change: a hidden field

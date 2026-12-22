@@ -18,11 +18,8 @@ import SwiftUI
 /// construct one directly. Behaviors that don't fit in the main file live
 /// in extensions (Autocorrect, CodeBlocks, Find,
 /// Notifications, Restyling, TextDelegate, WritingTools).
-public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, ProgrammaticEditTracking {
-    enum WTMode { case proofread, rewrite, unknown }
-
-    var activeTokenIndices: Set<Int> = []
-    var bindingPublishGeneration = 0
+@MainActor
+public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var cachedCodeBlockTokens: [(index: Int, token: MarkdownToken)] = []
     /// Character-edit generation of the text view's storage; lets
     /// `parsedDocument` return cache hits in O(1) instead of an O(doc) string
@@ -46,25 +43,16 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
             automaticSpellingCorrection: userPrefersAutomaticSpellingCorrection
         )
     }
-    /// One-shot guard so `updateCodeBlockSelection` only forces a full-document layout once per document.
-    var didEnsureLayoutForCurrentDocument: Bool = false
-    var didInitialFormatting: Bool = false
-    var documentId: String?
+    var editorView: NativeTextView? { textView as? NativeTextView }
     var fallbackController: MarkdownEditorController?
     var fontName: String
     var fontSize: CGFloat
     /// Owns the scroll-away header (build, content refresh, collapse/expand,
     /// teardown). Created on first reconcile with a non-nil header.
     var headerController: ScrollingHeaderController?
-    var isProgrammaticEdit: Bool = false
-    /// True only while `rebuildTextStorageAndStyle` runs. Assigning `textView.string`
-    /// and transferring the styled string both re-enter `textViewDidChangeSelection`
-    /// synchronously; the rebuild already produces the full styling + selection state,
-    /// so that re-entrant pass is pure waste (measured 71ms on a 346k note). Mirrors
-    /// the `didEnsureLayoutForCurrentDocument` suppression pattern.
-    var isRebuildingDocument = false
-    var isWritingToolsActive: Bool = false
-    var lastCodeBlockSelections: [CodeBlockSelection]?
+    /// The storage is being changed by the engine, whose delegate echoes carry no user edit.
+    var isMutatingStorage = false
+    var lastCodeBlockSelections: [CodeBlockSelection] = []
     /// Last `ImageProvider.fingerprint()` value we've reflected in
     /// the textView's attributes. We cache it here because embedders that
     /// MUTATE the same provider over time (async URL fetches, etc.) would
@@ -75,15 +63,20 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     var lastSyncedText: String
     var layoutBridge: LayoutBridge?
     var layoutDelegate: MarkdownLayoutManagerDelegate?
-    /// Drag-select suppressed a restyle; replayed on the next non-drag selection change.
-    var needsRestyleAfterDrag = false
+    /// Measured in one turn and delivered in the next, if the pipe finds it worth delivering.
+    var measuredCodeBlockSelections: [CodeBlockSelection] = []
     var onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)? {
         get { codeBlockSelectionHandler }
         set {
             // A direct assignment installs a new subscriber, even when replacing one.
             codeBlockSelectionHandler = newValue
-            lastCodeBlockSelections = nil
-            if newValue != nil, let textView { updateCodeBlockSelection(textView: textView) }
+            guard newValue != nil else {
+                lastCodeBlockSelections = []
+                runtime.send(.detach)
+                return
+            }
+            runtime.send(.attach)
+            runtime.send(.measure)
         }
     }
     var onLinkClick: ((String) -> Void)?
@@ -91,16 +84,9 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     /// Embedders persist the returned policy (e.g. to `UserDefaults`) and feed
     /// it back via ``MarkdownEditorConfiguration/spellChecking`` on next launch.
     var onSpellCheckingPolicyChanged: ((SpellCheckingPolicy) -> Void)?
-    var pendingEditedRange: NSRange? = nil
-    var pendingPreEditActiveTokenIndices: Set<Int>? = nil
-    var previousActiveTokenIndices: Set<Int> = []
-    var previousBacktickCount: Int = 0
-    var previousCaretLocation: Int? = nil
-    /// The previous selection, so a keyboard move knows which edge of a selection moved.
-    var previousRevealSelection: NSRange? = nil
-    /// Start location of the table shown as raw markdown ("Edit as Markdown");
-    /// nil while every table is a grid. See `+Tables.swift`.
-    var revealedTableLocation: Int?
+    /// The native text last offered to the binding, and the storage generation it was read at.
+    var publication: (revision: UInt64, text: String)?
+    private(set) lazy var runtime = MarkdownEditorRuntime(host: self, platform: .current)
     /// Remembered scroll offset (`bounds.origin.y`) per `documentId` — saved on
     /// switch-away, restored on switch-back.
     var scrollOffsets: [String: CGFloat] = [:]
@@ -114,16 +100,12 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     var userPrefersAutomaticSpellingCorrection: Bool = true
     var userPrefersContinuousSpellChecking: Bool = true
     var userPrefersGrammarChecking: Bool = true
-    /// Pending restyle of width-dependent images after the column width changes.
-    var widthRestyleWork: DispatchWorkItem?
+    /// The view value SwiftUI last updated with, applied once the pipe has judged its document.
+    var wrapper: NativeTextViewWrapper?
     weak var wtChildWindow: NSWindow?
-    var wtDetectedMode: WTMode = .unknown
     var wtInitialChildOrigin: CGPoint?
-    var wtInitialSelectionRange: NSRange?
     var wtPostUndoSnapshot: String?
-    var wtStartDocumentId: String?
-    var wtUndoObserverTokens: [NSObjectProtocol] = []
-    var wtUndoneDuringSession: Bool = false
+    var wtUndoObserver: NSObjectProtocol?
 
     private var busObservers: [NSObjectProtocol] = []
     private var codeBlockSelectionHandler: (([CodeBlockSelection]) -> Void)?
@@ -196,27 +178,27 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
 
         if let name = bus.applyBoldRequest {
             busObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                self?.handleBoldNotification(notification)
+                MainActor.assumeIsolated { self?.handleBoldNotification(notification) }
             })
         }
         if let name = bus.applyItalicRequest {
             busObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                self?.handleItalicNotification(notification)
+                MainActor.assumeIsolated { self?.handleItalicNotification(notification) }
             })
         }
         if let name = bus.applyHeadingRequest {
             busObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                self?.handleHeadingNotification(notification)
+                MainActor.assumeIsolated { self?.handleHeadingNotification(notification) }
             })
         }
         if let name = bus.findScrollToRange {
             busObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                self?.handleFindScrollToRange(notification)
+                MainActor.assumeIsolated { self?.handleFindScrollToRange(notification) }
             })
         }
         if let name = bus.findClearHighlights {
             busObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                self?.handleFindClearHighlights(notification)
+                MainActor.assumeIsolated { self?.handleFindClearHighlights(notification) }
             })
         }
     }
@@ -242,59 +224,39 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
         let center = NotificationCenter.default
         for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
             undoObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                guard let self, let tv = self.textView,
-                      let manager = notification.object as? UndoManager, manager === tv.undoManager else { return }
-                self.syncAfterUndoRedo(tv)
+                MainActor.assumeIsolated {
+                    guard let self, let tv = self.textView,
+                          let manager = notification.object as? UndoManager, manager === tv.undoManager else { return }
+                    self.syncAfterUndoRedo(tv)
+                }
             })
         }
     }
 
     /// SwiftUI recreates closures on ordinary updates. Only a newly attached
     /// subscriber needs a replay. A rebuild delivers after the new layout settles.
-    func updateCodeBlockSelectionHandler(_ handler: (([CodeBlockSelection]) -> Void)?, replay: Bool = true) {
-        if handler == nil || (replay && codeBlockSelectionHandler == nil) {
-            onCodeBlockSelectionChange = handler
-        } else {
-            codeBlockSelectionHandler = handler
+    func updateCodeBlockSelectionHandler(_ handler: (([CodeBlockSelection]) -> Void)?) {
+        if handler == nil {
+            if codeBlockSelectionHandler != nil { onCodeBlockSelectionChange = nil }
+            return
         }
+        let isNew = codeBlockSelectionHandler == nil
+        codeBlockSelectionHandler = handler
+        if isNew { runtime.send(.attach) }
     }
 
     func updateTextBinding(_ binding: Binding<String>) {
         _text = binding
     }
 
-    func scheduleBindingPublish(_ nextText: String, for textView: NSTextView) {
-        let expectedDocumentId = documentId
-        let expectedSyncedText = lastSyncedText
-        bindingPublishGeneration &+= 1
-        let generation = bindingPublishGeneration
-        DispatchQueue.main.async { [weak self, weak textView] in
-            guard let self,
-                  let textView,
-                  self.bindingPublishGeneration == generation,
-                  self.documentId == expectedDocumentId,
-                  (self.lastSyncedText as NSString).isEqual(to: expectedSyncedText),
-                  (self.text as NSString).isEqual(to: expectedSyncedText),
-                  (textView.string as NSString).isEqual(to: nextText),
-                  !(nextText as NSString).isEqual(to: self.lastSyncedText) else {
-                return
-            }
-            self.lastSyncedText = nextText
-            self.text = nextText
-        }
-    }
-
     private func syncAfterUndoRedo(_ tv: NSTextView) {
-        guard !isWritingToolsActive, tv.string != lastSyncedText else { return }
-        let current = tv.string
-        bindingPublishGeneration &+= 1
-        lastSyncedText = current
-        text = current
-        restyleParagraphs([NSRange(location: 0, length: (current as NSString).length)], in: tv)
-        (tv as? NativeTextView)?.updateWideTableOverlays()
-        MainActor.assumeIsolated {
-            (tv as? NativeTextView)?.editorController?.refreshBlockStyle()
-        }
+        let current = tv.string as NSString
+        guard !isMutatingStorage, !session.writingTools.isActive,
+              !current.isEqual(to: lastSyncedText) else { return }
+        syncNative(deferred: false, in: tv)
+        restyleParagraphs([NSRange(location: 0, length: current.length)], in: tv)
+        editorView?.updateWideTableOverlays()
+        editorView?.editorController?.refreshBlockStyle()
     }
 
     func setScrollViewObservers(_ observers: [NSObjectProtocol]) {
@@ -303,7 +265,8 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     }
 
     deinit {
-        setScrollViewObservers([])
+        scrollViewObservers.forEach(NotificationCenter.default.removeObserver(_:))
+        if let wtUndoObserver { NotificationCenter.default.removeObserver(wtUndoObserver) }
         undoObservers.forEach(NotificationCenter.default.removeObserver(_:))
         NotificationCenter.default.removeObserver(self)
         busObservers.forEach(NotificationCenter.default.removeObserver(_:))

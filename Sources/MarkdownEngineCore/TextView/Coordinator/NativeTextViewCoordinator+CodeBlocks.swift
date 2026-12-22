@@ -14,33 +14,46 @@
 import AppKit
 
 extension NativeTextViewCoordinator {
-    func updateCodeBlockSelection(textView: NSTextView, tokens: [MarkdownToken]? = nil) {
-        if let tokens = tokens {
-            cachedCodeBlockTokens = tokens.enumerated()
-                .filter { $0.element.kind == .codeBlock }
-                .map { (index: $0.offset, token: $0.element) }
+    func cacheCodeBlocks(_ tokens: [MarkdownToken]) {
+        cachedCodeBlockTokens = tokens.enumerated().compactMap { index, token in
+            token.kind == .codeBlock ? (index, token) : nil
         }
-        guard !isRebuildingDocument, let onCodeBlockSelectionChange else { return }
-        guard !cachedCodeBlockTokens.isEmpty, let textContainer = textView.textContainer else {
-            guard lastCodeBlockSelections != [] else { return }
-            lastCodeBlockSelections = []
-            onCodeBlockSelectionChange([])
-            return
-        }
+    }
 
+    func scheduleCodeBlockSelection(tokens: [MarkdownToken]? = nil) {
+        if let tokens { cacheCodeBlocks(tokens) }
+        runtime.send(.request)
+    }
+
+    func updateCodeBlockSelection(tokens: [MarkdownToken]? = nil) {
+        if let tokens { cacheCodeBlocks(tokens) }
+        runtime.send(.measure)
+    }
+
+    /// The payload stays here. Only the result of comparing it reaches the pipe.
+    func measureCodeBlocks(ensuresLayout: Bool, in textView: NSTextView) {
+        let ensuresLayout = ensuresLayout && !cachedCodeBlockTokens.isEmpty
+        if ensuresLayout, let tlm = textView.textLayoutManager { tlm.ensureLayout(for: tlm.documentRange) }
+        measuredCodeBlockSelections = codeBlockSelections(in: textView)
+        runtime.send(.codeBlocksMeasured(
+            changed: measuredCodeBlockSelections != lastCodeBlockSelections, ensuredLayout: ensuresLayout
+        ))
+    }
+
+    func deliverCodeBlocks() {
+        lastCodeBlockSelections = measuredCodeBlockSelections
+        onCodeBlockSelectionChange?(measuredCodeBlockSelections)
+    }
+
+    private func codeBlockSelections(in textView: NSTextView) -> [CodeBlockSelection] {
+        guard !cachedCodeBlockTokens.isEmpty, let textContainer = textView.textContainer else { return [] }
         let fullText = textView.string
         let nsText = fullText as NSString
         let scrollOffset = textView.enclosingScrollView?.contentView.bounds.origin ?? .zero
 
-        // One-shot full-document layout per document; fixes stale Y from TextKit 2's lazy layout without per-update cost.
-        // Not on open: `rebuildTextStorageAndStyle` claims the flag up front, its own ensureLayout is this one.
-        if !didEnsureLayoutForCurrentDocument, let tlm = textView.textLayoutManager {
-            tlm.ensureLayout(for: tlm.documentRange)
-            didEnsureLayoutForCurrentDocument = true
-        }
-
-        let selections: [CodeBlockSelection] = cachedCodeBlockTokens.compactMap { originalIndex, token in
-            guard !activeTokenIndices.contains(originalIndex) else { return nil }
+        let activeTokens = session.activeTokens
+        return cachedCodeBlockTokens.compactMap { originalIndex, token in
+            guard !activeTokens.contains(originalIndex) else { return nil }
             // Cached tokens can be stale for one async hop after a document swap
             // (shorter new text, queued update still holding the old parse). Skip
             // out-of-bounds tokens; the next parse refreshes the cache.
@@ -58,10 +71,6 @@ extension NativeTextViewCoordinator {
                 rect: boundingRect
             )
         }
-
-        guard selections != lastCodeBlockSelections else { return }
-        lastCodeBlockSelections = selections
-        onCodeBlockSelectionChange(selections)
     }
 }
 

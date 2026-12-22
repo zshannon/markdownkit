@@ -295,9 +295,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 if textView.configuration.readingWidth != nil {
                     textView.centerReadingColumn(forClipWidth: newWidth)
                 }
-                coordinator.didEnsureLayoutForCurrentDocument = false
-                coordinator.updateCodeBlockSelection(textView: textView)
-                coordinator.scheduleWidthDependentRestyle(textView)
+                MainActor.assumeIsolated { coordinator.runtime.widthChanged() }
             }
             MainActor.assumeIsolated {
                 if textView.annotationOverlays.hasDeferredOffscreenEntries {
@@ -323,15 +321,18 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 topPin.atTop = scrollView.contentView.bounds.origin.y <= -scrollView.contentInsets.top + 0.5
             }
             textView.ensureVisibleLayout()
-            textView.scheduleAnnotationOverlayReposition(forceAll: false)
-            if coordinator.isWritingToolsActive {
-                coordinator.fixWritingToolsChildWindowIfNeeded(textView: textView)
+            MainActor.assumeIsolated {
+                textView.scheduleAnnotationOverlayReposition(forceAll: false)
+                if coordinator.session.writingTools.isActive {
+                    coordinator.fixWritingToolsChildWindowIfNeeded(textView: textView)
+                }
+                scrollView.clampToInsets()
+                // In this turn, or the copy buttons trail the text they belong to.
+                coordinator.updateCodeBlockSelection()
             }
-            scrollView.clampToInsets()
-            coordinator.updateCodeBlockSelection(textView: textView)
         }
         context.coordinator.setScrollViewObservers([frameObserver, boundsObserver])
-        reconcileHeader(context: context, textView: textView)
+        reconcileHeader(coordinator: context.coordinator, textView: textView)
         textView.reconcileAnnotations(annotations)
         if toolbarConfiguration != nil {
             let toolbarHost = MarkdownToolbarAppKitHost(scrollView: scrollView, textView: textView)
@@ -343,67 +344,54 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
 
     public func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = nsView.nativeTextView else { return }
-        context.coordinator.updateTextBinding($text)
-        let isNodeSwitch = context.coordinator.documentId != documentId
-        let externalTextChanged = !(context.coordinator.lastSyncedText as NSString).isEqual(to: text)
-        let needsInitialCodeBlockReplay = !isNodeSwitch && onCodeBlockSelectionChange != nil
-            && context.coordinator.onCodeBlockSelectionChange == nil
-        // Parking the scroll view or changing insets can synchronously publish
-        // old selections before the rebuild. Restore the handler on every return.
-        let deferHandler = isNodeSwitch || externalTextChanged || needsInitialCodeBlockReplay
-        context.coordinator.updateCodeBlockSelectionHandler(deferHandler ? nil : onCodeBlockSelectionChange, replay: false)
-        defer {
-            if deferHandler {
-                context.coordinator.updateCodeBlockSelectionHandler(onCodeBlockSelectionChange, replay: false)
+        context.coordinator.wrapper = self
+        // The toolbar and header can scroll the outgoing document before the binding arrives.
+        context.coordinator.runtime.withDeferredPresentation {
+            context.coordinator.updateCodeBlockSelectionHandler(onCodeBlockSelectionChange)
+            let effectiveController = syncEditorController(
+                annotations: annotations,
+                deferUpdates: true,
+                explicit: controller,
+                fallback: &context.coordinator.fallbackController,
+                textView: textView,
+                toolbarConfiguration: toolbarConfiguration
+            )
+            if toolbarConfiguration != nil {
+                if context.coordinator.toolbarHost == nil {
+                    context.coordinator.toolbarHost = MarkdownToolbarAppKitHost(scrollView: nsView, textView: textView)
+                }
+                context.coordinator.toolbarHost?.attach(controller: effectiveController)
+            } else if let toolbarHost = context.coordinator.toolbarHost {
+                toolbarHost.detach()
+                context.coordinator.toolbarHost = nil
             }
-        }
-        let effectiveController = syncEditorController(
-            annotations: annotations,
-            deferUpdates: true,
-            explicit: controller,
-            fallback: &context.coordinator.fallbackController,
-            textView: textView,
-            toolbarConfiguration: toolbarConfiguration
-        )
-        if toolbarConfiguration != nil {
-            if context.coordinator.toolbarHost == nil {
-                context.coordinator.toolbarHost = MarkdownToolbarAppKitHost(scrollView: nsView, textView: textView)
-            }
-            context.coordinator.toolbarHost?.attach(controller: effectiveController)
-        } else if let toolbarHost = context.coordinator.toolbarHost {
-            toolbarHost.detach()
-            context.coordinator.toolbarHost = nil
-        }
-        reconcileHeader(context: context, textView: textView)
+            reconcileHeader(coordinator: context.coordinator, textView: textView)
 
-        // Drop remembered offsets for documents no longer retained (always keep
-        // the current one). Only rebuilds the dict when something must go.
-        if let retained = retainedScrollDocumentIds {
-            let needsPrune = context.coordinator.scrollOffsets.keys.contains { key in
-                key != documentId && !retained.contains(key)
-            }
-            if needsPrune {
-                context.coordinator.scrollOffsets = context.coordinator.scrollOffsets.filter {
-                    $0.key == documentId || retained.contains($0.key)
+            // Drop remembered offsets for documents no longer retained (always keep
+            // the current one). Only rebuilds the dict when something must go.
+            if let retained = retainedScrollDocumentIds {
+                let needsPrune = context.coordinator.scrollOffsets.keys.contains { key in
+                    key != documentId && !retained.contains(key)
+                }
+                if needsPrune {
+                    context.coordinator.scrollOffsets = context.coordinator.scrollOffsets.filter {
+                        $0.key == documentId || retained.contains($0.key)
+                    }
                 }
             }
-        }
 
-        let wtActive: Bool = {
-            if #available(macOS 15.0, *), textView.isWritingToolsActive { return true }
-            return context.coordinator.isWritingToolsActive
-        }()
-
-        if wtActive && isNodeSwitch {
-            // User switched files while Writing Tools was active — discard the
-            // WT session so it doesn't overwrite the wrong node.
-            // Keep wtStartDocumentId so textViewWritingToolsDidEnd can detect the
-            // node mismatch and discard the results.
-            context.coordinator.isWritingToolsActive = false
-        } else if wtActive {
-            // WT active on the same node — don't interfere with the session.
-            return
+            context.coordinator.receiveBinding(
+                $text, documentId: documentId, in: textView, systemWritingTools: textView.isWritingToolsActive
+            )
         }
+    }
+
+    /// Finishes an update once the pipe has decided what it means for the document.
+    func apply(_ write: DocumentWrite, coordinator: Coordinator) {
+        guard let textView = coordinator.editorView, let nsView = textView.enclosingScrollView else { return }
+        let outgoingId: String? = if case let .switchDocument(from) = write { from } else { nil }
+        let isNodeSwitch = outgoingId != nil
+        let externalTextChanged = write == .replace
 
         textView.onPasteImage = onPasteImage
         textView.onDropFiles = onDropFiles
@@ -425,7 +413,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             || abs(textView.configuration.safeAreaInsets.leading - safeArea.leading) > 0.5
             || abs(textView.configuration.safeAreaInsets.trailing - safeArea.trailing) > 0.5 {
             textView.configuration.safeAreaInsets = safeArea
-            context.coordinator.configuration.safeAreaInsets = safeArea
+            coordinator.configuration.safeAreaInsets = safeArea
         }
         let current = nsView.contentInsets
         let desiredBottom = safeArea.bottom + max(0, textView.toolbarBottomInset)
@@ -452,72 +440,58 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         // value-based comparison; full equality isn't required because the
         // embedder is the source of truth.
         let newImageFingerprint = configuration.services.contentFingerprint
-        let imageChanged = newImageFingerprint != context.coordinator.lastImageFingerprint
+        let imageChanged = newImageFingerprint != coordinator.lastImageFingerprint
+        let modeChanged = configuration.renderingMode != coordinator.configuration.renderingMode
+            || configuration.appearanceRevision != coordinator.configuration.appearanceRevision
         if imageChanged {
-            context.coordinator.lastImageFingerprint = newImageFingerprint
-            context.coordinator.configuration.services = configuration.services
+            coordinator.lastImageFingerprint = newImageFingerprint
+            coordinator.configuration.services = configuration.services
             textView.configuration.services = configuration.services
             if let tlm = textView.textLayoutManager {
                 tlm.invalidateLayout(for: tlm.documentRange)
             }
             // Restyle live tv content — full rebuild would clobber paste-fresh images when `text` binding hasn't caught up.
             let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
-            if fullRange.length > 0 {
-                context.coordinator.restyleParagraphs([fullRange], in: textView)
+            // A mode change rebuilds the document below, and this queued restyle would land on top of it.
+            if fullRange.length > 0, !modeChanged {
+                coordinator.restyleParagraphs([fullRange], in: textView)
             }
         }
-        let modeChanged = configuration.renderingMode != context.coordinator.configuration.renderingMode
-            || configuration.appearanceRevision != context.coordinator.configuration.appearanceRevision
         if modeChanged {
             if isNodeSwitch || externalTextChanged {
-                context.coordinator.configuration = configuration
-                context.coordinator.lastImageFingerprint = configuration.services.contentFingerprint
+                coordinator.configuration = configuration
+                coordinator.lastImageFingerprint = configuration.services.contentFingerprint
                 textView.configuration = configuration
-                context.coordinator.revealedTableLocation = nil
                 Self.applyChrome(configuration, in: nsView, to: textView)
-            } else if context.coordinator.didInitialFormatting {
-                context.coordinator.fontName = fontName
-                context.coordinator.fontSize = fontSize
+            } else if coordinator.session.hasStyledDocument {
+                coordinator.fontName = fontName
+                coordinator.fontSize = fontSize
                 Self.applyChrome(configuration, in: nsView, to: textView)
-                switchRenderingMode(coordinator: context.coordinator, scrollView: nsView, textView: textView, to: configuration)
+                switchRenderingMode(coordinator: coordinator, scrollView: nsView, textView: textView, to: configuration)
             }
         }
         textView.isEditable = isEditable
         textView.isSelectable = true
-        textView.insertionPointColor = isEditable ? context.coordinator.configuration.theme.caretColor : .clear
-        let fontChanged = (context.coordinator.fontName != fontName) || (context.coordinator.fontSize != fontSize)
+        textView.insertionPointColor = isEditable ? coordinator.configuration.theme.caretColor : .clear
+        let fontChanged = (coordinator.fontName != fontName) || (coordinator.fontSize != fontSize)
         if !isNodeSwitch
             && !externalTextChanged
-            && context.coordinator.didInitialFormatting
+            && coordinator.session.hasStyledDocument
             && !fontChanged {
             textView.reconcileAnnotations(annotations)
-            // Rebuilds already queue this refresh against the new token cache.
-            if needsInitialCodeBlockReplay {
-                DispatchQueue.main.async { [weak coordinator = context.coordinator, weak textView] in
-                    guard let textView else { return }
-                    coordinator?.updateCodeBlockSelection(textView: textView)
-                }
-            }
             return
         }
-        let wasInitiallyFormatted = context.coordinator.didInitialFormatting
-        if fontChanged {
-            context.coordinator.didInitialFormatting = false
-        }
+        let wasInitiallyFormatted = coordinator.session.hasStyledDocument
         if isNodeSwitch {
             // Save the outgoing document's scroll position — unless it just left
             // the retained set, in which case let it reset to top next time.
-            if let outgoingId = context.coordinator.documentId,
+            if let outgoingId,
                retainedScrollDocumentIds?.contains(outgoingId) ?? true {
-                context.coordinator.scrollOffsets[outgoingId] = nsView.contentView.bounds.origin.y
+                coordinator.scrollOffsets[outgoingId] = nsView.contentView.bounds.origin.y
             }
-            context.coordinator.documentId = documentId
-            context.coordinator.bindingPublishGeneration &+= 1
             textView.undoManager?.removeAllActions()
-            context.coordinator.didInitialFormatting = false
-            context.coordinator.didEnsureLayoutForCurrentDocument = false
             // Drop old document's wide-table and annotation overlays synchronously.
-            textView.removeAllWideTableOverlays(commitPendingEdits: false, deferControllerUpdates: true)
+            textView.discardWideTableOverlays()
             textView.removeAllAnnotationOverlays()
             // Park at top during the rebuild; the new document's own saved offset
             // (if any) is restored after its height is known (see below).
@@ -525,7 +499,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             nsView.reflectScrolledClipView(nsView.contentView)
             (nsView as? ClampedScrollView)?.clampToInsets()
         } else if externalTextChanged {
-            textView.removeAllWideTableOverlays(commitPendingEdits: false, deferControllerUpdates: true)
+            textView.discardWideTableOverlays()
         }
 
         let font = PlatformFont.md(named: fontName, size: fontSize)
@@ -534,21 +508,22 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
 
         // Sync coordinator's font fields BEFORE the rebuild so the helper
         // reads the current values from the View struct.
-        context.coordinator.fontName = fontName
-        context.coordinator.fontSize = fontSize
+        coordinator.fontName = fontName
+        coordinator.fontSize = fontSize
         let rebuildSource = (isNodeSwitch || externalTextChanged) ? text : textView.string
         let syncsBaseline = isNodeSwitch || externalTextChanged || !wasInitiallyFormatted
-        context.coordinator.rebuildTextStorageAndStyle(
+        coordinator.rebuildTextStorageAndStyle(
             textView,
             from: rebuildSource,
             invalidateLayout: isNodeSwitch,
+            revealed: coordinator.session.table.revealed,
             syncsBindingBaseline: syncsBaseline
         )
         textView.recalcOverscroll(for: nsView)
         (nsView as? ClampedScrollView)?.clampToInsets()
         // Height is measured now, so restore the saved offset; clampToInsets keeps
         // it in range if the document got shorter.
-        if isNodeSwitch, let savedY = context.coordinator.scrollOffsets[documentId] {
+        if isNodeSwitch, let savedY = coordinator.scrollOffsets[documentId] {
             nsView.contentView.scroll(to: CGPoint(x: nsView.contentView.bounds.origin.x, y: savedY))
             nsView.reflectScrolledClipView(nsView.contentView)
             (nsView as? ClampedScrollView)?.clampToInsets()
@@ -556,7 +531,6 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         // Document rebuilds bypass textDidChange — re-derive emptiness here.
         textView.refreshPlaceholderVisibility()
         textView.reconcileAnnotations(annotations)
-        context.coordinator.didInitialFormatting = true
     }
 
     public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
@@ -574,7 +548,6 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             fontSize: fontSize,
             onLinkClick: onLinkClick
         )
-        coordinator.documentId = documentId
         coordinator.configuration = configuration
         coordinator.lastImageFingerprint = configuration.services.contentFingerprint
         coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
@@ -607,23 +580,24 @@ private extension NativeTextViewWrapper {
         coordinator.lastImageFingerprint = configuration.services.contentFingerprint
         if let native = textView as? NativeTextView {
             native.configuration = configuration
-            native.removeAllWideTableOverlays(commitPendingEdits: true, deferControllerUpdates: true)
+            native.removeAllWideTableOverlays(commitPendingEdits: true)
         }
-        coordinator.revealedTableLocation = nil
+        coordinator.runtime.send(.concealTable)
         // Before the rebuild: assigning `font` re-fonts the whole storage.
         let font = TextStylingService.makeBaseFontAndStyle(
             fontName: fontName, fontSize: fontSize, configuration: coordinator.configuration
         ).font
         textView.font = font
         (textView as? NativeTextView)?.baseFont = font
-        let selection = textView.selectedRanges
+        // The text stays the same, so the selection does too. Setting it again would
+        // report a caret in the table that this rebuild has just collapsed.
         coordinator.rebuildTextStorageAndStyle(
             textView,
             from: textView.string,
             invalidateLayout: true,
+            revealed: nil,
             syncsBindingBaseline: false
         )
-        textView.selectedRanges = selection
         (textView as? NativeTextView)?.recalcOverscroll(for: scrollView)
         (textView as? NativeTextView)?.repositionAnnotationOverlays()
 
@@ -676,8 +650,7 @@ private extension NativeTextViewWrapper {
     /// Host the embedder's header above the body, inside the container document
     /// view. The hosted content refreshes on every SwiftUI update; build,
     /// collapse/expand, and teardown live in `ScrollingHeaderController`.
-    func reconcileHeader(context: Context, textView: NSTextView) {
-        let coord = context.coordinator
+    func reconcileHeader(coordinator coord: Coordinator, textView: NSTextView) {
         guard let container = (textView as? NativeTextView)?.superview as? NativeTextViewContainer else { return }
 
         guard let header else {

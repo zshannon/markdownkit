@@ -107,12 +107,6 @@ extension UIBezierPath {
 
 // MARK: - Text view
 
-/// Implemented by each platform's coordinator so shared input handlers can
-/// suppress restyle/binding feedback while they mutate the text.
-protocol ProgrammaticEditTracking: AnyObject {
-    var isProgrammaticEdit: Bool { get set }
-}
-
 extension PlatformTextView {
     #if os(iOS) || os(visionOS)
     /// AppKit spelling of the full document text.
@@ -127,19 +121,37 @@ extension PlatformTextView {
     /// Text storage as an optional on both platforms (non-optional on UIKit).
     var mdTextStorage: NSTextStorage? { textStorage }
 
-    var mdEditTracker: ProgrammaticEditTracking? { delegate as? ProgrammaticEditTracking }
+    var mdEditTracker: PlatformEditorCoordinator? { delegate as? PlatformEditorCoordinator }
+
+    var mdSelectedRange: NSRange {
+        #if os(macOS)
+        selectedRange()
+        #else
+        selectedRange
+        #endif
+    }
 
     /// Replaces `range` with `string` as a single undoable user-level edit,
     /// flagged as programmatic for the coordinator.
     @discardableResult
     func mdReplace(_ range: NSRange, with string: String) -> Bool {
-        let tracker = mdEditTracker
-        tracker?.isProgrammaticEdit = true
-        defer { tracker?.isProgrammaticEdit = false }
+        let changed: Bool
+        if let tracker = mdEditTracker {
+            changed = tracker.withStorageMutation { replaceStorage(range, with: string) }
+        } else {
+            changed = replaceStorage(range, with: string)
+        }
+        #if os(macOS)
+        // Notify once, after the storage edit and its delegate echoes settle.
+        if changed { didChangeText() }
+        #endif
+        return changed
+    }
+
+    private func replaceStorage(_ range: NSRange, with string: String) -> Bool {
         #if os(macOS)
         guard let textStorage, shouldChangeText(in: range, replacementString: string) else { return false }
         textStorage.replaceCharacters(in: range, with: string)
-        didChangeText()
         #else
         // Write the storage directly: `replace(_:withText:)` runs the text
         // through input processing (smart dashes turn a table's `---` into `—`).
@@ -257,25 +269,13 @@ protocol MarkdownLayoutHost: AnyObject {
     func ensureVisibleLayout()
 }
 
-#if os(iOS) || os(visionOS)
-private final class WeakLayoutHost {
-    weak var host: MarkdownLayoutHost?
-    init(_ host: MarkdownLayoutHost?) { self.host = host }
-}
-nonisolated(unsafe) private var mdHostKey: UInt8 = 0
-#endif
-
 extension NSTextLayoutManager {
     #if os(macOS)
     /// The editor view driving this layout manager, if any.
     var mdHost: MarkdownLayoutHost? { textContainer?.textView as? MarkdownLayoutHost }
     #else
-    /// The editor view driving this layout manager, if any. UIKit text
-    /// containers have no view back-pointer, so the view registers itself.
-    var mdHost: MarkdownLayoutHost? {
-        get { (objc_getAssociatedObject(self, &mdHostKey) as? WeakLayoutHost)?.host }
-        set { objc_setAssociatedObject(self, &mdHostKey, WeakLayoutHost(newValue), .OBJC_ASSOCIATION_RETAIN_NONATOMIC) }
-    }
+    /// UIKit text containers have no view back-pointer.
+    var mdHost: MarkdownLayoutHost? { (delegate as? MarkdownLayoutManagerDelegate)?.host }
     #endif
 }
 

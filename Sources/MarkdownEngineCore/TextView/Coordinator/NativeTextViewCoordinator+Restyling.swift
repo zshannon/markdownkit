@@ -15,42 +15,45 @@ import AppKit
 
 extension NativeTextViewCoordinator {
     /// Atomically rebuilds contents + base attrs + Markdown styling from `text`.
+    /// `revealed` is the table to keep showing as Markdown. Callers pass it because
+    /// a change they just sent may still be queued behind the turn that called them.
     func rebuildTextStorageAndStyle(
         _ textView: NSTextView,
         from text: String,
         invalidateLayout: Bool = false,
+        revealed: Int? = nil,
         syncsBindingBaseline: Bool = true
     ) {
-        // Suppress the re-entrant textViewDidChangeSelection that `textView.string =`
-        // and the setAttributedString transfer below fire synchronously (71ms of
-        // redundant styling on a 346k note); the necessary side effects are replayed
-        // once at the end of this method. (Ported from swift-markdown-engine #107.)
-        isRebuildingDocument = true
-        lastCodeBlockSelections = nil
-        (textView as? NativeTextView)?.needsFullLayoutOnClamp = true
-        defer { isRebuildingDocument = false }
-        // Storage is raw Markdown, shown as-is.
-        let displayText = text
+        if syncsBindingBaseline {
+            lastSyncedText = text
+            runtime.send(.baseline)
+        }
+        applyStyledDocument(text, invalidateLayout: invalidateLayout, revealed: revealed, to: textView)
+    }
 
-        // Claimed BEFORE the assignment: `textView.string =` re-enters
-        // textViewDidChangeSelection synchronously, whose updateCodeBlockSelection
-        // laid out the whole (still unstyled) document — 141ms / 7714 fragments that
-        // the ensureLayout below rebuilds from scratch anyway. This rebuild's own
-        // ensureLayout IS that one-shot per-document layout.
-        didEnsureLayoutForCurrentDocument = true
+    /// Shows `text` once a Writing Tools session is over.
+    func reload(_ text: String, in view: NativeTextView, syncsBindingBaseline: Bool) {
+        if syncsBindingBaseline { view.discardWideTableOverlays() }
+        rebuildTextStorageAndStyle(
+            view, from: text, revealed: session.table.revealed, syncsBindingBaseline: syncsBindingBaseline
+        )
+        if let scrollView = view.enclosingScrollView {
+            view.recalcOverscroll(for: scrollView)
+            (scrollView as? ClampedScrollView)?.clampToInsets()
+        }
+        view.refreshPlaceholderVisibility()
+        view.repositionAnnotationOverlays()
+    }
+
+    private func applyStyledDocument(
+        _ displayText: String, invalidateLayout: Bool, revealed: Int?, to textView: NSTextView
+    ) {
+        (textView as? NativeTextView)?.needsFullLayoutOnClamp = true
         let textChanged = !(textView.string as NSString).isEqual(to: displayText)
         if textChanged {
-            textView.string = displayText
-        }
-        if syncsBindingBaseline {
-            bindingPublishGeneration &+= 1
-            lastSyncedText = text
+            withStorageMutation { textView.string = displayText }
         }
         let nsDisplay = displayText as NSString
-        // Fresh document baseline for the fence census: a stale count from the
-        // previous document forced a spurious full-document restyle on the
-        // first keystroke. (Ported from swift-markdown-engine #96.)
-        previousBacktickCount = MarkdownDetection.tripleBacktickCount(in: nsDisplay)
         let fullRange = NSRange(location: 0, length: nsDisplay.length)
 
         let (baseFont, paragraph) = TextStylingService.makeBaseFontAndStyle(
@@ -76,22 +79,12 @@ extension NativeTextViewCoordinator {
 
         let parsed = parsedDocument(for: displayText)
         let tokens = parsed.tokens
-        // A rebuild replaces the text under the code-block token cache, which
-        // only the typing / caret paths refresh. After a programmatic swap
-        // (document switch, external binding change) a deferred refresh would
-        // cut the new text with the previous document's ranges. Hand over this
-        // text's code blocks here. (Ported from swift-markdown-engine #162.)
-        cachedCodeBlockTokens = tokens.enumerated()
-            .filter { $0.element.kind == .codeBlock }
-            .map { (index: $0.offset, token: $0.element) }
+        cacheCodeBlocks(tokens)
         // Hide caret from styling when read-only, else clicks reveal raw token syntax.
         let caretLocation = textView.isEditable ? textView.selectedRange().location : -1
-        activeTokenIndices = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: textView.selectedRange(),
-            tokens: tokens,
-            in: nsDisplay,
-            suppressed: !textView.isEditable, tableReveal: tableRevealPolicy
-        )
+        let activeTokenIndices = textView.isEditable ? activeIndices(
+            in: nsDisplay, revealed: revealed, selection: textView.selectedRange(), tokens: tokens
+        ) : []
 
         let ranges = MarkdownStyler.styleAttributes(
             text: displayText,
@@ -118,15 +111,17 @@ extension NativeTextViewCoordinator {
         // (the characters were just replaced anyway). Same text (font/theme change,
         // Writing Tools undo): write the same runs in place instead, so no character
         // edit resets the selection, spelling markers or undo state.
-        textView.textStorage?.beginEditing()
-        if textChanged {
-            textView.textStorage?.setAttributedString(built)
-        } else {
-            built.enumerateAttributes(in: fullRange, options: []) { attrs, range, _ in
-                textView.textStorage?.setAttributes(attrs, range: range)
+        withStorageMutation {
+            textView.textStorage?.beginEditing()
+            if textChanged {
+                textView.textStorage?.setAttributedString(built)
+            } else {
+                built.enumerateAttributes(in: fullRange, options: []) { attrs, range, _ in
+                    textView.textStorage?.setAttributes(attrs, range: range)
+                }
             }
+            textView.textStorage?.endEditing()
         }
-        textView.textStorage?.endEditing()
 
         textView.typingAttributes = TextStylingService.makeBaseTypingAttributes(
             font: baseFont,
@@ -139,18 +134,26 @@ extension NativeTextViewCoordinator {
                 tlm.invalidateLayout(for: tlm.documentRange)
             }
             tlm.ensureLayout(for: tlm.documentRange)
+            runtime.send(.layoutEnsured)
         }
 
         // The re-entrant textViewDidChangeSelection was suppressed for this rebuild
-        // (isRebuildingDocument), so replay its selection-derived side effects that
+        // (isMutatingStorage), so replay its selection-derived side effects that
         // nothing else runs afterwards: spell/grammar/quote toggles and the
         // bold/italic selection state for the loaded caret. Also seed the selection
         // bookkeeping the next real selection change diffs against, so it starts
         // from the loaded document instead of the previous one's stale caret.
         // Active Writing Tools skips it, as the handler itself would.
-        if !isWritingToolsActive {
-            let finalSelection = textView.selectedRange()
-            updateSelectionStates(in: nsDisplay, range: finalSelection)
+        let finalSelection = textView.selectedRange()
+        observe(textView)
+        runtime.send(RebuiltDocument(
+            activeTokens: activeTokenIndices,
+            backticks: MarkdownDetection.tripleBacktickCount(in: nsDisplay),
+            caret: textView.isEditable
+                ? CaretContext(location: finalSelection.location, string: displayText) : nil,
+            selection: TextSpan(finalSelection)
+        ))
+        if !session.writingTools.isActive {
             updateAutocorrectSettings(
                 textView,
                 caretLocation: finalSelection.location,
@@ -158,43 +161,37 @@ extension NativeTextViewCoordinator {
                 latexTokens: parsed.latexTokens,
                 allTokens: parsed.tokens
             )
-            previousActiveTokenIndices = activeTokenIndices
-            previousCaretLocation = finalSelection.location
+            // Last, because a host may answer the notification by editing the document.
+            updateSelectionStates(in: nsDisplay, range: finalSelection)
         }
 
-        // All rebuild paths, including rendering mode changes, need fresh geometry.
-        if let nativeTextView = textView as? NativeTextView {
-            DispatchQueue.main.async { [weak self, weak nativeTextView] in
-                guard let nativeTextView else { return }
-                nativeTextView.updateWideTableOverlays()
-                self?.updateCodeBlockSelection(textView: nativeTextView)
-            }
-            nativeTextView.scheduleAnnotationOverlayReposition()
+        runtime.send(.replay)
+        if let native = textView as? NativeTextView {
+            native.scheduleTableOverlayUpdate()
+            native.scheduleAnnotationOverlayReposition()
         }
+        runtime.present(PresentationWork(controller: true))
     }
 
     /// Image and preview-card sizes and alignment depend on the column width;
     /// restyle those paragraphs once the width has settled (debounced for live resize).
-    func scheduleWidthDependentRestyle(_ textView: NSTextView) {
-        widthRestyleWork?.cancel()
-        let work = DispatchWorkItem { [weak self, weak textView] in
-            guard let self, let textView else { return }
-            let text = textView.string
-            let ns = text as NSString
-            let paragraphs = MarkdownTokenizer.parseTokensViaAST(in: text)
-                .filter { $0.kind == .imageLink || $0.kind == .frontmatter || ($0.kind == .link && $0.markerRanges.count > 4) }
-                .map { ns.paragraphRange(for: $0.range) }
-            guard !paragraphs.isEmpty else { return }
-            self.restyleTextView(textView, paragraphCandidates: paragraphs)
-        }
-        widthRestyleWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    func restyleWidthDependentParagraphs(in textView: NSTextView) {
+        let text = textView.string
+        let tokens = parsedDocument(for: text).tokens
+        let ns = text as NSString
+        let paragraphs = tokens
+            .filter { $0.kind == .imageLink || $0.kind == .frontmatter || ($0.kind == .link && $0.markerRanges.count > 4) }
+            .map { ns.paragraphRange(for: $0.range) }
+        guard !paragraphs.isEmpty else { return }
+        restyleParagraphs(paragraphs, in: textView)
     }
 
-    func restyleTextView(
-        _ textView: NSTextView,
-        paragraphCandidates: [NSRange],
-        tokens: [MarkdownToken]? = nil
+    func applyRestyle(
+        activeTokens: Set<Int>,
+        paragraphs: [NSRange],
+        showsCaret: Bool,
+        tokens: [MarkdownToken],
+        to textView: NativeTextView
     ) {
         let (baseFont, paragraphStyle) = TextStylingService.makeBaseFontAndStyle(
             fontName: fontName,
@@ -203,25 +200,25 @@ extension NativeTextViewCoordinator {
             configuration: configuration
         )
 
-        (textView as? NativeTextView)?.needsFullLayoutOnClamp = true
+        textView.needsFullLayoutOnClamp = true
         TextStylingService.restyle(
             textView: textView,
             layoutBridge: layoutBridge,
-            paragraphCandidates: paragraphCandidates,
+            paragraphCandidates: paragraphs,
             baseFont: baseFont,
             paragraphStyle: paragraphStyle,
-            caretLocation: textView.isEditable ? textView.selectedRange().location : -1,
-            activeTokenIndices: activeTokenIndices,
+            caretLocation: showsCaret ? textView.selectedRange().location : -1,
+            activeTokenIndices: activeTokens,
             precomputedTokens: tokens,
             configuration: configuration
         )
         // Reconcile wide-table overlays after layout settles.
-        if let nativeTextView = textView as? NativeTextView {
-            DispatchQueue.main.async { [weak nativeTextView] in
-                nativeTextView?.updateWideTableOverlays()
-            }
-            nativeTextView.scheduleAnnotationOverlayReposition()
-        }
+        textView.scheduleTableOverlayUpdate()
+        textView.scheduleAnnotationOverlayReposition()
+    }
+
+    func documentTokens(in textView: NSTextView) -> [MarkdownToken] {
+        parsedDocument(for: textView.string).tokens
     }
 
     /// Parse of `text`, which must be the text view's current text (every caller
@@ -277,70 +274,6 @@ extension NativeTextViewCoordinator {
         cachedParseGeneration = storageEdits.generation
         cachedParsedDocument = parsed
         return parsed
-    }
-
-    func paragraphRanges(
-        in text: NSString,
-        intersecting editedRange: NSRange
-    ) -> [NSRange] {
-        guard text.length > 0 else { return [] }
-        guard editedRange.location != NSNotFound else { return [] }
-
-        var start = editedRange.location
-        let end = min(NSMaxRange(editedRange), text.length)
-        if start >= text.length {
-            start = max(0, text.length - 1)
-        }
-        if end <= start {
-            return [text.paragraphRange(for: NSRange(location: start, length: 0))]
-        }
-
-        var ranges: [NSRange] = []
-        var cursor = start
-        while cursor < end {
-            let paragraph = text.paragraphRange(for: NSRange(location: cursor, length: 0))
-            ranges.append(paragraph)
-            let next = NSMaxRange(paragraph)
-            if next <= cursor { break }
-            cursor = next
-        }
-        return ranges
-    }
-
-    func tokenRestyleParagraphs(
-        currentActiveTokenIndices: Set<Int>,
-        in text: NSString,
-        previousActiveTokenIndices: Set<Int>,
-        tokens: [MarkdownToken]
-    ) -> [NSRange] {
-        var paragraphs: [NSRange] = []
-        let indicesToStyle = currentActiveTokenIndices.union(previousActiveTokenIndices)
-
-        for idx in indicesToStyle where idx >= 0 && idx < tokens.count {
-            let token = tokens[idx]
-            paragraphs.append(text.paragraphRange(for: token.range))
-
-            if token.kind == .codeBlock || token.kind == .blockLatex {
-                for markerRange in token.markerRanges {
-                    paragraphs.append(text.paragraphRange(for: markerRange))
-                }
-            }
-        }
-
-        return paragraphs
-    }
-
-    func restyleParagraphs(_ paragraphs: [NSRange], in textView: NSTextView) {
-        let parsed = parsedDocument(for: textView.string)
-        let tokens = parsed.tokens
-        let nsText = textView.string as NSString
-        activeTokenIndices = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: textView.selectedRange(),
-            tokens: tokens,
-            in: nsText,
-            suppressed: !textView.isEditable, tableReveal: tableRevealPolicy
-        )
-        restyleTextView(textView, paragraphCandidates: paragraphs, tokens: tokens)
     }
 
 }

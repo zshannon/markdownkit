@@ -189,7 +189,7 @@ final class AnnotationOverlayController {
             docLength: textView.textStorage.length,
             hostView: textView,
             applyHighlights: { textView.annotationHighlights = $0 },
-            reposition: { reposition(in: textView) }
+            reposition: { textView.repositionAnnotationOverlays() }
         )
     }
 
@@ -288,4 +288,23 @@ final class AnnotationOverlayController {
         return false
     }
     #endif
+}
+
+@MainActor
+extension PlatformEditorTextView {
+    func scheduleAnnotationOverlayReposition(forceAll: Bool = true) {
+        guard !annotationOverlays.isEmpty else { return }
+        guard let runtime = mdEditTracker?.runtime else {
+            annotationOverlays.reposition(forceAll: forceAll, in: self)
+            return
+        }
+        runtime.present(PresentationWork(annotations: forceAll ? .all : .visible))
+    }
+
+    func repositionAnnotationOverlays(forceAll: Bool = true) {
+        guard !annotationOverlays.isEmpty else { return }
+        // An immediate pass can run inside layout. Keep any queued post-layout
+        // pass so hosted SwiftUI views use their settled TextKit geometry.
+        annotationOverlays.reposition(forceAll: forceAll, in: self)
+    }
 }

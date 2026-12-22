@@ -57,14 +57,6 @@ enum MarkerAction: Equatable {
 
 extension MarkerEditingTextView {
 
-    var mdSelectedRange: NSRange {
-        #if os(macOS)
-        selectedRange()
-        #else
-        selectedRange
-        #endif
-    }
-
     /// Applies `action` to the image or link at `location` as one undoable
     /// edit. The caret stays where it was, clamped to the edited construct.
     @discardableResult

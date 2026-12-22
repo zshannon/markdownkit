@@ -63,14 +63,13 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
     private(set) var editingCell: (row: Int, column: Int)?
     private(set) var field: TableCellTextField?
     private(set) var info: TableRenderInfo
+    var stagedEdit: StagedTableEdit?
     weak var textView: MarkdownUITextView?
 
     /// Menu buttons over the edited cell's column and row handles.
     private var handleButtons: [UIButton] = []
-    private var isFinishingEdit = false
     /// A column border being dragged: the column left of it and the new right edge.
     private var resizing: (column: Int, edge: CGFloat)?
-    private var suppressEndEditingCallback = false
 
     init(info: TableRenderInfo, textView: MarkdownUITextView) {
         self.info = info
@@ -88,15 +87,12 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func update(info: TableRenderInfo) {
+        let previous = self.info
         self.info = info
         frame.size = info.layout.size
-        if let editingCell {
-            if editingCell.row < info.table.rowCount && editingCell.column < info.table.columnCount {
-                positionField(for: editingCell)
-            } else {
-                prepareForRemoval(commitPendingEdit: false)
-                textView?.editorController?.clearTableCellState(deferred: true)
-            }
+        if editingCell != nil { reconcile(replacing: previous) }
+        if let editingCell, editingCell.row < info.table.rowCount, editingCell.column < info.table.columnCount {
+            positionField(for: editingCell)
         }
         updateHandleButtons()
         setNeedsDisplay()
@@ -172,7 +168,7 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
             if abs(width - layout.columnWidth(r.column)) >= 1 {
                 var table = tableWithFieldValue()
                 table.setColumnWidth(r.column, to: width, availableWidth: info.availableWidth)
-                commitAndMove(actionName: "Resize Column", table: table, to: editingCell)
+                commit(actionName: "Resize Column", table: table, to: editingCell)
             }
         default:
             resizing = nil
@@ -214,23 +210,24 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
         let point = gesture.location(in: self)
         if let marker = info.layout.marker(at: point, among: visibleMarkers),
            let result = info.layout.apply(marker, to: tableWithFieldValue()) {
-            commitAndMove(actionName: result.actionName, table: result.table, to: result.focus)
+            commit(actionName: result.actionName, table: result.table, to: result.focus)
             return
         }
         guard let cell = info.layout.cell(at: point) else { return }
         if let editingCell, editingCell == cell { return }
-        commitAndMove(to: cell)
+        commit(to: cell)
     }
 
-    func beginEditing(column: Int, row: Int) {
+    /// Puts the field in a cell and focuses it, reporting back only if UIKit refuses.
+    func openField(column: Int, row: Int) {
         let table = info.table
-        let cell = (row: min(max(row, 0), table.rowCount - 1), column: min(max(column, 0), table.columnCount - 1))
-        guard let textView else {
-            teardownField(commitPendingEdit: false, notifyController: true)
+        guard let textView, row < table.rowCount, column < table.columnCount else {
+            // The table shrank before a queued request reached it.
+            textView?.sendTable(.blurCell(location: shape.location))
             return
         }
-        textView.editorController?.beginTableCellTransition()
-        teardownField(commitPendingEdit: false, notifyController: true)
+        closeField(holdsKeyboard: true)
+        let cell = (row: row, column: column)
 
         let field = TableCellTextField()
         field.text = Self.editableText(table[cell.row, cell.column])
@@ -256,17 +253,12 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
         positionField(for: cell)
         updateHandleButtons()
         setNeedsDisplay()
-        let accepted = field.becomeFirstResponder()
-        guard accepted else {
-            teardownField(commitPendingEdit: false, notifyController: true)
-            if textView.keyboardKeeper.isFirstResponder {
-                textView.keyboardKeeper.resignFirstResponder()
-            }
-            textView.editorController?.endTableCellTransition()
+        guard field.becomeFirstResponder() else {
+            closeField()
+            textView.sendTable(.blurCell(location: shape.location))
             return
         }
         (superview as? UIScrollView)?.scrollRectToVisible(info.layout.cellRect(row: cell.row, column: cell.column), animated: true)
-        textView.editorController?.tableCellDidBeginEditing(field, column: cell.column, row: cell.row)
     }
 
     /// A formula cell is edited as `=SUM(A1:A2)`; it's stored back as
@@ -307,91 +299,29 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
     }
 
     func prepareForRemoval(commitPendingEdit: Bool = false) {
-        teardownField(commitPendingEdit: commitPendingEdit, notifyController: false)
+        if commitPendingEdit { writeFieldBeforeRemoval() }
+        closeField()
     }
 
-    private func teardownField(
-        commitPendingEdit: Bool,
-        notifyController: Bool
-    ) {
+    /// Removes the field, discarding its text. A hidden field keeps the keyboard
+    /// up when another cell is about to take over.
+    func closeField(holdsKeyboard: Bool = false) {
         guard let field else { return }
-        var committedMarkdown: String?
-        if commitPendingEdit, let textView {
-            let table = tableWithFieldValue()
-            if table != info.table, let range = textView.tableSourceRange(for: self) {
-                textView.mdReplace(range, with: table.markdown())
-                textView.undoManager?.setActionName(EngineStrings.localized("Edit Table"))
-                committedMarkdown = textView.string
-            }
-        }
-        isFinishingEdit = true
-        suppressEndEditingCallback = !notifyController
+        field.delegate = nil
+        if holdsKeyboard { textView?.holdKeyboard() }
         field.resignFirstResponder()
         field.removeFromSuperview()
-        suppressEndEditingCallback = false
-        isFinishingEdit = false
         self.field = nil
         editingCell = nil
         updateHandleButtons()
         setNeedsDisplay()
-        if let committedMarkdown, let textView {
-            textView.markdownCoordinator?.scheduleBindingPublish(committedMarkdown, for: textView)
-        }
     }
 
-    private func tableWithFieldValue() -> MarkdownTable {
+    func tableWithFieldValue() -> MarkdownTable {
         var table = info.table
         // A typed `=SUM(A1:A2)` becomes the formula link `[?](#SUM(A1:A2))`.
         if let field, let cell = editingCell { table[cell.row, cell.column] = MarkdownFormulas.cellSource(fromTyped: field.text ?? "") }
         return table
-    }
-
-    @discardableResult
-    private func commitAndMove(
-        actionName: String = "Edit Table",
-        table override: MarkdownTable? = nil,
-        to next: (row: Int, column: Int)?
-    ) -> Int? {
-        guard let textView, let range = textView.tableSourceRange(for: self) else {
-            teardownField(commitPendingEdit: false, notifyController: true)
-            textView?.editorController?.endTableCellTransition()
-            return nil
-        }
-        let table = override ?? tableWithFieldValue()
-        // Keep the keyboard up while hopping between cells (the next field
-        // may only appear after the table re-renders).
-        if next != nil {
-            textView.editorController?.beginTableCellTransition()
-            // The field resigns to the keeper; that is not a user "done editing".
-            isFinishingEdit = true
-            textView.holdKeyboard()
-            isFinishingEdit = false
-        }
-        teardownField(commitPendingEdit: false, notifyController: true)
-        if table != info.table {
-            textView.replaceTable(actionName: actionName, at: range, focus: next, with: table)
-            if textView.pendingTableFocus == nil {
-                textView.editorController?.endTableCellTransition()
-            }
-        } else if let next {
-            beginEditing(column: next.column, row: next.row)
-        } else {
-            textView.editorController?.endTableCellTransition()
-        }
-        return range.location
-    }
-
-    private func leaveTable(below: Bool, commit: Bool) {
-        let table = commit ? tableWithFieldValue() : info.table
-        textView?.editorController?.beginTableCellTransition()
-        defer { textView?.editorController?.endTableCellTransition() }
-        teardownField(commitPendingEdit: false, notifyController: true)
-        guard let textView, var range = textView.tableSourceRange(for: self) else { return }
-        if table != info.table {
-            textView.replaceTable(actionName: "Edit Table", at: range, focus: nil, with: table)
-            range.length = table.markdown().utf16.count
-        }
-        textView.exitTable(below: below, range: range)
     }
 
     /// Hardware-keyboard and Return-key moves.
@@ -399,16 +329,16 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
         guard let cell = editingCell else { return }
         switch tableWithFieldValue().outcome(of: move, fromRow: cell.row, column: cell.column) {
         case .exit(_, let below):
-            leaveTable(below: below, commit: true)
+            leaveTable(below: below, commits: true)
         case .focus(let table, let row, let column, let actionName):
-            commitAndMove(actionName: actionName, table: table, to: (row, column))
+            commit(actionName: actionName, table: table, to: (row, column))
         case .stay:
             break
         }
     }
 
     fileprivate func cancelEditing() {
-        leaveTable(below: true, commit: false)
+        leaveTable(below: true, commits: false)
     }
 
     // MARK: UITextFieldDelegate
@@ -423,11 +353,8 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
     }
 
     func textFieldDidEndEditing(_ textField: UITextField) {
-        if !suppressEndEditingCallback {
-            textView?.editorController?.tableCellDidEndEditing(textField)
-        }
-        guard !isFinishingEdit, field === textField else { return }
-        commitAndMove(to: nil)
+        guard field === textField else { return }
+        commit(to: nil)
     }
 
     // MARK: Context menu
@@ -445,10 +372,9 @@ final class TableGridUIView: UIView, UITextFieldDelegate, UIContextMenuInteracti
         case .edit(let edit):
             var table = tableWithFieldValue()
             let focus = edit(&table)
-            commitAndMove(actionName: command.title, table: table, to: focus)
+            commit(actionName: command.title, table: table, to: focus)
         case .revealSource:
-            guard let location = commitAndMove(to: nil), let textView else { return }
-            textView.markdownCoordinator?.revealTableSource(at: location, in: textView)
+            revealSource()
         }
     }
 }

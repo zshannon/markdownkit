@@ -96,7 +96,6 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         let coordinator = context.coordinator
         coordinator.configuration = configuration
         coordinator.onLinkClick = onLinkClick
-        coordinator.documentId = documentId
         tv.delegate = coordinator
         tv.onDropFiles = onDropFiles
         tv.onPasteImage = onPasteImage
@@ -111,7 +110,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
             toolbarConfiguration: toolbarConfiguration
         )
         apply(configuration, to: tv)
-        coordinator.load(text, deferControllerUpdates: true, into: tv)
+        coordinator.runtime.withDeferredPresentation { coordinator.load(text, into: tv) }
         tv.reconcileAnnotations(annotations)
         let container = MarkdownEditorUIContainerView(textView: tv)
         container.attach(controller: effectiveController)
@@ -122,21 +121,38 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         guard let container = view as? MarkdownEditorUIContainerView else { return }
         let tv = container.textView
         let coordinator = context.coordinator
-        coordinator.updateTextBinding($text)
-        let effectiveController = syncEditorController(
-            annotations: annotations,
-            deferUpdates: true,
-            explicit: controller,
-            fallback: &coordinator.fallbackController,
-            textView: tv,
-            toolbarConfiguration: toolbarConfiguration
-        )
-        coordinator.onLinkClick = onLinkClick
-        tv.onDropFiles = onDropFiles
-        tv.onPasteImage = onPasteImage
-        tv.highlightConfig = highlightConfig
+        let systemWritingTools: Bool
+        if #available(visionOS 2.4, *) {
+            systemWritingTools = tv.isWritingToolsActive
+        } else {
+            systemWritingTools = false
+        }
+        coordinator.wrapper = self
+        coordinator.runtime.withDeferredPresentation {
+            let effectiveController = syncEditorController(
+                annotations: annotations,
+                deferUpdates: true,
+                explicit: controller,
+                fallback: &coordinator.fallbackController,
+                textView: tv,
+                toolbarConfiguration: toolbarConfiguration
+            )
+            coordinator.onLinkClick = onLinkClick
+            tv.onDropFiles = onDropFiles
+            tv.onPasteImage = onPasteImage
+            tv.highlightConfig = highlightConfig
 
-        let documentChanged = coordinator.documentId != documentId
+            container.attach(controller: effectiveController)
+            coordinator.receiveBinding(
+                $text, documentId: documentId, in: tv, systemWritingTools: systemWritingTools
+            )
+        }
+    }
+
+    /// Finishes an update once the pipe has decided what it means for the document.
+    func apply(_ write: DocumentWrite, coordinator: Coordinator) {
+        guard let tv = coordinator.editorView else { return }
+        let documentChanged = if case .switchDocument = write { true } else { false }
         let fontChanged = coordinator.fontName != fontName || coordinator.fontSize != fontSize
         let editableChanged = tv.isEditable != isEditable
         let modeChanged = coordinator.configuration.renderingMode != configuration.renderingMode
@@ -144,34 +160,27 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         let fingerprint = configuration.services.contentFingerprint
         let contentChanged = coordinator.lastContentFingerprint != nil && coordinator.lastContentFingerprint != fingerprint
         coordinator.lastContentFingerprint = fingerprint
-        coordinator.documentId = documentId
         coordinator.fontName = fontName
         coordinator.fontSize = fontSize
         coordinator.configuration = configuration
         tv.isEditable = isEditable
         apply(configuration, to: tv)
 
-        var externalTextChanged = false
-        if !documentChanged, !(coordinator.lastSyncedText as NSString).isEqual(to: text) {
-            let currentText = tv.string
-            externalTextChanged = !(currentText as NSString).isEqual(to: text)
-            if !externalTextChanged { coordinator.syncBaseline(text) }
-        }
-        if documentChanged || externalTextChanged {
+        if documentChanged || write == .replace {
             if documentChanged {
                 tv.undoManager?.removeAllActions(withTarget: tv)
                 tv.removeAllAnnotationOverlays()
-                tv.removeAllTableOverlays(commitPendingEdits: false, deferControllerUpdates: true)
             }
-            coordinator.load(text, deferControllerUpdates: true, into: tv)
+            tv.discardTableOverlays()
+            coordinator.load(text, into: tv)
             if documentChanged { tv.setContentOffset(.zero, animated: false) }
         } else if modeChanged {
             // Keep the line at the top of the viewport in place across the font change.
             let top = tv.closestPosition(to: CGPoint(x: tv.textContainerInset.left + 1, y: tv.contentOffset.y + tv.textContainerInset.top + 1))
             let topOffset = top.map { tv.caretRect(for: $0).minY - tv.contentOffset.y } ?? 0
-            coordinator.revealedTableLocation = nil
-            tv.removeAllTableOverlays(commitPendingEdits: true, deferControllerUpdates: true)
-            coordinator.rebuildAll(tv)
+            coordinator.runtime.send(.concealTable)
+            tv.removeAllTableOverlays(commitPendingEdits: true)
+            coordinator.rebuildAll(tv, revealed: nil)
             if let top {
                 tv.layoutIfNeeded()
                 let y = tv.caretRect(for: top).minY - topOffset
@@ -179,10 +188,9 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
                 tv.setContentOffset(CGPoint(x: tv.contentOffset.x, y: min(max(y, -tv.adjustedContentInset.top), maxY)), animated: false)
             }
         } else if fontChanged || editableChanged || contentChanged {
-            coordinator.rebuildAll(tv)
+            coordinator.rebuildAll(tv, revealed: coordinator.session.table.revealed)
         }
         tv.reconcileAnnotations(annotations)
-        container.attach(controller: effectiveController)
     }
 
     public static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
