@@ -50,6 +50,10 @@ final class MarkdownEditorRuntime {
         pipe.send(\.codeBlockChange, change)
     }
 
+    func send(_ intent: ComponentIntent) {
+        pipe.send(\.componentIntent, intent)
+    }
+
     func send(_ change: DocumentChange) {
         pipe.send(\.change, change)
     }

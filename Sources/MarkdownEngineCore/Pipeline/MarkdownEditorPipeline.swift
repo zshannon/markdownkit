@@ -22,12 +22,14 @@ struct MarkdownEditorPipeline {
         DocumentStages
         EditingStages
         TableStages
+        ComponentStages
         RestyleStages
         CodeBlockStages
 
         Map(\.committed, EditorSession.self) { turn in
             EditorSession(
                 activeTokens: turn.restyle.activeTokens,
+                component: turn.component,
                 hasStyledDocument: turn.restyle.hasStyledDocument,
                 isFocused: turn.isFocused,
                 table: turn.table,
@@ -52,8 +54,9 @@ struct MarkdownEditorPipeline {
             }
             let restyle = turn.restyleStep
             let table = turn.tableStep
-            // Before a write can move the closed table.
+            // Before a write can move the closed table or a switched directive.
             if let location = restyle?.refreshedTable { actions.append(.refreshTable(location: location)) }
+            for location in restyle?.refreshedComponents ?? [] { actions.append(.refreshComponent(location: location)) }
             for write in table?.writes ?? [] { actions.append(.writeTable(write)) }
             if let plan = restyle?.plan { actions.append(.restyle(plan)) }
             if turn.widthReady { actions.append(.restyleWidth) }
@@ -89,6 +92,27 @@ struct MarkdownEditorPipeline {
             on: \.codeBlocksRequested, sends: \.codeBlocksDue, strategy: .switch,
             survives: "a document switch, which leaves nothing pending for it to measure"
         ) { _ in () }
+    }
+
+    private var ComponentStages: some Pipeline {
+        Event(\.componentIntent, ComponentIntent.self)
+        Event(\.componentStep, ComponentStep.self)
+        Scan(
+            \.component, ComponentSessionStage.self, emits: \.componentStep, initial: ComponentSessionStage(),
+            reset: \.contentReset
+        ) { state, turn in
+            if let selection = turn.selectionChange {
+                return state.selecting(
+                    selection, isEditPending: turn.sample.pendingEdit.isPending, showsCaret: turn.sample.showsCaret
+                )
+            }
+            if let edit = turn.finishedEdit { return state.typing(edit) }
+            switch turn.restyleChange {
+            case let .focus(facts, _): return state.focusing(facts.component, showsCaret: turn.sample.showsCaret)
+            case let .refresh(facts, _, _): return state.following(facts.component)
+            case nil: return state.receiving(turn.componentIntent)
+            }
+        }
     }
 
     private var DocumentStages: some Pipeline {
@@ -198,8 +222,10 @@ struct MarkdownEditorPipeline {
             let table = turn.tableStep
             let context = RestylePlanningStage.Context(
                 closedReveal: table?.closedReveal,
+                componentStep: turn.componentStep,
                 platform: turn.sample.platform,
                 revealed: turn.sample.table.revealed,
+                revealedComponent: turn.sample.component.revealed,
                 showsCaret: turn.sample.showsCaret,
                 writingTools: turn.sample.writingTools
             )

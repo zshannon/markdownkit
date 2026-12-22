@@ -18,6 +18,8 @@ struct PresentationWork: Equatable, Sendable {
     }
 
     var annotations = Annotations.none
+    /// The views registered directives show in place of their source.
+    var components = false
     var controller = false
     var isEmpty: Bool { self == Self() }
     var tables = false
@@ -25,6 +27,7 @@ struct PresentationWork: Equatable, Sendable {
     func merging(_ other: Self) -> Self {
         Self(
             annotations: annotations.merging(other.annotations),
+            components: components || other.components,
             controller: controller || other.controller,
             tables: tables || other.tables
         )

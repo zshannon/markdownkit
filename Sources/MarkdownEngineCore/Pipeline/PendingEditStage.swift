@@ -8,10 +8,10 @@ struct PreparedEdit: Equatable, Sendable {
 
 /// An edit that reached storage.
 struct FinishedEdit: Equatable, Sendable {
-    let backticks: Int
     let facts: RestyleFacts
     /// Where storage says the edit was, for edits nobody prepared.
     let fallback: TextSpan
+    let fences: FenceCensus
     let prepared: PreparedEdit?
     var selection: TextSpan { TextSpan(location: facts.caret.location) }
 }
@@ -19,7 +19,7 @@ struct FinishedEdit: Equatable, Sendable {
 struct PendingEditStage: Equatable, Sendable {
     enum Change: Equatable, Sendable {
         case cancel
-        case commit(backticks: Int, facts: RestyleFacts, fallback: TextSpan)
+        case commit(facts: RestyleFacts, fallback: TextSpan, fences: FenceCensus)
         case prepare(activeTokens: Set<Int>?, span: TextSpan)
     }
 
@@ -32,8 +32,8 @@ struct PendingEditStage: Equatable, Sendable {
         switch change {
         case .cancel:
             return (Self(), nil)
-        case let .commit(backticks, facts, fallback):
-            return (Self(), FinishedEdit(backticks: backticks, facts: facts, fallback: fallback, prepared: prepared))
+        case let .commit(facts, fallback, fences):
+            return (Self(), FinishedEdit(facts: facts, fallback: fallback, fences: fences, prepared: prepared))
         case let .prepare(activeTokens, span):
             return (Self(prepared: PreparedEdit(activeTokens: activeTokens, span: span)), nil)
         case nil:

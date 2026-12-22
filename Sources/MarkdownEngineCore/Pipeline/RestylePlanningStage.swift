@@ -13,9 +13,13 @@ struct RestylePlan: Equatable, Sendable {
 
     let activeTokens: Set<Int>
     let caret: Int
+    /// Directive source that no longer shows as Markdown, and collapses back into its component.
+    var closedComponent: Int?
     /// Table source that no longer shows as Markdown, and collapses back into its grid.
     var closedReveal: Int?
     var editedSpan: TextSpan?
+    /// What it restyles takes another height, and the line at the top of the screen stays where it is.
+    var keepsTopLine = false
     let previousActiveTokens: Set<Int>
     var previousCaret: Int?
     let scope: Scope
@@ -34,6 +38,8 @@ struct RestyleStep: Equatable, Sendable {
     }
 
     var plan: RestylePlan?
+    /// The switched directives of a turn that brought no facts to plan with.
+    var refreshedComponents: [Int] = []
     /// A closed table whose turn brought no facts to plan with.
     var refreshedTable: Int?
     var settling: Settling?
@@ -42,11 +48,11 @@ struct RestyleStep: Equatable, Sendable {
 struct RestylePlanningStage: Equatable, Sendable {
     enum Change: Equatable, Sendable {
         case focus(facts: RestyleFacts, spans: [TextSpan])
-        case refresh(facts: RestyleFacts, spans: [TextSpan])
+        case refresh(facts: RestyleFacts, keepsTopLine: Bool = false, spans: [TextSpan])
 
         var facts: RestyleFacts {
             switch self {
-            case let .focus(facts, _), let .refresh(facts, _): facts
+            case let .focus(facts, _), let .refresh(facts, _, _): facts
             }
         }
     }
@@ -54,25 +60,30 @@ struct RestylePlanningStage: Equatable, Sendable {
     /// What the stages above say about this turn.
     struct Context: Sendable {
         let closedReveal: Int?
+        var closesReveal: Bool { closedReveal != nil || componentStep?.closedReveal != nil }
+        let componentStep: ComponentStep?
         let platform: EditorPlatform
         let revealed: Int?
+        let revealedComponent: Int?
         let showsCaret: Bool
         let writingTools: WritingToolsStage
 
-        /// The one place that decides whether a table's own tokens are active.
+        /// The one place that decides whether a directive's or a table's own tokens are active.
         func activeTokens(in facts: RestyleFacts) -> Set<Int> {
             guard showsCaret else { return [] }
-            guard let table = facts.table, table.span.location == revealed else { return facts.activeTokens }
-            return facts.activeTokens.union(table.tokens)
+            var tokens = facts.activeTokens
+            if let component = facts.component, component.location == revealedComponent { tokens.insert(component.token) }
+            if let table = facts.table, table.span.location == revealed { tokens.formUnion(table.tokens) }
+            return tokens
         }
     }
 
     var activeTokens: Set<Int> = []
-    /// The fences last styled, nil until the document has been.
-    var backticks: Int?
     /// The caret last styled as active, nil while the editor shows none.
     var caret: CaretContext?
-    var hasStyledDocument: Bool { backticks != nil }
+    /// The fences last styled, nil until the document has been.
+    var fences: FenceCensus?
+    var hasStyledDocument: Bool { fences != nil }
     var needsRestyleAfterDrag = false
 
     func finishing(_ edit: FinishedEdit, in context: Context) -> (Self, RestyleStep?) {
@@ -83,23 +94,24 @@ struct RestylePlanningStage: Equatable, Sendable {
         }
         var next = self
         next.show(edit.facts, in: context)
-        next.backticks = edit.backticks
+        next.fences = edit.fences
         next.needsRestyleAfterDrag = false
         return step(in: context, plan: RestylePlan(
             activeTokens: next.activeTokens,
             caret: edit.facts.caret.location,
+            closedComponent: context.componentStep?.closedReveal,
             closedReveal: context.closedReveal,
             editedSpan: edit.prepared?.span ?? writingTools.initialSelection ?? edit.fallback,
             previousActiveTokens: edit.prepared?.activeTokens ?? activeTokens,
             previousCaret: caret?.location,
-            scope: edit.backticks == backticks ? .edit : .document,
+            scope: edit.fences == fences ? .edit : .document,
             showsCaret: context.showsCaret,
             storageGeneration: edit.facts.storageGeneration
         ), settling: .edit, to: next)
     }
 
     static func rebuilt(_ document: RebuiltDocument) -> Self {
-        Self(activeTokens: document.activeTokens, backticks: document.backticks, caret: document.caret)
+        Self(activeTokens: document.activeTokens, caret: document.caret, fences: document.fences)
     }
 
     func receiving(_ change: Change?, in context: Context) -> (Self, RestyleStep?) {
@@ -109,9 +121,11 @@ struct RestylePlanningStage: Equatable, Sendable {
             guard context.showsCaret || caret != nil || !activeTokens.isEmpty || !spans.isEmpty else { break }
             next.show(facts, in: context)
             return step(in: context, plan: plan(.focus, facts: facts, in: context, next: next, spans: spans), to: next)
-        case let .refresh(facts, spans):
+        case let .refresh(facts, keepsTopLine, spans):
             next.activeTokens = context.activeTokens(in: facts)
-            return step(in: context, plan: plan(.spans, facts: facts, in: context, next: next, spans: spans), to: next)
+            var plan = plan(.spans, facts: facts, in: context, next: next, spans: spans)
+            plan.keepsTopLine = keepsTopLine
+            return step(in: context, plan: plan, to: next)
         case nil:
             break
         }
@@ -134,7 +148,7 @@ struct RestylePlanningStage: Equatable, Sendable {
         if enteredGrid || change.followsLink || isDragging || isEditPending {
             // Keep the last styled paragraph and tokens until the drag ends.
             if settling != nil { next.needsRestyleAfterDrag = isDragging && !isEditPending }
-            guard context.closedReveal != nil else { return step(in: context, settling: settling, to: next) }
+            guard context.closesReveal else { return step(in: context, settling: settling, to: next) }
             next.activeTokens = context.activeTokens(in: facts)
             let plan = plan(.spans, facts: facts, in: context, next: next)
             return step(in: context, plan: plan, settling: settling, to: next)
@@ -145,7 +159,7 @@ struct RestylePlanningStage: Equatable, Sendable {
             ? (next.caret == nil) != (caret == nil)
             : facts.caret.restyles(after: caret, platform: context.platform)
         guard caretChanged || needsRestyleAfterDrag || next.activeTokens != activeTokens
-            || context.closedReveal != nil else { return step(in: context, settling: settling, to: next) }
+            || context.closesReveal else { return step(in: context, settling: settling, to: next) }
         var plan = plan(.selection, facts: facts, in: context, next: next)
         plan.selectsOpenedToken = change.interaction == .click
         return step(in: context, plan: plan, settling: settling, to: next)
@@ -161,6 +175,7 @@ struct RestylePlanningStage: Equatable, Sendable {
         RestylePlan(
             activeTokens: next.activeTokens,
             caret: facts.caret.location,
+            closedComponent: context.componentStep?.closedReveal,
             closedReveal: context.closedReveal,
             previousActiveTokens: activeTokens,
             previousCaret: caret?.location,
@@ -181,8 +196,10 @@ struct RestylePlanningStage: Equatable, Sendable {
     private func step(
         in context: Context, plan: RestylePlan? = nil, settling: RestyleStep.Settling? = nil, to next: Self
     ) -> (Self, RestyleStep?) {
+        let switched = [context.componentStep?.closedReveal, context.componentStep?.openedReveal].compactMap(\.self)
         let step = RestyleStep(
             plan: plan,
+            refreshedComponents: plan == nil ? switched : [],
             refreshedTable: plan == nil ? context.closedReveal : nil,
             settling: context.writingTools.isActive ? nil : settling
         )

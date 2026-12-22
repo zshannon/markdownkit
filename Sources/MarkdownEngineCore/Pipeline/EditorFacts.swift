@@ -26,6 +26,23 @@ struct CaretContext: Equatable, Sendable {
     }
 }
 
+/// The directive around or beside the caret, if the editor has a component for it.
+struct CaretComponent: Equatable, Sendable {
+    enum Position: Sendable {
+        /// At the start of the source.
+        case before
+        /// At the end of the source.
+        case behind
+        /// Among characters that are hidden unless the source is revealed.
+        case inside
+    }
+
+    let location: Int
+    var position = Position.behind
+    /// The token to show as Markdown if this directive is the revealed one.
+    let token: Int
+}
+
 /// The table source holding the caret, in an editor that shows tables as grids.
 struct CaretTable: Equatable, Sendable {
     /// Nil until the table's grid is on screen.
@@ -35,11 +52,20 @@ struct CaretTable: Equatable, Sendable {
     var tokens: Set<Int> = []
 }
 
+/// The fences that decide how far a block reaches. Whatever is below one restyles with it.
+struct FenceCensus: Equatable, Sendable {
+    var backticks = 0
+    /// The colons of every line that opens a container directive, and of every line that closes
+    /// one as a negative count, in document order.
+    var directives: [Int] = []
+}
+
 /// What the shell read from the text view when something changed.
 struct RestyleFacts: Equatable, Sendable {
-    /// Without those of `table`, since only the pipe knows whether it is revealed.
+    /// Without those of `component` and `table`, since only the pipe knows whether they are revealed.
     let activeTokens: Set<Int>
     let caret: CaretContext
+    var component: CaretComponent?
     let storageGeneration: UInt64
     var table: CaretTable?
 }
@@ -47,9 +73,9 @@ struct RestyleFacts: Equatable, Sendable {
 /// The shell styled the whole document from scratch.
 struct RebuiltDocument: Equatable, Sendable {
     let activeTokens: Set<Int>
-    let backticks: Int
     /// Nil if the editor shows no caret.
     let caret: CaretContext?
+    let fences: FenceCensus
     let selection: TextSpan
 }
 
@@ -61,6 +87,15 @@ struct SelectionChange: Equatable, Sendable {
         /// The shell put the caret beside a table whose grid it left.
         case leftTable
         case other
+
+        /// Whether a caret that lands in a directive's hidden source opens it. The mouse can
+        /// miss a component and hit the characters behind it.
+        var opensComponents: Bool {
+            switch self {
+            case .click, .drag: false
+            case .keyboard, .leftTable, .other: true
+            }
+        }
 
         /// Moves the platform's text view does not scroll to by itself.
         var revealsCaret: Bool {
