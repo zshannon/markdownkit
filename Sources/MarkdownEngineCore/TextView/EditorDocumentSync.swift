@@ -8,7 +8,7 @@ extension PlatformEditorCoordinator {
         _ binding: Binding<String>,
         documentId: String,
         in view: PlatformTextView,
-        systemWritingTools: Bool
+        systemWritingTools: Bool,
     ) {
         updateTextBinding(binding)
         let externalChanged = !(text as NSString).isEqual(to: lastSyncedText)
@@ -16,7 +16,7 @@ extension PlatformEditorCoordinator {
         runtime.send(.update(
             documentId: documentId,
             externalChanged: externalChanged,
-            matchesNative: externalChanged && (view.string as NSString).isEqual(to: text)
+            matchesNative: externalChanged && (view.string as NSString).isEqual(to: text),
         ))
     }
 
@@ -26,7 +26,7 @@ extension PlatformEditorCoordinator {
         let value = view.string
         publication = (revision, value)
         runtime.send(.native(
-            deferred: deferred, dirty: !(value as NSString).isEqual(to: lastSyncedText), revision: revision
+            deferred: deferred, dirty: !(value as NSString).isEqual(to: lastSyncedText), revision: revision,
         ))
     }
 
@@ -65,7 +65,7 @@ extension PlatformEditorCoordinator {
         runtime.send(.beginWritingTools(selection: TextSpan(view.mdSelectedRange)))
         guard let manager = view.undoManager else { return }
         wtUndoObserver = NotificationCenter.default.addObserver(
-            forName: .NSUndoManagerDidUndoChange, object: manager, queue: .main
+            forName: .NSUndoManagerDidUndoChange, object: manager, queue: .main,
         ) { [weak self, weak view] _ in
             MainActor.assumeIsolated {
                 guard let self, let view, self.session.writingTools.isActive else { return }
@@ -101,8 +101,8 @@ extension PlatformEditorCoordinator {
         wtUndoObserver = nil
         wtPostUndoSnapshot = nil
         #if os(macOS)
-        wtChildWindow = nil
-        wtInitialChildOrigin = nil
+            wtChildWindow = nil
+            wtInitialChildOrigin = nil
         #endif
     }
 }

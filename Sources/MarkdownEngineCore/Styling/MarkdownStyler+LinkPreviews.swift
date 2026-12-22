@@ -9,19 +9,19 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 extension MarkdownStyler {
-
     static func styleLinkPreviews(_ ctx: StylingContext) -> [StyledRange] {
         var attrs: [StyledRange] = []
         let tableRanges = ctx.tokens.filter { $0.kind == .table }.map(\.range)
         for (idx, token) in ctx.tokens.enumerated()
-        where token.kind == .link && token.markerRanges.count > 4 && ctx.inScope(token.range) {
+            where token.kind == .link && token.markerRanges.count > 4 && ctx.inScope(token.range)
+        {
             if MarkdownDetection.isInsideCodeBlock(range: token.range, codeTokens: ctx.codeTokens) { continue }
             if tableRanges.contains(where: { NSLocationInRange(token.range.location, $0) }) { continue }
             guard let attributes = MarkdownAttributes(source: ctx.nsText.substring(with: token.markerRanges[4])),
@@ -34,7 +34,7 @@ extension MarkdownStyler {
             let request = LinkPreviewRequest(
                 destination: ctx.nsText.substring(with: urlRange),
                 text: ctx.nsText.substring(with: token.contentRange),
-                attributes: attributes
+                attributes: attributes,
             )
             guard let preview = ctx.services.linkPreviews.preview(for: request) else { continue }
             let isActive = ctx.activeTokenIndices.contains(idx)
@@ -42,10 +42,21 @@ extension MarkdownStyler {
 
             if preview.status == .unavailable {
                 if !isActive {
-                    let badge = renderUnavailableBadge(baseFont: ctx.baseFont, theme: ctx.configuration.theme, appearance: appearance)
+                    let badge = renderUnavailableBadge(
+                        baseFont: ctx.baseFont,
+                        theme: ctx.configuration.theme,
+                        appearance: appearance,
+                    )
                     // Space the badge off the link text via the hidden `)`.
                     attrs.append((token.markerRanges[3], [.kern: 4]))
-                    appendInlinePicture(badge, size: badge.size, gap: 4, at: token.markerRanges[4].location, ctx: ctx, attrs: &attrs)
+                    appendInlinePicture(
+                        badge,
+                        size: badge.size,
+                        gap: 4,
+                        at: token.markerRanges[4].location,
+                        ctx: ctx,
+                        attrs: &attrs,
+                    )
                 }
                 continue
             }
@@ -56,7 +67,14 @@ extension MarkdownStyler {
                     if let icon, icon.size.height > 0 {
                         let side = ctx.baseFont.ascender - ctx.baseFont.descender
                         let size = CGSize(width: side * icon.size.width / icon.size.height, height: side)
-                        appendInlinePicture(icon, size: size, gap: 3, at: token.markerRanges[0].location, ctx: ctx, attrs: &attrs)
+                        appendInlinePicture(
+                            icon,
+                            size: size,
+                            gap: 3,
+                            at: token.markerRanges[0].location,
+                            ctx: ctx,
+                            attrs: &attrs,
+                        )
                     }
                 }
                 continue
@@ -73,7 +91,7 @@ extension MarkdownStyler {
                 style: style,
                 baseFont: ctx.baseFont,
                 theme: ctx.configuration.theme,
-                appearance: appearance
+                appearance: appearance,
             )
             let bounds = CGRect(origin: .zero, size: card.size)
             let leadingIndent: CGFloat = {
@@ -91,20 +109,20 @@ extension MarkdownStyler {
                     paragraphSpacingBefore: style.paragraphSpacing, paragraphSpacing: style.paragraphSpacing,
                     alignment: .left,
                     mode: .visibleSource(imageGap: ctx.configuration.images.imageGap),
-                    ctx: ctx, attrs: &attrs
+                    ctx: ctx, attrs: &attrs,
                 )
             } else if appendRenderedStandaloneBlock(
                 for: token, rawContent: rawContent, image: card, imageBounds: bounds,
                 paragraphSpacingBefore: style.paragraphSpacing, paragraphSpacing: style.paragraphSpacing,
                 alignment: .left, leadingIndent: leadingIndent,
                 mode: .collapsedSource(markerTexts: ["[", "]", "(", ")"]),
-                ctx: ctx, attrs: &attrs
+                ctx: ctx, attrs: &attrs,
             ) {
                 // The helper hides text and markers; the destination is its own run.
                 attrs.append((urlRange, [
                     .foregroundColor: PlatformColor.clear,
                     .font: ctx.latexMarkerFont,
-                    .kern: -HeadingHelpers.textWidth(ctx.nsText.substring(with: urlRange), font: ctx.latexMarkerFont)
+                    .kern: -HeadingHelpers.textWidth(ctx.nsText.substring(with: urlRange), font: ctx.latexMarkerFont),
                 ]))
                 // Clicking the card opens the link: the anchor keeps `.link`
                 // from the link styling, and the card's line is all anchor.
@@ -116,7 +134,7 @@ extension MarkdownStyler {
     /// Draws `image` inline on the (hidden) character at `location`, followed by `gap`.
     private static func appendInlinePicture(
         _ image: PlatformImage, size: CGSize, gap: CGFloat, at location: Int,
-        ctx: StylingContext, attrs: inout [StyledRange]
+        ctx: StylingContext, attrs: inout [StyledRange],
     ) {
         let anchor = NSRange(location: location, length: 1)
         let font = ctx.latexMarkerFont
@@ -127,7 +145,7 @@ extension MarkdownStyler {
             .latexBounds: NSValue(mdRect: CGRect(x: 0, y: below, width: size.width, height: size.height)),
             .foregroundColor: PlatformColor.clear,
             .font: font,
-            .kern: size.width + gap - HeadingHelpers.textWidth(ctx.nsText.substring(with: anchor), font: font)
+            .kern: size.width + gap - HeadingHelpers.textWidth(ctx.nsText.substring(with: anchor), font: font),
         ]))
     }
 }

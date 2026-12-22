@@ -33,7 +33,7 @@ struct MarkdownEditorPipeline {
                 hasStyledDocument: turn.restyle.hasStyledDocument,
                 isFocused: turn.isFocused,
                 table: turn.table,
-                writingTools: turn.writingTools
+                writingTools: turn.writingTools,
             )
         }
         Output(\.session, EditorSession.self) { turn in turn.committed }
@@ -77,20 +77,20 @@ struct MarkdownEditorPipeline {
         Event(\.codeBlocksDue)
         Scan(
             \.codeBlocks, CodeBlockDeliveryStage.self, emits: \.codeBlockDelivery, initial: CodeBlockDeliveryStage(),
-            onReset: { $0.resetting() }, reset: \.contentReset
+            onReset: { $0.resetting() }, reset: \.contentReset,
         ) { state, turn in
             state.receiving(
                 turn.codeBlockChange,
                 holdsUpdates: turn.sample.holdsUpdates,
                 isDue: turn.codeBlocksDue,
                 isUpdating: turn.sample.isUpdating,
-                widthChanged: turn.widthChanged
+                widthChanged: turn.widthChanged,
             )
         }
         Event(\.codeBlocksRequested) { turn in turn.codeBlocks.isPending && !turn.holdsUpdates }
         Effect(
             on: \.codeBlocksRequested, sends: \.codeBlocksDue, strategy: .switch,
-            survives: "a document switch, which leaves nothing pending for it to measure"
+            survives: "a document switch, which leaves nothing pending for it to measure",
         ) { _ in () }
     }
 
@@ -99,11 +99,11 @@ struct MarkdownEditorPipeline {
         Event(\.componentStep, ComponentStep.self)
         Scan(
             \.component, ComponentSessionStage.self, emits: \.componentStep, initial: ComponentSessionStage(),
-            reset: \.contentReset
+            reset: \.contentReset,
         ) { state, turn in
             if let selection = turn.selectionChange {
                 return state.selecting(
-                    selection, isEditPending: turn.sample.pendingEdit.isPending, showsCaret: turn.sample.showsCaret
+                    selection, isEditPending: turn.sample.pendingEdit.isPending, showsCaret: turn.sample.showsCaret,
                 )
             }
             if let edit = turn.finishedEdit { return state.typing(edit) }
@@ -120,7 +120,7 @@ struct MarkdownEditorPipeline {
         Event(\.outgoingDocument, String.self)
         Scan(
             \.documentIdentity, DocumentIdentityStage.self, emits: \.outgoingDocument, initial: DocumentIdentityStage(),
-            survives: "the mounted editor, which shows one document after another"
+            survives: "the mounted editor, which shows one document after another",
         ) { state, turn in
             state.receiving(turn.change)
         }
@@ -128,7 +128,7 @@ struct MarkdownEditorPipeline {
         Event(\.writingResult, WritingResult.self)
         Scan(
             \.writingTools, WritingToolsStage.self, emits: \.writingResult, initial: WritingToolsStage(),
-            reset: \.documentSwitched
+            reset: \.documentSwitched,
         ) { state, turn in
             state.receiving(turn.change)
         }
@@ -137,7 +137,7 @@ struct MarkdownEditorPipeline {
         Event(\.publicationReady, UInt64.self)
         Scan(
             \.document, DocumentSyncStage.self, emits: \.documentWrite, initial: DocumentSyncStage(),
-            survives: "a document switch, which it answers by dropping the outgoing revision"
+            survives: "a document switch, which it answers by dropping the outgoing revision",
         ) { state, turn in
             state.receiving(
                 turn.change,
@@ -145,7 +145,7 @@ struct MarkdownEditorPipeline {
                 isWritingToolsActive: turn.sample.writingTools.isActive,
                 outgoingDocument: turn.outgoingDocument,
                 ready: turn.publicationReady,
-                result: turn.writingResult
+                result: turn.writingResult,
             )
         }
         Event(\.contentReset) { turn in
@@ -165,7 +165,7 @@ struct MarkdownEditorPipeline {
             return revision
         }
         Effect(
-            on: \.publication, reset: \.publicationCancelled, sends: \.publicationReady, strategy: .switch
+            on: \.publication, reset: \.publicationCancelled, sends: \.publicationReady, strategy: .switch,
         ) { revision, _ in
             revision
         }
@@ -176,14 +176,14 @@ struct MarkdownEditorPipeline {
         Event(\.finishedEdit, FinishedEdit.self)
         Scan(
             \.pendingEdit, PendingEditStage.self, emits: \.finishedEdit, initial: PendingEditStage(),
-            reset: \.contentReset
+            reset: \.contentReset,
         ) { state, turn in
             state.receiving(turn.editChange, isRebuilt: turn.rebuilt != nil)
         }
         Scan(\.caret, CaretStage.self, initial: CaretStage(), reset: \.contentReset) { state, turn in
             state.receiving(
                 moved: turn.selectionChange?.selection ?? turn.finishedEdit?.selection,
-                rebuilt: turn.rebuilt?.selection
+                rebuilt: turn.rebuilt?.selection,
             )
         }
     }
@@ -195,20 +195,20 @@ struct MarkdownEditorPipeline {
         Pairwise(\.sessionChange, of: \.committed)
         Scan(
             \.presentation, PresentationFlushStage.self, emits: \.presentationFlush, initial: PresentationFlushStage(),
-            survives: "a content reset, which it still has to tell the controller about"
+            survives: "a content reset, which it still has to tell the controller about",
         ) { state, turn in
             state.receiving(
                 turn.presentationWork,
                 contentReset: turn.contentReset,
                 isDue: turn.presentationDue,
                 isUpdating: turn.sample.isUpdating,
-                sessionChanged: turn.sessionChange != nil
+                sessionChanged: turn.sessionChange != nil,
             )
         }
         Event(\.presentationRequested) { turn in !turn.presentation.pending.isEmpty }
         Effect(
             on: \.presentationRequested, sends: \.presentationDue, strategy: .switch,
-            survives: "a document switch, whose controller update is still pending"
+            survives: "a document switch, whose controller update is still pending",
         ) { _ in () }
     }
 
@@ -216,7 +216,7 @@ struct MarkdownEditorPipeline {
         Event(\.restyleStep, RestyleStep.self)
         Scan(
             \.restyle, RestylePlanningStage.self, emits: \.restyleStep, initial: RestylePlanningStage(),
-            reset: \.contentReset
+            reset: \.contentReset,
         ) { state, turn in
             if let document = turn.rebuilt { return (.rebuilt(document), nil) }
             let table = turn.tableStep
@@ -227,7 +227,7 @@ struct MarkdownEditorPipeline {
                 revealed: turn.sample.table.revealed,
                 revealedComponent: turn.sample.component.revealed,
                 showsCaret: turn.sample.showsCaret,
-                writingTools: turn.sample.writingTools
+                writingTools: turn.sample.writingTools,
             )
             if let selection = turn.selectionChange {
                 return state.selecting(
@@ -235,7 +235,7 @@ struct MarkdownEditorPipeline {
                     enteredGrid: table?.enteredGrid == true,
                     in: context,
                     isEditPending: turn.sample.pendingEdit.isPending,
-                    previousSelection: turn.sample.caret.previous
+                    previousSelection: turn.sample.caret.previous,
                 )
             }
             if let edit = turn.finishedEdit { return state.finishing(edit, in: context) }
@@ -252,7 +252,7 @@ struct MarkdownEditorPipeline {
         Event(\.tableStep, TableStep.self)
         Scan(
             \.table, TableSessionStage.self, emits: \.tableStep, initial: TableSessionStage(),
-            survives: "a content reset, which it answers by letting go of the keyboard"
+            survives: "a content reset, which it answers by letting go of the keyboard",
         ) { state, turn in
             if turn.contentReset { return state.resetting(platform: turn.sample.platform) }
             if let selection = turn.selectionChange {
@@ -261,7 +261,7 @@ struct MarkdownEditorPipeline {
                     isEditPending: turn.sample.pendingEdit.isPending,
                     isFocused: turn.sample.isFocused,
                     platform: turn.sample.platform,
-                    previousCaret: turn.sample.caret.previous?.location
+                    previousCaret: turn.sample.caret.previous?.location,
                 )
             }
             if let facts = turn.finishedEdit?.facts ?? turn.restyleChange?.facts {

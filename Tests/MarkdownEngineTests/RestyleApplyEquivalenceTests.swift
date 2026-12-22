@@ -16,16 +16,16 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 private let base: [NSAttributedString.Key: Any] = [
     .font: PlatformFont.systemFont(ofSize: 13),
-    .foregroundColor: PlatformColor.black
+    .foregroundColor: PlatformColor.black,
 ]
 
 /// Seeded so the whole document carries attributes the apply must clear: `.link`
@@ -40,7 +40,9 @@ private func seededStorage(_ text: String) -> NSMutableAttributedString {
 }
 
 /// The loop `applyStyledRanges` replaced, kept here as the oracle.
-private func applyNaively(_ ranges: [StyledRange], paragraphs: [NSRange], to text: String) -> NSMutableAttributedString {
+private func applyNaively(_ ranges: [StyledRange], paragraphs: [NSRange],
+                          to text: String) -> NSMutableAttributedString
+{
     let storage = seededStorage(text)
     for paragraph in paragraphs {
         storage.setAttributes(base, range: paragraph)
@@ -55,7 +57,9 @@ private func applyNaively(_ ranges: [StyledRange], paragraphs: [NSRange], to tex
     return storage
 }
 
-private func applyIndexed(_ ranges: [StyledRange], paragraphs: [NSRange], to text: String) -> NSMutableAttributedString {
+private func applyIndexed(_ ranges: [StyledRange], paragraphs: [NSRange],
+                          to text: String) -> NSMutableAttributedString
+{
     let storage = seededStorage(text)
     TextStylingService.applyStyledRanges(ranges, paragraphs: paragraphs, baseAttributes: base,
                                          to: storage, minimumParagraphsForIndex: 0)
@@ -71,7 +75,8 @@ private func applyRescan(_ ranges: [StyledRange], paragraphs: [NSRange], to text
 
 /// Both branches of the paragraph-count threshold have to match the oracle.
 private func expectEquivalent(_ ranges: [StyledRange], paragraphs: [NSRange], text: String,
-                              _ comment: Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
+                              _ comment: Comment? = nil, sourceLocation: SourceLocation = #_sourceLocation)
+{
     let oracle = applyNaively(ranges, paragraphs: paragraphs, to: text)
     #expect(applyIndexed(ranges, paragraphs: paragraphs, to: text).isEqual(to: oracle),
             comment, sourceLocation: sourceLocation)
@@ -81,12 +86,11 @@ private func expectEquivalent(_ ranges: [StyledRange], paragraphs: [NSRange], te
 
 /// Paragraphs of `size` tiling `count` of them, as a document-wide restyle passes.
 private func tiled(count: Int, size: Int) -> [NSRange] {
-    (0..<count).map { NSRange(location: $0 * size, length: size) }
+    (0 ..< count).map { NSRange(location: $0 * size, length: size) }
 }
 
 @Suite("restyle apply")
 struct RestyleApplyEquivalenceTests {
-
     @Test("A dense or long single paragraph preserves clipping, links, gaps and precedence")
     func singleParagraph() {
         for length in [160, 4096] {
@@ -95,10 +99,10 @@ struct RestyleApplyEquivalenceTests {
             var ranges: [StyledRange] = [
                 (NSRange(location: 0, length: 20), [.foregroundColor: PlatformColor.red]),
                 (NSRange(location: length, length: 20), [.link: "https://example.org"]),
-                (NSRange(location: 15, length: 10), [.foregroundColor: PlatformColor.blue])
+                (NSRange(location: 15, length: 10), [.foregroundColor: PlatformColor.blue]),
             ]
             if length == 160 {
-                for index in 0..<80 {
+                for index in 0 ..< 80 {
                     ranges.append((NSRange(location: index, length: 3), [.underlineStyle: index % 2]))
                 }
             }
@@ -113,7 +117,7 @@ struct RestyleApplyEquivalenceTests {
         let ranges: [StyledRange] = [
             (NSRange(location: 5, length: 40), [.foregroundColor: PlatformColor.red]),
             (NSRange(location: 0, length: 120), [.backgroundColor: PlatformColor.yellow]),
-            (NSRange(location: 98, length: 22), [.underlineStyle: 1])
+            (NSRange(location: 98, length: 22), [.underlineStyle: 1]),
         ]
         expectEquivalent(ranges, paragraphs: paragraphs, text: text)
     }
@@ -129,7 +133,7 @@ struct RestyleApplyEquivalenceTests {
             (NSRange(location: 20, length: 5), [.foregroundColor: PlatformColor.blue]),
             // Emitted last but starting FIRST: sorting by start alone would let the
             // green above overwrite it, so the index has to carry the original order.
-            (NSRange(location: 18, length: 6), [.foregroundColor: PlatformColor.orange])
+            (NSRange(location: 18, length: 6), [.foregroundColor: PlatformColor.orange]),
         ]
         let indexed = applyIndexed(ranges, paragraphs: paragraphs, to: text)
         expectEquivalent(ranges, paragraphs: paragraphs, text: text)
@@ -146,7 +150,7 @@ struct RestyleApplyEquivalenceTests {
         let ranges: [StyledRange] = [
             (NSRange(location: 35, length: 10), [.foregroundColor: PlatformColor.red]),
             (NSRange(location: 85, length: 10), [.foregroundColor: PlatformColor.red]),
-            (NSRange(location: 10, length: 5), [.foregroundColor: PlatformColor.blue])
+            (NSRange(location: 10, length: 5), [.foregroundColor: PlatformColor.blue]),
         ]
         let indexed = applyIndexed(ranges, paragraphs: paragraphs, to: text)
         expectEquivalent(ranges, paragraphs: paragraphs, text: text)
@@ -159,14 +163,17 @@ struct RestyleApplyEquivalenceTests {
     func adjacentNotOverlapping() {
         let text = String(repeating: "w", count: 60)
         let paragraphs = tiled(count: 6, size: 10)
-        let ranges: [StyledRange] = (0..<6).map {
-            (NSRange(location: $0 * 10, length: 10), [.foregroundColor: $0 % 2 == 0 ? PlatformColor.red : PlatformColor.blue])
+        let ranges: [StyledRange] = (0 ..< 6).map {
+            (
+                NSRange(location: $0 * 10, length: 10),
+                [.foregroundColor: $0 % 2 == 0 ? PlatformColor.red : PlatformColor.blue],
+            )
         }
         expectEquivalent(ranges, paragraphs: paragraphs, text: text)
         // A range that ends exactly where the next paragraph starts.
         let touching: [StyledRange] = [
             (NSRange(location: 0, length: 10), [.foregroundColor: PlatformColor.red]),
-            (NSRange(location: 10, length: 10), [.foregroundColor: PlatformColor.blue])
+            (NSRange(location: 10, length: 10), [.foregroundColor: PlatformColor.blue]),
         ]
         expectEquivalent(touching, paragraphs: paragraphs, text: text)
     }
@@ -176,12 +183,12 @@ struct RestyleApplyEquivalenceTests {
         let text = String(repeating: "v", count: 60)
         let paragraphs = tiled(count: 6, size: 10)
         let ranges: [StyledRange] = [
-            (NSRange(location: 12, length: 0), [.foregroundColor: PlatformColor.red]),      // empty
-            (NSRange(location: 20, length: 0), [.foregroundColor: PlatformColor.red]),      // empty on a boundary
+            (NSRange(location: 12, length: 0), [.foregroundColor: PlatformColor.red]), // empty
+            (NSRange(location: 20, length: 0), [.foregroundColor: PlatformColor.red]), // empty on a boundary
             (NSRange(location: NSNotFound, length: 4), [.foregroundColor: PlatformColor.red]),
-            (NSRange(location: 55, length: 999), [.foregroundColor: PlatformColor.green]),  // past the end
-            (NSRange(location: 30, length: Int.max - 5), [.backgroundColor: PlatformColor.gray]),  // end overflows
-            (NSRange(location: 4, length: 3), [.foregroundColor: PlatformColor.blue])
+            (NSRange(location: 55, length: 999), [.foregroundColor: PlatformColor.green]), // past the end
+            (NSRange(location: 30, length: Int.max - 5), [.backgroundColor: PlatformColor.gray]), // end overflows
+            (NSRange(location: 4, length: 3), [.foregroundColor: PlatformColor.blue]),
         ]
         expectEquivalent(ranges, paragraphs: paragraphs, text: text)
     }
@@ -193,16 +200,16 @@ struct RestyleApplyEquivalenceTests {
         // inside it, and reached after it, so their `setAttributes` re-bases those chars.
         let paragraphs = [
             NSRange(location: 60, length: 20),
-            NSRange(location: 20, length: 40),   // block
-            NSRange(location: 20, length: 5),    // opening fence, nested
-            NSRange(location: 54, length: 6),    // closing fence, nested
-            NSRange(location: 0, length: 20)
+            NSRange(location: 20, length: 40), // block
+            NSRange(location: 20, length: 5), // opening fence, nested
+            NSRange(location: 54, length: 6), // closing fence, nested
+            NSRange(location: 0, length: 20),
         ]
         let ranges: [StyledRange] = [
             (NSRange(location: 20, length: 40), [.backgroundColor: PlatformColor.gray]),
             (NSRange(location: 22, length: 30), [.foregroundColor: PlatformColor.orange]),
             (NSRange(location: 18, length: 8), [.underlineStyle: 1]),
-            (NSRange(location: 50, length: 20), [.foregroundColor: PlatformColor.purple])
+            (NSRange(location: 50, length: 20), [.foregroundColor: PlatformColor.purple]),
         ]
         expectEquivalent(ranges, paragraphs: paragraphs, text: text)
     }
@@ -213,12 +220,12 @@ struct RestyleApplyEquivalenceTests {
         let text = String(repeating: "m", count: length)
         let colors: [PlatformColor] = [.red, .green, .blue, .orange, .purple]
         // Deterministic generator: a failure must be reproducible from the seed.
-        var seed: UInt64 = 0x9E3779B97F4A7C15
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next(_ bound: Int) -> Int {
             seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
             return Int(seed % UInt64(bound))
         }
-        for round in 0..<40 {
+        for round in 0 ..< 40 {
             // Paragraph shapes: tiled (document restyle), a handful (keystroke), and
             // overlapping/unsorted ones the normalizer is allowed to hand through.
             var paragraphs: [NSRange]
@@ -226,12 +233,12 @@ struct RestyleApplyEquivalenceTests {
             case 0:
                 paragraphs = tiled(count: 40, size: 15)
             case 1:
-                paragraphs = (0..<3).map { _ in
+                paragraphs = (0 ..< 3).map { _ in
                     let location = next(length - 30)
                     return NSRange(location: location, length: next(30) + 1)
                 }
             case 2:
-                paragraphs = (0..<35).map { _ in
+                paragraphs = (0 ..< 35).map { _ in
                     let location = next(length - 60)
                     return NSRange(location: location, length: next(60) + 1)
                 }
@@ -243,7 +250,7 @@ struct RestyleApplyEquivalenceTests {
                 paragraphs.append(NSRange(location: 30, length: 5))
             }
             var ranges: [StyledRange] = []
-            for _ in 0..<150 {
+            for _ in 0 ..< 150 {
                 let location = next(length)
                 let maxLength = length - location
                 let rangeLength = maxLength == 0 ? 0 : next(min(maxLength, 40))
@@ -258,16 +265,16 @@ struct RestyleApplyEquivalenceTests {
 
     @Test("The index reports exactly the overlaps the naive scan finds")
     func indexMatchesNaiveOverlaps() {
-        var seed: UInt64 = 0xD1B54A32D192ED03
+        var seed: UInt64 = 0xD1B5_4A32_D192_ED03
         func next(_ bound: Int) -> Int {
             seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
             return Int(seed % UInt64(bound))
         }
-        for _ in 0..<25 {
-            let ranges: [StyledRange] = (0..<200).map { _ in
+        for _ in 0 ..< 25 {
+            let ranges: [StyledRange] = (0 ..< 200).map { _ in
                 (NSRange(location: next(400), length: next(30)), [.foregroundColor: PlatformColor.red])
             }
-            var paragraphs = (0..<30).map { _ -> NSRange in
+            var paragraphs = (0 ..< 30).map { _ -> NSRange in
                 NSRange(location: next(400), length: next(40) + 1)
             }
             paragraphs.append(NSRange(location: 380, length: 20))
@@ -279,7 +286,7 @@ struct RestyleApplyEquivalenceTests {
                 let found = Array(index.members(for: paragraphIndex)).filter {
                     NSIntersectionRange(ranges[$0].range, paragraph).length > 0
                 }
-                #expect(found == expected)                       // same set, ascending order
+                #expect(found == expected) // same set, ascending order
                 #expect(Array(index.members(for: paragraphIndex)).sorted() == Array(index.members(for: paragraphIndex)))
             }
         }

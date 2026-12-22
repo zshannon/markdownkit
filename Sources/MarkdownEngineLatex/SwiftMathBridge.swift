@@ -6,14 +6,14 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Foundation
 import CryptoKit
-import SwiftMath
+import Foundation
 import MarkdownEngineCore
+import SwiftMath
 
 /// A drop-in ``LatexRenderer`` backed by [SwiftMath].
 ///
@@ -95,7 +95,7 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
     public func render(
         latex: String,
         fontSize: CGFloat,
-        theme: MarkdownEditorTheme
+        theme: MarkdownEditorTheme,
     ) -> LatexRenderResult? {
         let normalizedLatex = latex.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !normalizedLatex.isEmpty else { return nil }
@@ -107,7 +107,7 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
             fontSize: fontSize,
             isDarkMode: isDarkMode,
             lightColorRGB: Self.colorFingerprint(theme.latexLightModeText),
-            darkColorRGB: Self.colorFingerprint(theme.latexDarkModeText)
+            darkColorRGB: Self.colorFingerprint(theme.latexDarkModeText),
         )
 
         cacheLock.lock()
@@ -116,7 +116,7 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
             return LatexRenderResult(
                 image: cached.image,
                 size: cached.size,
-                baselineOffset: cached.baselineOffset
+                baselineOffset: cached.baselineOffset,
             )
         }
         cacheLock.unlock()
@@ -142,7 +142,7 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
         return LatexRenderResult(
             image: entry.image,
             size: entry.size,
-            baselineOffset: entry.baselineOffset
+            baselineOffset: entry.baselineOffset,
         )
     }
 
@@ -165,20 +165,21 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
               let png = plist["png"] as? Data,
               let w = plist["w"] as? Double, let h = plist["h"] as? Double,
-              let baseline = plist["b"] as? Double else {
+              let baseline = plist["b"] as? Double
+        else {
             return nil
         }
         let size = CGSize(width: w, height: h)
         #if os(macOS)
-        guard let rep = NSBitmapImageRep(data: png) else { return nil }
-        rep.size = size
-        let image = NSImage(size: size)
-        image.addRepresentation(rep)
+            guard let rep = NSBitmapImageRep(data: png) else { return nil }
+            rep.size = size
+            let image = NSImage(size: size)
+            image.addRepresentation(rep)
         #else
-        // UIImage carries its scale separately from the pixels; derive it from the
-        // stored point width so the reloaded image lays out at the same size.
-        guard let probe = UIImage(data: png), let cg = probe.cgImage, w > 0 else { return nil }
-        let image = UIImage(cgImage: cg, scale: CGFloat(cg.width) / CGFloat(w), orientation: .up)
+            // UIImage carries its scale separately from the pixels; derive it from the
+            // stored point width so the reloaded image lays out at the same size.
+            guard let probe = UIImage(data: png), let cg = probe.cgImage, w > 0 else { return nil }
+            let image = UIImage(cgImage: cg, scale: CGFloat(cg.width) / CGFloat(w), orientation: .up)
         #endif
         return CacheEntry(image: image, size: size, baselineOffset: CGFloat(baseline))
     }
@@ -186,14 +187,14 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
     private func saveToDisk(key: CacheKey, entry: CacheEntry) {
         guard let dir = diskCacheDir else { return }
         #if os(macOS)
-        guard let rep = entry.image.representations.first as? NSBitmapImageRep,
-              let png = rep.representation(using: .png, properties: [:]) else { return }
+            guard let rep = entry.image.representations.first as? NSBitmapImageRep,
+                  let png = rep.representation(using: .png, properties: [:]) else { return }
         #else
-        guard let png = entry.image.pngData() else { return }
+            guard let png = entry.image.pngData() else { return }
         #endif
         let plist: [String: Any] = [
             "png": png, "w": Double(entry.size.width), "h": Double(entry.size.height),
-            "b": Double(entry.baselineOffset)
+            "b": Double(entry.baselineOffset),
         ]
         guard let data = try? PropertyListSerialization.data(fromPropertyList: plist, format: .binary, options: 0)
         else { return }
@@ -228,9 +229,9 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
         }
 
         #if os(macOS)
-        mathLabel.layoutSubtreeIfNeeded()
+            mathLabel.layoutSubtreeIfNeeded()
         #else
-        mathLabel.layoutIfNeeded()
+            mathLabel.layoutIfNeeded()
         #endif
 
         guard let displayList = mathLabel.displayList else { return nil }
@@ -252,7 +253,8 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
         let rightSlack = ceil(fontSize)
         let probeWidth = ceil(exactWidth) + rightSlack
 
-        guard let probeCG = renderLabelToCGImage(mathLabel, size: CGSize(width: probeWidth, height: canvasHeight)) else {
+        guard let probeCG = renderLabelToCGImage(mathLabel, size: CGSize(width: probeWidth, height: canvasHeight))
+        else {
             return nil
         }
 
@@ -265,7 +267,8 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
         let pxPerPoint = CGFloat(probeCG.width) / probeWidth
         let cropPx = min(probeCG.width, Int((finalWidth * pxPerPoint).rounded()))
         guard cropPx > 0,
-              let croppedCG = probeCG.cropping(to: CGRect(x: 0, y: 0, width: cropPx, height: probeCG.height)) else {
+              let croppedCG = probeCG.cropping(to: CGRect(x: 0, y: 0, width: cropPx, height: probeCG.height))
+        else {
             return nil
         }
 
@@ -274,46 +277,46 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
         return CacheEntry(
             image: image,
             size: finalSize,
-            baselineOffset: displayList.descent
+            baselineOffset: displayList.descent,
         )
     }
 
     private func renderLabelToCGImage(_ label: MTMathUILabel, size: CGSize) -> CGImage? {
         #if os(macOS)
-        // `bitmapImageRepForCachingDisplay` + `cacheDisplay(in:to:)` is the
-        // documented way to snapshot an NSView that isn't in a window. Setting
-        // `wantsLayer = true` and `layer.render(in:)` snapshots the (empty)
-        // backing layer instead of triggering MTMathUILabel's `draw(_:)`.
-        label.frame = CGRect(origin: .zero, size: size)
-        label.layoutSubtreeIfNeeded()
+            // `bitmapImageRepForCachingDisplay` + `cacheDisplay(in:to:)` is the
+            // documented way to snapshot an NSView that isn't in a window. Setting
+            // `wantsLayer = true` and `layer.render(in:)` snapshots the (empty)
+            // backing layer instead of triggering MTMathUILabel's `draw(_:)`.
+            label.frame = CGRect(origin: .zero, size: size)
+            label.layoutSubtreeIfNeeded()
 
-        guard let rep = label.bitmapImageRepForCachingDisplay(in: label.bounds) else { return nil }
-        label.cacheDisplay(in: label.bounds, to: rep)
-        return rep.cgImage
+            guard let rep = label.bitmapImageRepForCachingDisplay(in: label.bounds) else { return nil }
+            label.cacheDisplay(in: label.bounds, to: rep)
+            return rep.cgImage
         #else
-        label.frame = CGRect(origin: .zero, size: size)
-        label.layoutIfNeeded()
-        let format = UIGraphicsImageRendererFormat.preferred()
-        format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
-            // The label draws in CoreText (y-up) coordinates and relies on
-            // `layer.geometryFlipped`, which `render(in:)` ignores off-screen.
-            ctx.cgContext.translateBy(x: 0, y: size.height)
-            ctx.cgContext.scaleBy(x: 1, y: -1)
-            label.layer.render(in: ctx.cgContext)
-        }.cgImage
+            label.frame = CGRect(origin: .zero, size: size)
+            label.layoutIfNeeded()
+            let format = UIGraphicsImageRendererFormat.preferred()
+            format.opaque = false
+            return UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                // The label draws in CoreText (y-up) coordinates and relies on
+                // `layer.geometryFlipped`, which `render(in:)` ignores off-screen.
+                ctx.cgContext.translateBy(x: 0, y: size.height)
+                ctx.cgContext.scaleBy(x: 1, y: -1)
+                label.layer.render(in: ctx.cgContext)
+            }.cgImage
         #endif
     }
 
     private static func makeImage(_ cgImage: CGImage, size: CGSize, scale: CGFloat) -> PlatformImage {
         #if os(macOS)
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        rep.size = size
-        let image = PlatformImage(size: size)
-        image.addRepresentation(rep)
-        return image
+            let rep = NSBitmapImageRep(cgImage: cgImage)
+            rep.size = size
+            let image = PlatformImage(size: size)
+            image.addRepresentation(rep)
+            return image
         #else
-        return PlatformImage(cgImage: cgImage, scale: scale, orientation: .up)
+            return PlatformImage(cgImage: cgImage, scale: scale, orientation: .up)
         #endif
     }
 
@@ -328,17 +331,18 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
         var data = [UInt8](repeating: 0, count: bytesPerRow * h)
         guard let cs = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
-                data: &data, width: w, height: h, bitsPerComponent: 8,
-                bytesPerRow: bytesPerRow, space: cs,
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              ) else {
+                  data: &data, width: w, height: h, bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow, space: cs,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue,
+              )
+        else {
             return nil
         }
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
 
         // Scan each row from the right, stopping once we pass the running max.
         var maxX = -1
-        for y in 0..<h {
+        for y in 0 ..< h {
             let row = y * bytesPerRow
             var x = w - 1
             while x > maxX {

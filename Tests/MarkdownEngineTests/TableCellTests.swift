@@ -8,25 +8,24 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Table cell inline formatting")
 struct TableCellTests {
-
     private func cell(_ raw: String, header: Bool = false) -> NSAttributedString {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         let cfg = MarkdownEditorConfiguration.default
         return MarkdownStyler.formattedCellString(
             raw, baseFont: PlatformFont.systemFont(ofSize: 14), header: header,
-            theme: cfg.theme, codeBackgroundColor: .clear, latex: cfg.services.latex
+            theme: cfg.theme, codeBackgroundColor: .clear, latex: cfg.services.latex,
         )
     }
 

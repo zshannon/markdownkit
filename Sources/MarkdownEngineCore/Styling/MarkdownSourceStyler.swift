@@ -9,20 +9,19 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 enum MarkdownSourceStyler {
-
     static func styleAttributes(
         text: String,
         fontSize: CGFloat,
         tokens: [MarkdownToken],
         scopedRanges: [NSRange]? = nil,
-        configuration: MarkdownEditorConfiguration
+        configuration: MarkdownEditorConfiguration,
     ) -> [StyledRange] {
         let ns = text as NSString
         let theme = configuration.theme
@@ -35,7 +34,7 @@ enum MarkdownSourceStyler {
             style: style,
             codeBackground: configuration.services.syntaxHighlighter.backgroundColor(),
             highlighter: configuration.services.syntaxHighlighter,
-            scopedRanges: scopedRanges
+            scopedRanges: scopedRanges,
         )
         var attrs: [StyledRange] = []
         for block in DocumentAST.parse(text, scopedRanges: scopedRanges) where ctx.inScope(block.range) {
@@ -65,8 +64,13 @@ enum MarkdownSourceStyler {
 
         func inScope(_ r: NSRange) -> Bool {
             guard let scopedRanges else { return true }
-            return scopedRanges.contains { NSIntersectionRange($0, r).length > 0 || ($0.length == 0 && NSLocationInRange($0.location, r)) }
+            return scopedRanges
+                .contains { NSIntersectionRange($0, r).length > 0 || ($0.length == 0 && NSLocationInRange(
+                    $0.location,
+                    r,
+                )) }
         }
+
         var muted: [NSAttributedString.Key: Any] { [.foregroundColor: style.markerColor ?? theme.mutedText] }
         var listMarker: PlatformColor { style.listMarkerColor ?? accent }
         var link: PlatformColor { style.linkColor ?? theme.link }
@@ -76,20 +80,20 @@ enum MarkdownSourceStyler {
 
     private static func styleBlock(_ block: BlockNode, ctx: Ctx, into attrs: inout [StyledRange]) {
         switch block {
-        case .paragraph(_, let inlines):
+        case let .paragraph(_, inlines):
             styleInlines(inlines, font: ctx.font, ctx: ctx, into: &attrs)
 
-        case .heading(_, let range, let markers, let inlines):
+        case let .heading(_, range, markers, inlines):
             let bold = adding(.bold, to: ctx.font)
             attrs.append((trimmedLine(range, ctx.ns), [.font: bold, .foregroundColor: ctx.accent]))
             for marker in markers { attrs.append((marker, [.foregroundColor: ctx.accent.withAlphaComponent(0.6)])) }
             styleInlines(inlines, font: bold, ctx: ctx, into: &attrs)
 
-        case .blockquote(let range, let inlines):
+        case let .blockquote(range, inlines):
             styleQuoteMarkers(range, ctx: ctx, into: &attrs)
             styleInlines(inlines, font: ctx.font, ctx: ctx, into: &attrs)
 
-        case .list(_, let items):
+        case let .list(_, items):
             for item in items {
                 attrs.append((item.marker, [.foregroundColor: ctx.listMarker]))
                 if let box = item.checkbox { attrs.append((box, [.foregroundColor: ctx.listMarker])) }
@@ -99,20 +103,20 @@ enum MarkdownSourceStyler {
                 styleInlines(item.inlines, font: ctx.font, ctx: ctx, into: &attrs)
             }
 
-        case .codeBlock(let range):
+        case let .codeBlock(range):
             styleCodeBlock(range, ctx: ctx, into: &attrs)
 
-        case .blockLatex(let range):
+        case let .blockLatex(range):
             attrs.append((range, [.foregroundColor: ctx.style.codeColor, .spellingState: 0]))
 
-        case .table(let range):
+        case let .table(range):
             styleTable(range, ctx: ctx, into: &attrs)
 
-        case .thematicBreak(let range):
+        case let .thematicBreak(range):
             attrs.append((trimmedLine(range, ctx.ns), ctx.muted))
 
         case .blank, .containerDirective, .frontmatter, .leafDirective:
-            break   // frontmatter: from its token, shared with formatted mode
+            break // frontmatter: from its token, shared with formatted mode
         }
     }
 
@@ -131,10 +135,19 @@ enum MarkdownSourceStyler {
         let content = NSRange(location: contentStart, length: contentEnd - contentStart)
         let fence = ns.substring(with: trimmedLine(open, ns))
         let language = fence.drop { $0 == "`" }.trimmingCharacters(in: .whitespaces)
-        if let highlighted = ctx.highlighter.highlight(code: ns.substring(with: content), language: language.isEmpty ? nil : language) {
-            highlighted.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: highlighted.length)) { value, r, _ in
+        if let highlighted = ctx.highlighter.highlight(
+            code: ns.substring(with: content),
+            language: language.isEmpty ? nil : language,
+        ) {
+            highlighted.enumerateAttribute(.foregroundColor, in: NSRange(
+                location: 0,
+                length: highlighted.length,
+            )) { value, r, _ in
                 guard let value else { return }
-                attrs.append((NSRange(location: content.location + r.location, length: r.length), [.foregroundColor: value]))
+                attrs.append((
+                    NSRange(location: content.location + r.location, length: r.length),
+                    [.foregroundColor: value],
+                ))
             }
         }
     }
@@ -152,7 +165,7 @@ enum MarkdownSourceStyler {
                 attrs.append((trimmedLine(line, ns), ctx.muted))
                 continue
             }
-            for i in line.location..<NSMaxRange(line) where ns.character(at: i) == 0x7C {   // |
+            for i in line.location ..< NSMaxRange(line) where ns.character(at: i) == 0x7C { // |
                 attrs.append((NSRange(location: i, length: 1), ctx.muted))
             }
             if lineIndex == 0 {
@@ -170,11 +183,12 @@ enum MarkdownSourceStyler {
         var i = line.location
         while i <= NSMaxRange(line) {
             let atEnd = i == NSMaxRange(line)
-            if !atEnd, ns.character(at: i) == 0x5C { i += 2; continue }     // escaped
+            if !atEnd, ns.character(at: i) == 0x5C { i += 2; continue } // escaped
             if atEnd || ns.character(at: i) == 0x7C {
                 let cell = NSRange(location: cellStart, length: i - cellStart)
                 if cell.length > 0, let match = MarkdownFormulas.linkMatch(in: ns.substring(with: cell)),
-                   MarkdownFormulas.isFormula(match.formula) {
+                   MarkdownFormulas.isFormula(match.formula)
+                {
                     let link = NSRange(location: cell.location + match.range.location, length: match.range.length)
                     let formulaLength = (match.formula as NSString).length
                     let formula = NSRange(location: NSMaxRange(link) - 1 - formulaLength, length: formulaLength)
@@ -194,8 +208,13 @@ enum MarkdownSourceStyler {
             let line = ns.lineRange(for: NSRange(location: cursor, length: 0))
             defer { cursor = max(NSMaxRange(line), cursor + 1) }
             var i = line.location
-            while i < NSMaxRange(line), ns.character(at: i) == 0x20 || ns.character(at: i) == 0x09 || ns.character(at: i) == 0x3E {
-                if ns.character(at: i) == 0x3E { attrs.append((NSRange(location: i, length: 1), [.foregroundColor: ctx.listMarker])) }
+            while i < NSMaxRange(line),
+                  ns.character(at: i) == 0x20 || ns.character(at: i) == 0x09 || ns.character(at: i) == 0x3E
+            {
+                if ns.character(at: i) == 0x3E { attrs.append((
+                    NSRange(location: i, length: 1),
+                    [.foregroundColor: ctx.listMarker],
+                )) }
                 i += 1
             }
             let content = trimmedLine(NSRange(location: i, length: NSMaxRange(line) - i), ns)
@@ -205,55 +224,62 @@ enum MarkdownSourceStyler {
 
     // MARK: Inlines
 
-    private static func styleInlines(_ nodes: [InlineNode], font: PlatformFont, ctx: Ctx, into attrs: inout [StyledRange]) {
+    private static func styleInlines(
+        _ nodes: [InlineNode],
+        font: PlatformFont,
+        ctx: Ctx,
+        into attrs: inout [StyledRange],
+    ) {
         for node in nodes {
             switch node {
             case .text, .textDirective:
                 break
 
-            case .emphasis(let kind, let range, let markers, let children):
+            case let .emphasis(kind, range, markers, children):
                 let composed = adding(MarkdownASTStyler.traits(for: kind), to: font)
                 attrs.append((range, [.font: composed]))
                 if let color = ctx.style.emphasisColor { attrs.append((range, [.foregroundColor: color])) }
                 for marker in markers { attrs.append((marker, ctx.muted)) }
                 styleInlines(children, font: composed, ctx: ctx, into: &attrs)
 
-            case .strikethrough(let range, let markers, let children):
+            case let .strikethrough(range, markers, children):
                 attrs.append((range, [.strikethroughStyle: NSUnderlineStyle.single.rawValue,
                                       .strikethroughColor: ctx.theme.mutedText]))
                 for marker in markers { attrs.append((marker, ctx.muted)) }
                 styleInlines(children, font: font, ctx: ctx, into: &attrs)
 
-            case .mark(let range, let markers, let children):
+            case let .mark(range, markers, children):
                 attrs.append((range, [.backgroundColor: ctx.theme.markBackground]))
                 for marker in markers { attrs.append((marker, ctx.muted)) }
                 styleInlines(children, font: font, ctx: ctx, into: &attrs)
 
-            case .code(let range, _):
+            case let .code(range, _):
                 attrs.append((range, [.foregroundColor: ctx.style.codeColor, .backgroundColor: ctx.codeBackground,
                                       .spellingState: 0]))
 
-            case .link(_, let textRange, let url, let markers, let children):
+            case let .link(_, textRange, url, markers, children):
                 attrs.append((textRange, [.foregroundColor: ctx.link]))
                 styleDestination(url, markers: markers, ctx: ctx, into: &attrs)
                 styleInlines(children, font: font, ctx: ctx, into: &attrs)
 
-            case .image(_, let alt, let url, let markers):
+            case let .image(_, alt, url, markers):
                 attrs.append((alt, [.foregroundColor: ctx.link]))
                 styleDestination(url, markers: markers, ctx: ctx, into: &attrs)
 
-            case .inlineLatex(let range, _, let markers):
+            case let .inlineLatex(range, _, markers):
                 attrs.append((range, [.foregroundColor: ctx.style.codeColor, .spellingState: 0]))
                 for marker in markers { attrs.append((marker, ctx.muted)) }
 
-            case .escape(_, _, let marker):
+            case let .escape(_, _, marker):
                 attrs.append((marker, ctx.muted))
             }
         }
     }
 
     /// `[`, `]`, `(url)` muted; a trailing `{…}` (the fifth marker) in the attribute color.
-    private static func styleDestination(_ url: NSRange, markers: [NSRange], ctx: Ctx, into attrs: inout [StyledRange]) {
+    private static func styleDestination(_ url: NSRange, markers: [NSRange], ctx: Ctx,
+                                         into attrs: inout [StyledRange])
+    {
         for (i, marker) in markers.enumerated() {
             attrs.append((marker, i == 4 ? [.foregroundColor: ctx.style.attributeColor, .spellingState: 0] : ctx.muted))
         }

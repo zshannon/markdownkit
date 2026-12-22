@@ -8,9 +8,9 @@
 //  character-range queries the editor needs.
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 
 /// Line height from the bridge, or a font-metric fallback when no bridge is available.
@@ -41,11 +41,11 @@ final class LayoutBridge {
         font.ascender - font.descender + font.leading
     }
 
-    func boundingRect(forCharacterRange range: NSRange, in textContainer: NSTextContainer) -> CGRect {
+    func boundingRect(forCharacterRange range: NSRange, in _: NSTextContainer) -> CGRect {
         guard let textRange = textRange(for: range) else { return .zero }
         var result = CGRect.null
         textLayoutManager.enumerateTextSegments(
-            in: textRange, type: .standard, options: []
+            in: textRange, type: .standard, options: [],
         ) { _, rect, _, _ in
             result = result.isNull ? rect : result.union(rect)
             return true
@@ -60,11 +60,11 @@ final class LayoutBridge {
         var nonEmptyUnion = CGRect.null
         var fallbackUnion = CGRect.null
         textLayoutManager.enumerateTextSegments(
-            in: textRange, type: .standard, options: []
+            in: textRange, type: .standard, options: [],
         ) { _, rect, _, _ in
             guard !rect.isNull else { return true }
             fallbackUnion = fallbackUnion.isNull ? rect : fallbackUnion.union(rect)
-            if rect.width > 0 && rect.height > 0 {
+            if rect.width > 0, rect.height > 0 {
                 nonEmptyUnion = nonEmptyUnion.isNull ? rect : nonEmptyUnion.union(rect)
             }
             return true
@@ -102,21 +102,17 @@ final class LayoutBridge {
 
     func characterIndex(
         for point: CGPoint,
-        in textContainer: NSTextContainer,
-        fractionOfDistanceBetweenInsertionPoints fraction: inout CGFloat
+        in _: NSTextContainer,
+        fractionOfDistanceBetweenInsertionPoints fraction: inout CGFloat,
     ) -> Int {
-        guard let tcs = textContentStorage else {
-            fraction = 0
-            return NSNotFound
-        }
-        guard let fragment = textLayoutManager.textLayoutFragment(for: point) else {
+        guard let tcs = textContentStorage, let fragment = textLayoutManager.textLayoutFragment(for: point) else {
             fraction = 0
             return NSNotFound
         }
         let fragFrame = fragment.layoutFragmentFrame
         let localPoint = CGPoint(
             x: point.x - fragFrame.origin.x,
-            y: point.y - fragFrame.origin.y
+            y: point.y - fragFrame.origin.y,
         )
         var lineY: CGFloat = 0
         for lineFragment in fragment.textLineFragments {
@@ -127,7 +123,7 @@ final class LayoutBridge {
                 let charIndex = lineFragment.characterIndex(for: lineLocalPoint)
                 let fragmentStart = tcs.offset(
                     from: tcs.documentRange.location,
-                    to: fragment.rangeInElement.location
+                    to: fragment.rangeInElement.location,
                 )
                 fraction = lineFragment.fractionOfDistanceThroughGlyph(for: lineLocalPoint)
                 return fragmentStart + lineFragment.characterRange.location + charIndex
@@ -168,7 +164,7 @@ final class LayoutBridge {
     }
 
     #if os(iOS) || os(visionOS)
-    /// UIKit's NSTextContainer has no back-pointer to its view, so the coordinator sets it.
-    weak var textView: UITextView?
+        /// UIKit's NSTextContainer has no back-pointer to its view, so the coordinator sets it.
+        weak var textView: UITextView?
     #endif
 }

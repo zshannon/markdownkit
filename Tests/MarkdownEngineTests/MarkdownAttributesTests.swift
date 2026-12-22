@@ -7,17 +7,16 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Markdown attributes")
 struct MarkdownAttributesTests {
-
     private func r(_ l: Int, _ n: Int) -> NSRange { NSRange(location: l, length: n) }
 
     // MARK: Model
@@ -35,7 +34,7 @@ struct MarkdownAttributesTests {
     @Test func rejectsNonAttributeText() {
         for source in ["{}", "{ }", "{small}", "{.}", "{width=}", "{.a,.b}", #"{t="open}"#, "{a b}"] {
             if source == "{}" || source == "{ }" {
-                #expect(MarkdownAttributes(source: source)?.items == [])   // empty is valid, just inert
+                #expect(MarkdownAttributes(source: source)?.items == []) // empty is valid, just inert
             } else {
                 #expect(MarkdownAttributes(source: source) == nil, "\(source)")
             }
@@ -46,8 +45,8 @@ struct MarkdownAttributesTests {
         let a = try #require(MarkdownAttributes(source: "{.large .wobbly .small}"))
         #expect(a.size == .small)
         #expect(a.classes == ["large", "wobbly", "small"])
-        #expect(!(try #require(MarkdownAttributes(source: "{.wobbly}"))).wantsPreview)
-        #expect((try #require(MarkdownAttributes(source: "{.preview}"))).wantsPreview)
+        #expect(try !#require(MarkdownAttributes(source: "{.wobbly}")).wantsPreview)
+        #expect(try (#require(MarkdownAttributes(source: "{.preview}"))).wantsPreview)
     }
 
     @Test func setSizeReplacesSizesAndRoundTrips() throws {
@@ -79,7 +78,7 @@ struct MarkdownAttributesTests {
     @Test func invalidOrDetachedBracesStayText() {
         // Space before the brace, or brace content that isn't attributes.
         for text in ["[a](u) {.small}", "[a](u){not attrs}", "[a](u){.small"] {
-            guard case .link(let range, _, _, let markers, _)? = InlineParser.parse(text).first else {
+            guard case let .link(range, _, _, markers, _)? = InlineParser.parse(text).first else {
                 Issue.record("no link in \(text)"); continue
             }
             #expect(range == r(0, 6), "\(text)")
@@ -93,8 +92,13 @@ struct MarkdownAttributesTests {
     private let photo = CGSize(width: 1000, height: 500)
 
     private func size(_ attrs: String, natural: CGSize? = nil, hint: CGFloat? = nil, max: CGFloat = 700) -> CGSize {
-        style.displaySize(natural: natural ?? photo, attributes: MarkdownAttributes(source: attrs) ?? MarkdownAttributes(),
-                          widthHint: hint, maxWidth: max, lineHeight: 20)
+        style.displaySize(
+            natural: natural ?? photo,
+            attributes: MarkdownAttributes(source: attrs) ?? MarkdownAttributes(),
+            widthHint: hint,
+            maxWidth: max,
+            lineHeight: 20,
+        )
     }
 
     @Test func sizeKeywordsCapTheWidthAndKeepTheAspect() {
@@ -110,7 +114,7 @@ struct MarkdownAttributesTests {
     @Test func explicitPointsWinAndFitTheColumn() {
         #expect(size("{width=200}") == CGSize(width: 200, height: 100))
         #expect(size("{height=50}") == CGSize(width: 100, height: 50))
-        #expect(size("{width=400 height=100}") == CGSize(width: 200, height: 100))   // fits the box
+        #expect(size("{width=400 height=100}") == CGSize(width: 200, height: 100)) // fits the box
         #expect(size("{width=2000}") == CGSize(width: 700, height: 350))
         #expect(size("{.small width=300}") == CGSize(width: 300, height: 150))
     }
@@ -118,7 +122,7 @@ struct MarkdownAttributesTests {
     @Test func noAttributesKeepsNaturalWidthAndTheObsidianHintApplies() {
         #expect(size("", natural: CGSize(width: 300, height: 150)) == CGSize(width: 300, height: 150))
         #expect(size("", hint: 120) == CGSize(width: 120, height: 60))
-        #expect(size("{.small}", hint: 120) == CGSize(width: 160, height: 80))   // braces win
+        #expect(size("{.small}", hint: 120) == CGSize(width: 160, height: 80)) // braces win
         #expect(ImageStyle.widthHint(alt: "photo|200") == 200)
         #expect(ImageStyle.widthHint(alt: "|200x100") == 200)
         #expect(ImageStyle.widthHint(alt: "a|b") == nil)
@@ -128,9 +132,10 @@ struct MarkdownAttributesTests {
     // MARK: Styling
 
     struct SquareProvider: ImageProvider {
-        func image(for request: ImageRequest) -> PlatformImage? {
+        func image(for _: ImageRequest) -> PlatformImage? {
             PlatformImage.mdDrawing(size: CGSize(width: 400, height: 400)) {}
         }
+
         func fingerprint() -> AnyHashable { 1 }
     }
 
@@ -139,7 +144,7 @@ struct MarkdownAttributesTests {
         configuration.services.images = SquareProvider()
         return MarkdownStyler.styleAttributes(
             text: text, fontName: "Helvetica", fontSize: 14,
-            caretLocation: (text as NSString).length, activeTokenIndices: [], configuration: configuration
+            caretLocation: (text as NSString).length, activeTokenIndices: [], configuration: configuration,
         )
     }
 
@@ -153,7 +158,7 @@ struct MarkdownAttributesTests {
     @MainActor
     @Test func blockImageUsesItsSizeAndAlignment() throws {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         let attrs = styled("Intro\n\n![](a.png){.small .center}\n\nOutro")
         let image = try #require(imageBounds(attrs).first)
@@ -167,7 +172,7 @@ struct MarkdownAttributesTests {
     @MainActor
     @Test func iconImageRendersInlineInsideText() throws {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         let text = "Built with ![](swift.png){.icon} Swift"
         let attrs = styled(text)

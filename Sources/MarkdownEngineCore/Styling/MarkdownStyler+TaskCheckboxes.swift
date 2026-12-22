@@ -9,18 +9,17 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 extension MarkdownStyler {
-
     /// Task-list line: indent, marker (`-`/`*`/`+`/`•`/`N.` matching the AST), spacer, `[ ]`/`[x]` box.
-    static let taskListRegex: NSRegularExpression = try! NSRegularExpression(
+    static let taskListRegex = try? NSRegularExpression(
         pattern: #"^([ \t]*)([-•*+]|\d+\.)([ \t]+)(\[[ xX]\])(?=[ \t])"#,
-        options: [.anchorsMatchLines]
+        options: [.anchorsMatchLines],
     )
 
     // MARK: Task Syntax Membership
@@ -31,10 +30,10 @@ extension MarkdownStyler {
         let safeLoc = max(0, min(location, nsText.length))
         let lineRange = nsText.lineRange(for: NSRange(location: safeLoc, length: 0))
         let line = nsText.substring(with: lineRange)
-        let match = taskListRegex.firstMatch(
+        let match = taskListRegex?.firstMatch(
             in: line,
             options: [],
-            range: NSRange(location: 0, length: line.utf16.count)
+            range: NSRange(location: 0, length: line.utf16.count),
         )
         guard let match else { return nil }
         let markerLineRange = match.range(at: 2)

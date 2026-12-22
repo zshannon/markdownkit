@@ -21,8 +21,8 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 /// The timed assertions run locally, not on CI (`CI` is set there): the same
 /// parser reads 5x on an idle Mac and above the bound on a contended runner.
@@ -31,15 +31,14 @@ private let timingTestsEnabled = ProcessInfo.processInfo.environment["CI"] == ni
 
 @Suite("Inline parse cost vs. span density")
 struct InlineSpanDensityTests {
-
     // MARK: - Corpus
 
     /// Deterministic LCG — the corpus must be identical across builds for the
     /// fingerprint to mean anything, and `SystemRandomNumberGenerator` isn't.
     private struct LCG {
-        var state: UInt64 = 0x2545F4914F6CDD1D
+        var state: UInt64 = 0x2545_F491_4F6C_DD1D
         mutating func next(_ bound: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Int((state >> 33) % UInt64(bound))
         }
     }
@@ -55,18 +54,18 @@ struct InlineSpanDensityTests {
 
     private func corpus(_ count: Int) -> [String] {
         var rng = LCG()
-        return (0..<count).map { _ in
+        return (0 ..< count).map { _ in
             var s = ""
-            for _ in 0..<(3 + rng.next(14)) { s += Self.atoms[rng.next(Self.atoms.count)] }
+            for _ in 0 ..< (3 + rng.next(14)) { s += Self.atoms[rng.next(Self.atoms.count)] }
             return s
         }
     }
 
     /// Swift's `Hasher` is per-process seeded, so fold by hand.
     private func fingerprint(_ strings: [String]) -> String {
-        var fnv: UInt64 = 0xcbf29ce484222325
+        var fnv: UInt64 = 0xCBF2_9CE4_8422_2325
         func fold(_ s: String) {
-            for b in s.utf8 { fnv = (fnv ^ UInt64(b)) &* 0x100000001b3 }
+            for b in s.utf8 { fnv = (fnv ^ UInt64(b)) &* 0x100_0000_01B3 }
         }
         for s in strings {
             fold(s)
@@ -89,9 +88,9 @@ struct InlineSpanDensityTests {
         var best = Double.infinity
         // More rounds than upstream: the suite runs alongside the rest of the
         // (parallel) test run here, and a 0.1ms baseline is easily disturbed.
-        for _ in 0..<15 {
+        for _ in 0 ..< 15 {
             let start = DispatchTime.now().uptimeNanoseconds
-            for _ in 0..<20 { _ = DocumentAST.parse(text) }
+            for _ in 0 ..< 20 { _ = DocumentAST.parse(text) }
             let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 20 / 1_000_000
             best = min(best, ms)
         }
@@ -99,7 +98,7 @@ struct InlineSpanDensityTests {
     }
 
     private func paragraph(_ n: Int, _ make: (Int) -> String) -> String {
-        (0..<n).map(make).joined(separator: " ")
+        (0 ..< n).map(make).joined(separator: " ")
     }
 
     /// 6x the spans in one paragraph should cost ~6x, not ~30x.
@@ -115,25 +114,37 @@ struct InlineSpanDensityTests {
         #expect(growth < 8, "\(label): 6x spans cost \(String(format: "%.1f", growth))x parse")
     }
 
-    @Test("code spans: parse cost is linear in spans per paragraph", .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"))
+    @Test(
+        "code spans: parse cost is linear in spans per paragraph",
+        .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"),
+    )
     func codeSpanDensity() { expectLinearInSpans("code") { "`word\($0)`" } }
 
-    @Test("links: parse cost is linear in spans per paragraph", .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"))
+    @Test(
+        "links: parse cost is linear in spans per paragraph",
+        .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"),
+    )
     func linkDensity() { expectLinearInSpans("links") { "[word\($0)](https://e.com/\($0))" } }
 
-    @Test("emphasis: parse cost is linear in spans per paragraph", .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"))
+    @Test(
+        "emphasis: parse cost is linear in spans per paragraph",
+        .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"),
+    )
     func emphasisDensity() { expectLinearInSpans("emphasis") { "*word\($0)*" } }
 
     /// The pathological case the issue was filed from: escapes and code spans
     /// together, where every later pass used to rescan every claimed range.
-    @Test("a paragraph mixing claimed-span kinds stays linear", .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"))
+    @Test(
+        "a paragraph mixing claimed-span kinds stays linear",
+        .enabled(if: timingTestsEnabled, "wall-clock ratios are unstable on shared CI runners"),
+    )
     func mixedDensity() {
         expectLinearInSpans("mixed") { i in
             switch i % 4 {
-            case 0: return "`code\(i)`"
-            case 1: return "\\*lit\(i)\\*"
-            case 2: return "*em\(i)*"
-            default: return "[l\(i)](u\(i))"
+            case 0: "`code\(i)`"
+            case 1: "\\*lit\(i)\\*"
+            case 2: "*em\(i)*"
+            default: "[l\(i)](u\(i))"
             }
         }
     }

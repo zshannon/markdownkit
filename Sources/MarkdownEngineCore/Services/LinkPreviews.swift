@@ -12,9 +12,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -48,7 +48,7 @@ public struct LinkPreview: @unchecked Sendable {
         summary: String? = nil,
         subtitle: String? = nil,
         icon: PlatformImage? = nil,
-        image: PlatformImage? = nil
+        image: PlatformImage? = nil,
     ) {
         self.status = status
         self.title = title
@@ -91,6 +91,6 @@ public protocol LinkPreviewProvider: Sendable {
 /// Default provider: no previews, every link stays a plain link.
 public struct NoOpLinkPreviewProvider: LinkPreviewProvider {
     public init() {}
-    public func preview(for request: LinkPreviewRequest) -> LinkPreview? { nil }
+    public func preview(for _: LinkPreviewRequest) -> LinkPreview? { nil }
     public func fingerprint() -> AnyHashable { 0 }
 }

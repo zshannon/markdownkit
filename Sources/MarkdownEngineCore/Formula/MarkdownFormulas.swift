@@ -16,7 +16,6 @@
 import Foundation
 
 public enum MarkdownFormulas {
-
     public struct Options: Equatable, Sendable {
         /// Significant digits kept after the leading one (HyperFormula's `precisionRounding`).
         public var precisionRounding: Int
@@ -74,11 +73,14 @@ public enum MarkdownFormulas {
     /// The plugin's `/\[.*?\]\(#(.*)\)/`: lazy label, greedy formula (so nested
     /// parentheses stay inside), first match in the cell.
     static func linkMatch(in text: String) -> (range: NSRange, formula: String)? {
-        guard let match = linkPattern.firstMatch(in: text, range: NSRange(location: 0, length: (text as NSString).length)) else { return nil }
+        guard let match = linkPattern?.firstMatch(
+            in: text,
+            range: NSRange(location: 0, length: (text as NSString).length),
+        ) else { return nil }
         return (match.range, (text as NSString).substring(with: match.range(at: 1)))
     }
 
-    nonisolated(unsafe) private static let linkPattern = try! NSRegularExpression(pattern: #"\[.*?\]\(#(.*)\)"#)
+    private static let linkPattern = try? NSRegularExpression(pattern: #"\[.*?\]\(#(.*)\)"#)
 
     /// The evaluated document: results, plus per-line cell values for the table grid.
     final class Evaluation: @unchecked Sendable {
@@ -98,7 +100,10 @@ public enum MarkdownFormulas {
             while location <= ns.length {
                 var end = 0, contentsEnd = 0
                 ns.getLineStart(nil, end: &end, contentsEnd: &contentsEnd, for: NSRange(location: location, length: 0))
-                lines.append((ns.substring(with: NSRange(location: location, length: contentsEnd - location)), location))
+                lines.append((
+                    ns.substring(with: NSRange(location: location, length: contentsEnd - location)),
+                    location,
+                ))
                 if end == location || end >= ns.length { break }
                 location = end
             }
@@ -126,7 +131,12 @@ public enum MarkdownFormulas {
                 let rowLines = (options.includeHeaderInCellEnumeration ? [block[0]] : []) + block.dropFirst(2)
                 var rows: [[Cell]] = []
                 for l in rowLines {
-                    rows.append(splitCells(lines[l].text).map { Cell(line: l, column: $0.column, start: lines[l].start + $0.offset, content: $0.text) })
+                    rows.append(splitCells(lines[l].text).map { Cell(
+                        line: l,
+                        column: $0.column,
+                        start: lines[l].start + $0.offset,
+                        content: $0.text,
+                    ) })
                 }
                 sheets.append(FormulaWorkbook.Sheet(name: name, cells: rows.map { row in
                     row.map { cell -> FormulaWorkbook.Content in
@@ -134,16 +144,23 @@ public enum MarkdownFormulas {
                             return .formula(FormulaParser.parse(match.formula))
                         }
                         let text = cell.content.trimmingCharacters(in: .whitespaces)
-                        if text.hasPrefix("="), text.count > 1 { return .formula(FormulaParser.parse(String(text.dropFirst()))) }
+                        if text.hasPrefix("="),
+                           text.count > 1 { return .formula(FormulaParser.parse(String(text.dropFirst()))) }
                         return .literal(FormulaValue(literal: text))
                     }
                 }))
                 sheetCells.append(rows)
                 let first = lines[block[0]], last = lines[block[block.count - 1]]
-                sheetRanges.append(NSRange(location: first.start, length: last.start + (last.text as NSString).length - first.start))
+                sheetRanges.append(NSRange(
+                    location: first.start,
+                    length: last.start + (last.text as NSString).length - first.start,
+                ))
             }
 
-            let evaluator = FormulaEvaluator(workbook: FormulaWorkbook(sheets: sheets), precisionRounding: options.precisionRounding)
+            let evaluator = FormulaEvaluator(
+                workbook: FormulaWorkbook(sheets: sheets),
+                precisionRounding: options.precisionRounding,
+            )
             for (s, rows) in sheetCells.enumerated() {
                 let before = evaluation.results.count
                 defer { if evaluation.results.count > before { evaluation.formulaTableRanges.append(sheetRanges[s]) } }
@@ -161,7 +178,7 @@ public enum MarkdownFormulas {
                             value: FormulaEvaluator.text(value),
                             isError: isError,
                             sheet: sheets[s].name,
-                            cell: columnName(c) + String(rowNumber)
+                            cell: columnName(c) + String(rowNumber),
                         )
                         evaluation.results.append(result)
                         evaluation.cellsByLine[lines[cell.line].start, default: [:]][cell.column] = result
@@ -177,8 +194,11 @@ public enum MarkdownFormulas {
         }
 
         private static func commentName(_ line: String) -> String? {
-            guard let open = line.range(of: "<!--"), let close = line.range(of: "-->", range: open.upperBound..<line.endIndex) else { return nil }
-            let name = line[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespaces)
+            guard let open = line.range(of: "<!--"), let close = line.range(
+                of: "-->",
+                range: open.upperBound ..< line.endIndex,
+            ) else { return nil }
+            let name = line[open.upperBound ..< close.lowerBound].trimmingCharacters(in: .whitespaces)
             return name.isEmpty ? nil : name
         }
 
@@ -190,14 +210,14 @@ public enum MarkdownFormulas {
             var start = 0
             var i = 0
             while i < units.count {
-                if units[i] == 0x5C, i + 1 < units.count { i += 2; continue }   // backslash escape
+                if units[i] == 0x5C, i + 1 < units.count { i += 2; continue } // backslash escape
                 if units[i] == 0x7C {
-                    pieces.append((start, String(decoding: units[start..<i], as: UTF16.self)))
+                    pieces.append((start, String(decoding: units[start ..< i], as: UTF16.self)))
                     start = i + 1
                 }
                 i += 1
             }
-            pieces.append((start, String(decoding: units[start..<units.count], as: UTF16.self)))
+            pieces.append((start, String(decoding: units[start ..< units.count], as: UTF16.self)))
             // Drop what's before the first pipe and after the last.
             guard pieces.count >= 3 else { return [] }
             return pieces.dropFirst().dropLast().enumerated().map { ($0.offset, $0.element.offset, $0.element.text) }
@@ -217,8 +237,8 @@ public enum MarkdownFormulas {
 
     // MARK: Cache for styling
 
-    nonisolated(unsafe) private static var cachedText: String?
-    nonisolated(unsafe) private static var cachedEvaluation: Evaluation?
+    private nonisolated(unsafe) static var cachedText: String?
+    private nonisolated(unsafe) static var cachedEvaluation: Evaluation?
     private static let cacheLock = NSLock()
 
     /// The evaluation of `document`, reusing the last one while the text is unchanged.

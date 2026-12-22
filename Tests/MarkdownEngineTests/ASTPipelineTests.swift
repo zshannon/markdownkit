@@ -7,16 +7,15 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Phase 2.5 — AST pipeline end-to-end")
 struct ASTPipelineTests {
-
-    // Ported from swift-markdown-engine #149.
+    /// Ported from swift-markdown-engine #149.
     @Test("scoped list AST contains only intersecting physical items")
     func scopedListContainsOnlyIntersectingItems() throws {
-        let lines = (0..<2_000).map { "- [x] item \($0)\n" }
+        let lines = (0 ..< 2000).map { "- [x] item \($0)\n" }
         let text = lines.joined()
         let ns = text as NSString
         let target = ns.range(of: "- [x] item 1500")
@@ -24,7 +23,7 @@ struct ASTPipelineTests {
 
         let nodes = DocumentAST.parse(text, scopedRanges: [targetLine])
         let list = try #require(nodes.first)
-        guard case .list(_, let items) = list else {
+        guard case let .list(_, items) = list else {
             Issue.record("Expected one scoped list node")
             return
         }
@@ -40,7 +39,7 @@ struct ASTPipelineTests {
         let fourth = ns.lineRange(for: ns.range(of: "- four"))
         let overlappingSecond = NSRange(
             location: second.location + 1,
-            length: second.length - 1
+            length: second.length - 1,
         )
 
         let nodes = DocumentAST.parse(
@@ -51,10 +50,10 @@ struct ASTPipelineTests {
                 overlappingSecond,
                 second,
                 NSRange(location: 0, length: 0),
-            ]
+            ],
         )
         let list = try #require(nodes.first)
-        guard case .list(_, let items) = list else {
+        guard case let .list(_, items) = list else {
             Issue.record("Expected one scoped list node")
             return
         }
@@ -75,10 +74,10 @@ struct ASTPipelineTests {
                 NSRange(location: Int.max - 1, length: 4),
                 NSRange(location: ns.length, length: 1),
                 second,
-            ]
+            ],
         )
         let list = try #require(nodes.first)
-        guard case .list(_, let items) = list else {
+        guard case let .list(_, items) = list else {
             Issue.record("Expected one scoped list node")
             return
         }

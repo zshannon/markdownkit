@@ -91,7 +91,7 @@ struct TableSessionStage: Equatable, Sendable {
             next.close(location)
             // The hidden field may still hold the keyboard for the cell that never opened.
             return step(
-                to: next, writes: [.closeCell(location: location)] + (platform == .iOS ? [.releaseKeyboard] : [])
+                to: next, writes: [.closeCell(location: location)] + (platform == .iOS ? [.releaseKeyboard] : []),
             )
         case let .commitCell(location, cell, writes):
             // Focusing a cell in another table commits this one after the hop.
@@ -127,7 +127,7 @@ struct TableSessionStage: Equatable, Sendable {
         case let .removeTable(location):
             next.close(location)
         case let .rendered(grids, revision):
-            guard case let .hopping(written?, cell) = self.cell else { break }
+            guard case let .hopping(written?, cell) = cell else { break }
             // A later character edit must not send this hop to another table at the same offset.
             guard revision == written, grids.contains(where: { $0.contains(cell) }) else { return idle(on: platform) }
             next.cell = .editing(cell)
@@ -135,7 +135,7 @@ struct TableSessionStage: Equatable, Sendable {
         case let .revealTable(location, source):
             return step(
                 to: Self(cell: .leaving, revealed: source),
-                writes: [.revealTable(location: location, source: source)]
+                writes: [.revealTable(location: location, source: source)],
             )
         case let .written(location, revision):
             guard var cell = pending else { break }
@@ -161,7 +161,7 @@ struct TableSessionStage: Equatable, Sendable {
         isEditPending: Bool,
         isFocused: Bool,
         platform: EditorPlatform,
-        previousCaret: Int?
+        previousCaret: Int?,
     ) -> (Self, TableStep?) {
         // The edit may have moved the revealed table, which `following` finds once it commits.
         if isEditPending, platform == .iOS || revealed != nil { return (self, nil) }
@@ -192,7 +192,7 @@ struct TableSessionStage: Equatable, Sendable {
 
     private func step(enteredGrid: Bool = false, to next: Self, writes: [TableWrite] = []) -> (Self, TableStep?) {
         let step = TableStep(
-            closedReveal: next.revealed == revealed ? nil : revealed, enteredGrid: enteredGrid, writes: writes
+            closedReveal: next.revealed == revealed ? nil : revealed, enteredGrid: enteredGrid, writes: writes,
         )
         return (next, step == TableStep() ? nil : step)
     }

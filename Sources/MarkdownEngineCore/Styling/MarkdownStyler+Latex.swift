@@ -8,14 +8,13 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 extension MarkdownStyler {
-
     // MARK: Block LaTeX $$...$$
 
     static func styleBlockLatex(_ ctx: StylingContext) -> [StyledRange] {
@@ -36,7 +35,12 @@ extension MarkdownStyler {
             if isActive {
                 appendSecondaryMarkers(for: token, to: &attrs, theme: ctx.configuration.theme)
             } else if !latexContent.isEmpty,
-                      let entry = ctx.services.latex.render(latex: latexContent, fontSize: latexFontSize, theme: ctx.configuration.theme) {
+                      let entry = ctx.services.latex.render(
+                          latex: latexContent,
+                          fontSize: latexFontSize,
+                          theme: ctx.configuration.theme,
+                      )
+            {
                 _ = appendRenderedStandaloneBlock(
                     for: token,
                     rawContent: rawLatexContent,
@@ -45,14 +49,14 @@ extension MarkdownStyler {
                         x: 0,
                         y: entry.baselineOffset,
                         width: entry.size.width,
-                        height: entry.size.height
+                        height: entry.size.height,
                     ),
                     paragraphSpacingBefore: ctx.configuration.blockLatex.paragraphSpacingBefore,
                     paragraphSpacing: ctx.configuration.blockLatex.paragraphSpacing,
                     alignment: .center,
                     mode: .collapsedSource(markerTexts: ["$$", "$$"]),
                     ctx: ctx,
-                    attrs: &attrs
+                    attrs: &attrs,
                 )
             } else {
                 appendSecondaryMarkers(for: token, to: &attrs, theme: ctx.configuration.theme)
@@ -72,14 +76,15 @@ extension MarkdownStyler {
         // the table — visible as a stray dot. Skip inline LaTeX inside a
         // table; the table image already covers it.
         let tableRanges = ctx.tokens.filter { $0.kind == .table }.map(\.range)
-        // Quote lines mute their text via foregroundColor, which the LaTeX *image* ignores — render it in mutedText instead so it matches the grey.
+        // Quote lines mute their text via foregroundColor, which the LaTeX *image* ignores — render it in mutedText
+        // instead so it matches the grey.
         let blockquoteRanges = ctx.tokens.filter { $0.kind == .blockquote }.map(\.range)
         // Each textWidth is a CoreText measurement; the two "$" marker widths are
         // loop-invariant (fonts constant) and firstChar/restText repeat massively.
         // Hoisting + memoizing removes all per-formula width measurement.
         let tinyDollarWidth = HeadingHelpers.textWidth("$", font: ctx.latexMarkerFont)
         let baseDollarWidth = HeadingHelpers.textWidth("$", font: ctx.baseFont)
-        var markerFontWidthCache: [String: CGFloat] = [:]  // all measured with latexMarkerFont
+        var markerFontWidthCache: [String: CGFloat] = [:] // all measured with latexMarkerFont
         func markerFontWidth(_ s: String) -> CGFloat {
             if let cached = markerFontWidthCache[s] { return cached }
             let w = HeadingHelpers.textWidth(s, font: ctx.latexMarkerFont)
@@ -109,8 +114,17 @@ extension MarkdownStyler {
                     renderTheme.latexLightModeText = renderTheme.mutedText
                     renderTheme.latexDarkModeText = renderTheme.mutedText
                 }
-                if let entry = ctx.services.latex.render(latex: latexContent, fontSize: latexFontSize, theme: renderTheme) {
-                    let imageBounds = CGRect(x: 0, y: entry.baselineOffset, width: entry.size.width, height: entry.size.height)
+                if let entry = ctx.services.latex.render(
+                    latex: latexContent,
+                    fontSize: latexFontSize,
+                    theme: renderTheme,
+                ) {
+                    let imageBounds = CGRect(
+                        x: 0,
+                        y: entry.baselineOffset,
+                        width: entry.size.width,
+                        height: entry.size.height,
+                    )
                     let contentLength = token.contentRange.length
 
                     if contentLength > 0 {
@@ -121,16 +135,19 @@ extension MarkdownStyler {
                             .latexBounds: NSValue(mdRect: imageBounds),
                             .foregroundColor: PlatformColor.clear,
                             .font: ctx.latexMarkerFont,
-                            .kern: entry.size.width - markerFontWidth(firstChar)
+                            .kern: entry.size.width - markerFontWidth(firstChar),
                         ]))
 
                         if contentLength > 1 {
-                            let restRange = NSRange(location: token.contentRange.location + 1, length: contentLength - 1)
+                            let restRange = NSRange(
+                                location: token.contentRange.location + 1,
+                                length: contentLength - 1,
+                            )
                             let restText = ctx.nsText.substring(with: restRange)
                             attrs.append((restRange, [
                                 .foregroundColor: PlatformColor.clear,
                                 .font: ctx.latexMarkerFont,
-                                .kern: -markerFontWidth(restText)
+                                .kern: -markerFontWidth(restText),
                             ]))
                         }
                     }
@@ -139,12 +156,12 @@ extension MarkdownStyler {
                     attrs.append((openMarker, [
                         .font: ctx.latexMarkerFont,
                         .foregroundColor: PlatformColor.clear,
-                        .kern: -tinyDollarWidth
+                        .kern: -tinyDollarWidth,
                     ]))
                     let closeMarker = token.markerRanges[1]
                     attrs.append((closeMarker, [
                         .foregroundColor: PlatformColor.clear,
-                        .kern: -baseDollarWidth
+                        .kern: -baseDollarWidth,
                     ]))
                 } else {
                     for markerRange in token.markerRanges {

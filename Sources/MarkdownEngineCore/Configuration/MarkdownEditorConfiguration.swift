@@ -14,9 +14,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -29,7 +29,6 @@ import Foundation
 /// owns the values that belong together. Default values are the production
 /// defaults used by the Nodes app and have been chosen empirically.
 public struct MarkdownEditorConfiguration: Sendable {
-
     public var theme: MarkdownEditorTheme
     public var services: MarkdownEditorServices
     public var markers: MarkerStyle
@@ -84,7 +83,7 @@ public struct MarkdownEditorConfiguration: Sendable {
         readingWidth: CGFloat? = nil,
         spellChecking: SpellCheckingPolicy = .default,
         renderingMode: RenderingMode = .formatted,
-        source: SourceModeStyle = .default
+        source: SourceModeStyle = .default,
     ) {
         self.theme = theme
         self.services = services
@@ -174,7 +173,7 @@ public struct SourceModeStyle: Sendable {
         linkColor: PlatformColor? = nil,
         urlColor: PlatformColor? = nil,
         listMarkerColor: PlatformColor? = nil,
-        background: PlatformColor? = nil
+        background: PlatformColor? = nil,
     ) {
         self.fontName = fontName
         self.fontScale = fontScale
@@ -217,7 +216,7 @@ public struct SpellCheckingPolicy: Sendable {
     public init(
         continuousSpellChecking: Bool = true,
         grammarChecking: Bool = true,
-        automaticSpellingCorrection: Bool = true
+        automaticSpellingCorrection: Bool = true,
     ) {
         self.continuousSpellChecking = continuousSpellChecking
         self.grammarChecking = grammarChecking
@@ -238,7 +237,7 @@ public struct ScrollersPolicy: Sendable {
     public init(
         hasVerticalScroller: Bool = true,
         hasHorizontalScroller: Bool = false,
-        autohidesScrollers: Bool = true
+        autohidesScrollers: Bool = true,
     ) {
         self.hasVerticalScroller = hasVerticalScroller
         self.hasHorizontalScroller = hasHorizontalScroller
@@ -294,7 +293,7 @@ public struct MarkerStyle: Sendable {
     public init(
         hiddenMarkerFontSize: CGFloat = 0.1,
         inlineCodeMarkerAlpha: CGFloat = 0.5,
-        findMatchHighlightAlpha: CGFloat = 0.65
+        findMatchHighlightAlpha: CGFloat = 0.65,
     ) {
         self.hiddenMarkerFontSize = hiddenMarkerFontSize
         self.inlineCodeMarkerAlpha = inlineCodeMarkerAlpha
@@ -318,7 +317,7 @@ public struct CodeBlockStyle: Sendable {
     public init(
         fontSizeScale: CGFloat = 0.85,
         paragraphSpacing: CGFloat = 2.0,
-        horizontalIndent: CGFloat = 12.0
+        horizontalIndent: CGFloat = 12.0,
     ) {
         self.fontSizeScale = fontSizeScale
         self.paragraphSpacing = paragraphSpacing
@@ -364,7 +363,7 @@ public struct ListStyle: Sendable {
         autoClosePairsEnabled: Bool = true,
         indentPerLevel: CGFloat = 27.5,
         maximumNestingLevel: Int = 3,
-        extraLineHeight: CGFloat = 2
+        extraLineHeight: CGFloat = 2,
     ) {
         self.helpersEnabled = helpersEnabled
         self.autoClosePairsEnabled = autoClosePairsEnabled
@@ -388,7 +387,7 @@ public struct HeadingStyle: Sendable {
 
     public init(
         fontMultipliers: [CGFloat] = [2.0, 1.5, 1.17, 1.0, 0.83, 0.67],
-        topSpacingEm: [CGFloat] = [0.35, 0.30, 0.25, 0.20, 0.15, 0.10]
+        topSpacingEm: [CGFloat] = [0.35, 0.30, 0.25, 0.20, 0.15, 0.10],
     ) {
         self.fontMultipliers = fontMultipliers
         self.topSpacingEm = topSpacingEm
@@ -434,7 +433,7 @@ public struct ImageStyle: Sendable {
         imageGap: CGFloat = 8,
         smallWidth: CGFloat = 160,
         mediumWidth: CGFloat = 320,
-        largeWidth: CGFloat = 640
+        largeWidth: CGFloat = 640,
     ) {
         self.minimumWidth = minimumWidth
         self.fallbackMaxWidth = fallbackMaxWidth
@@ -462,7 +461,7 @@ public struct ImageStyle: Sendable {
         attributes: MarkdownAttributes,
         widthHint: CGFloat? = nil,
         maxWidth: CGFloat,
-        lineHeight: CGFloat
+        lineHeight: CGFloat,
     ) -> CGSize {
         guard natural.width > 0, natural.height > 0 else { return natural }
         let aspect = natural.height / natural.width
@@ -511,7 +510,7 @@ public struct BlockLatexStyle: Sendable {
     public init(
         paragraphSpacingBefore: CGFloat = 16,
         paragraphSpacing: CGFloat = 20,
-        singleLetterPaddingBottom: CGFloat = 1.0
+        singleLetterPaddingBottom: CGFloat = 1.0,
     ) {
         self.paragraphSpacingBefore = paragraphSpacingBefore
         self.paragraphSpacing = paragraphSpacing
@@ -528,7 +527,7 @@ public struct InlineLatexStyle: Sendable {
     /// font size from the surrounding heading context.
     public var placeholder: Void
 
-    public init() { self.placeholder = () }
+    public init() { placeholder = () }
 
     public static let `default` = InlineLatexStyle()
 }
@@ -560,7 +559,7 @@ public struct CheckboxStyle: Sendable {
         extraSpacingPerFontPointFraction: CGFloat = 0.18,
         sizeFromFontHeightFactor: CGFloat = 1.2,
         sizeFromMarkerWidthFactor: CGFloat = 1.2,
-        iconInsetFraction: CGFloat = 0.01
+        iconInsetFraction: CGFloat = 0.01,
     ) {
         self.minimumExtraSpacing = minimumExtraSpacing
         self.extraSpacingPerFontPointFraction = extraSpacingPerFontPointFraction
@@ -629,7 +628,7 @@ public struct OverscrollPolicy: Sendable {
         maxPoints: CGFloat = 450,
         minPoints: CGFloat = 40,
         activationStartFraction: CGFloat = 0.15,
-        activationRangeFraction: CGFloat = 0.85
+        activationRangeFraction: CGFloat = 0.85,
     ) {
         self.percent = percent
         self.maxPoints = maxPoints
@@ -659,7 +658,7 @@ public struct DragSelectionPolicy: Sendable {
         movementThreshold: CGFloat = 5.0,
         edgeTriggerDistance: CGFloat = 5.0,
         scrollStepPerTick: CGFloat = 12.0,
-        ticksPerSecond: Double = 60.0
+        ticksPerSecond: Double = 60.0,
     ) {
         self.movementThreshold = movementThreshold
         self.edgeTriggerDistance = edgeTriggerDistance
@@ -672,7 +671,8 @@ public struct DragSelectionPolicy: Sendable {
 
 // MARK: - Safe-area insets
 
-/// Reserves space on the scroll view for system overlays (e.g. a translucent toolbar to scroll underneath). Maps to `NSScrollView.contentInsets`; scroll bar follows the inset.
+/// Reserves space on the scroll view for system overlays (e.g. a translucent toolbar to scroll underneath). Maps to
+/// `NSScrollView.contentInsets`; scroll bar follows the inset.
 public struct SafeAreaInsets: Sendable {
     public var top: CGFloat
     public var leading: CGFloat
@@ -683,7 +683,7 @@ public struct SafeAreaInsets: Sendable {
         top: CGFloat = 0,
         leading: CGFloat = 0,
         trailing: CGFloat = 0,
-        bottom: CGFloat = 0
+        bottom: CGFloat = 0,
     ) {
         self.top = top
         self.leading = leading

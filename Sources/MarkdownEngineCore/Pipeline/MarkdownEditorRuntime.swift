@@ -13,7 +13,7 @@ final class MarkdownEditorRuntime {
     /// inside its own tracking, and must not subscribe to every caret move.
     private(set) var session: EditorSession
 
-    private weak var host: (any EditorHost)?
+    private weak var host: any EditorHost?
     private let pipe: PipeRuntime<MarkdownEditorPipeline>
 
     init(host: any EditorHost, platform: EditorPlatform) {

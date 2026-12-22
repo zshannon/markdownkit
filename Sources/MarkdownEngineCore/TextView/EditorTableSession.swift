@@ -1,11 +1,11 @@
 #if os(macOS)
-import AppKit
+    import AppKit
 
-typealias PlatformTableGridView = TableGridView
+    typealias PlatformTableGridView = TableGridView
 #else
-import UIKit
+    import UIKit
 
-typealias PlatformTableGridView = TableGridUIView
+    typealias PlatformTableGridView = TableGridUIView
 #endif
 
 /// The table a grid wants written. It stays here while the pipe decides, since
@@ -47,7 +47,7 @@ extension PlatformEditorTextView {
             sendTable(.left)
         case .releaseKeyboard:
             #if !os(macOS)
-            keyboardKeeper.resignFirstResponder()
+                keyboardKeeper.resignFirstResponder()
             #endif
         case let .revealTable(location, source):
             _ = writeStagedEdit(at: location)
@@ -95,28 +95,29 @@ extension PlatformTableGridView {
     /// Starts editing a cell, clamped to the table.
     func beginEditing(column: Int, row: Int) {
         textView?.sendTable(.focusCell(focus(
-            column: min(column, shape.columns - 1), row: min(row, shape.rows - 1)
+            column: min(column, shape.columns - 1), row: min(row, shape.rows - 1),
         )))
     }
 
     /// Commits the edited cell, or `table` when a command replaces it, and continues at `next`.
     func commit(
-        actionName: String = "Edit Table", table: MarkdownTable? = nil, to next: (row: Int, column: Int)?
+        actionName: String = "Edit Table", table: MarkdownTable? = nil, to next: (row: Int, column: Int)?,
     ) {
         guard let writes = stage(actionName: actionName, table: table ?? tableWithFieldValue()) else { return }
         textView?.sendTable(.commitCell(
-            location: shape.location, next: next.map { focus(column: $0.column, row: $0.row) }, writes: writes
+            location: shape.location, next: next.map { focus(column: $0.column, row: $0.row) }, writes: writes,
         ))
     }
 
     func leaveTable(below: Bool, commits: Bool) {
-        guard stage(actionName: "Edit Table", table: commits ? tableWithFieldValue() : info.table) != nil else { return }
+        guard stage(actionName: "Edit Table", table: commits ? tableWithFieldValue() : info.table) != nil
+        else { return }
         textView?.sendTable(.leaveTable(below: below, location: shape.location))
     }
 
     func reconcile(replacing previous: TableRenderInfo) {
         textView?.sendTable(.reconcile(
-            shape, from: previous.sourceRange.location, replaced: info.table != previous.table
+            shape, from: previous.sourceRange.location, replaced: info.table != previous.table,
         ))
     }
 
@@ -132,14 +133,14 @@ extension PlatformTableGridView {
         let table = tableWithFieldValue()
         guard table != info.table, let textView, let range = textView.tableSourceRange(for: self) else { return }
         #if os(macOS)
-        textView.breakUndoCoalescing()
-        defer { textView.breakUndoCoalescing() }
+            textView.breakUndoCoalescing()
+            defer { textView.breakUndoCoalescing() }
         #endif
         guard textView.mdReplace(range, with: table.markdown()) else { return }
         textView.undoManager?.setActionName(EngineStrings.localized("Edit Table"))
         #if !os(macOS)
-        // AppKit reports the edit itself.
-        textView.mdEditTracker?.syncNative(deferred: true, in: textView)
+            // AppKit reports the edit itself.
+            textView.mdEditTracker?.syncNative(deferred: true, in: textView)
         #endif
     }
 

@@ -9,9 +9,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -78,7 +78,7 @@ extension MarkdownStyler {
     }
 
     private static func appendComponentBlock(
-        _ size: CGSize, attrs: inout [StyledRange], ctx: StylingContext, for token: MarkdownToken
+        _ size: CGSize, attrs: inout [StyledRange], ctx: StylingContext, for token: MarkdownToken,
     ) {
         let para = NSMutableParagraphStyle()
         para.paragraphSpacingBefore = ctx.configuration.images.paragraphSpacing
@@ -89,7 +89,7 @@ extension MarkdownStyler {
             lineHeight: size.height,
             para: para,
             paragraphSpacing: ctx.configuration.images.paragraphSpacing,
-            paraRange: ctx.nsText.paragraphRange(for: token.range)
+            paraRange: ctx.nsText.paragraphRange(for: token.range),
         )
         attrs.append((token.range, [
             .font: ctx.latexMarkerFont, .foregroundColor: PlatformColor.clear, .spellingState: 0,
@@ -98,12 +98,12 @@ extension MarkdownStyler {
             advanceWidth: size.width,
             at: token.componentAnchor,
             attributes: [.componentAnchor: NSValue(mdRect: CGRect(origin: .zero, size: size))],
-            ctx: ctx
+            ctx: ctx,
         ))
     }
 
     private static func appendComponentError(
-        _ message: String, attrs: inout [StyledRange], ctx: StylingContext, for token: MarkdownToken
+        _ message: String, attrs: inout [StyledRange], ctx: StylingContext, for token: MarkdownToken,
     ) {
         let colons = MarkdownDirective.colonCount(at: token.range.location, in: ctx.nsText)
         guard let head = MarkdownDirective.Head(at: token.range.location + colons, in: ctx.nsText) else { return }
@@ -126,7 +126,7 @@ extension MarkdownStyler {
         attrs: inout [StyledRange],
         ctx: StylingContext,
         for token: MarkdownToken,
-        over styled: [StyledRange]
+        over styled: [StyledRange],
     ) {
         func surrounding<Value>(_ key: NSAttributedString.Key) -> Value? {
             styled.last { $0.attributes[key] is Value && NSLocationInRange(token.range.location, $0.range) }?
@@ -145,7 +145,8 @@ extension MarkdownStyler {
             // Lowering a character adds to the line below the baseline, and takes nothing away above it.
             attributes[.baselineOffset] = min(0, -anchorFont.descender - descent)
             if let para: NSParagraphStyle = surrounding(.paragraphStyle), para.maximumLineHeight > 0,
-               let uncapped = para.mutableCopy() as? NSMutableParagraphStyle {
+               let uncapped = para.mutableCopy() as? NSMutableParagraphStyle
+            {
                 uncapped.maximumLineHeight = 0
                 attrs.append((ctx.nsText.paragraphRange(for: token.range), [.paragraphStyle: uncapped]))
             }
@@ -158,7 +159,7 @@ extension MarkdownStyler {
             .spellingState: 0,
         ]))
         attrs.append(collapsedAnchor(
-            advanceWidth: size.width, at: token.componentAnchor, attributes: attributes, ctx: ctx, font: anchorFont
+            advanceWidth: size.width, at: token.componentAnchor, attributes: attributes, ctx: ctx, font: anchorFont,
         ))
     }
 }

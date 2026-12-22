@@ -8,18 +8,17 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 extension MarkdownStyler {
-
     /// Indented bullet marker at line start (trailing space excludes `---`/`*bold*`), not a checkbox.
-    static let bulletListRegex: NSRegularExpression = try! NSRegularExpression(
+    static let bulletListRegex = try? NSRegularExpression(
         pattern: #"^([ \t]*)([-*+])([ \t]+)(?!\[[ xX]\])"#,
-        options: [.anchorsMatchLines]
+        options: [.anchorsMatchLines],
     )
 
     // MARK: Bullet Syntax Membership
@@ -30,10 +29,10 @@ extension MarkdownStyler {
         let safeLoc = max(0, min(location, nsText.length))
         let lineRange = nsText.lineRange(for: NSRange(location: safeLoc, length: 0))
         let line = nsText.substring(with: lineRange)
-        guard let match = bulletListRegex.firstMatch(
+        guard let match = bulletListRegex?.firstMatch(
             in: line,
             options: [],
-            range: NSRange(location: 0, length: line.utf16.count)
+            range: NSRange(location: 0, length: line.utf16.count),
         ) else { return nil }
         let markerLineRange = match.range(at: 2)
         let spacerLineRange = match.range(at: 3)

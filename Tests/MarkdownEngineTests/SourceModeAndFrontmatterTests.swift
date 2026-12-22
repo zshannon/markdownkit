@@ -7,32 +7,32 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Frontmatter and source mode")
 struct SourceModeAndFrontmatterTests {
-
     private func styled(_ text: String, caret: Int, mode: RenderingMode = .formatted) -> [StyledRange] {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         var configuration = MarkdownEditorConfiguration.default
         configuration.renderingMode = mode
         let ns = text as NSString
         let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
         let active = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: NSRange(location: caret, length: 0), tokens: tokens, in: ns)
+            selectionRange: NSRange(location: caret, length: 0), tokens: tokens, in: ns,
+        )
         return MarkdownStyler.styleAttributes(
             text: text, fontName: "Helvetica", fontSize: 14,
             caretLocation: caret, activeTokenIndices: active,
-            precomputedTokens: tokens, configuration: configuration
+            precomputedTokens: tokens, configuration: configuration,
         )
     }
 
@@ -76,18 +76,19 @@ struct SourceModeAndFrontmatterTests {
         let steps = ["Body\n\n---\n", "---\ntitle: x\nBody\n\n---\n", "---\ntitle: x\n---\nBody\n\n---\n",
                      "---\ntitle: x\n---\nBody\n\nMore\n", "--\ntitle: x\n---\nBody\n\nMore\n"]
         var incremental: [[Block]] = []
-        for text in steps { incremental.append(BlockParser.parse(text)) }   // each parse diffs against the previous
+        for text in steps { incremental.append(BlockParser.parse(text)) } // each parse diffs against the previous
         for (text, blocks) in zip(steps, incremental) {
-            _ = BlockParser.parse("")   // an empty previous text forces a full parse
+            _ = BlockParser.parse("") // an empty previous text forces a full parse
             #expect(blocks == BlockParser.parse(text), "\(text.debugDescription)")
         }
-        #expect(incremental[1].first?.kind == .frontmatter)   // closed by the later rule
+        #expect(incremental[1].first?.kind == .frontmatter) // closed by the later rule
         #expect(incremental[3].first?.kind == .frontmatter)
         #expect(incremental[4].first?.kind != .frontmatter)
     }
 
     @Test func propertiesAndChips() {
-        let props = FrontmatterProperties("pinned: true\ntags: [work, \"#ideas\"]\nauthor: Ann\naliases:\n  - One\n  - Two\n")
+        let props =
+            FrontmatterProperties("pinned: true\ntags: [work, \"#ideas\"]\nauthor: Ann\naliases:\n  - One\n  - Two\n")
         #expect(props.chips == [.pinned, .tag("work"), .tag("ideas"), .property(key: "author", value: "Ann"),
                                 .property(key: "aliases", value: "One, Two")])
         #expect(FrontmatterProperties("").chips == [.empty])
@@ -129,30 +130,42 @@ struct SourceModeAndFrontmatterTests {
         // Nothing hidden: no clear text, no kerning, no bullet / checkbox / rule decorations.
         #expect(!attrs.contains { ($0.attributes[.foregroundColor] as? PlatformColor) == .clear })
         #expect(!attrs.contains { $0.attributes[.kern] != nil })
-        #expect(!attrs.contains { $0.attributes[.bulletMarker] != nil || $0.attributes[.taskCheckbox] != nil || $0.attributes[.thematicBreak] != nil })
+        #expect(!attrs
+            .contains {
+                $0.attributes[.bulletMarker] != nil || $0.attributes[.taskCheckbox] != nil || $0
+                    .attributes[.thematicBreak] != nil
+            })
         #expect(!attrs.contains { $0.attributes[.link] != nil })
 
         let ns = text as NSString
         let heading = ns.range(of: "# Head")
         let headingFont = value(.font, at: heading.location + 2, in: attrs) as? PlatformFont
         #expect(headingFont?.fontDescriptor.symbolicTraits.contains(.bold) == true)
-        #expect((value(.foregroundColor, at: heading.location + 2, in: attrs) as? PlatformColor) == MarkdownEditorTheme.default.link)
+        #expect((value(.foregroundColor, at: heading.location + 2, in: attrs) as? PlatformColor) == MarkdownEditorTheme
+            .default.link)
         let attribute = ns.range(of: "{.small}")
-        #expect((value(.foregroundColor, at: attribute.location + 1, in: attrs) as? PlatformColor) == SourceModeStyle.default.attributeColor)
+        #expect((value(.foregroundColor, at: attribute.location + 1, in: attrs) as? PlatformColor) == SourceModeStyle
+            .default.attributeColor)
         let marker = ns.range(of: "**")
-        #expect((value(.foregroundColor, at: marker.location, in: attrs) as? PlatformColor) == MarkdownEditorTheme.default.mutedText)
+        #expect((value(.foregroundColor, at: marker.location, in: attrs) as? PlatformColor) == MarkdownEditorTheme
+            .default.mutedText)
         let key = ns.range(of: "title")
-        #expect((value(.foregroundColor, at: key.location, in: attrs) as? PlatformColor) == SourceModeStyle.default.keyColor)
+        #expect((value(.foregroundColor, at: key.location, in: attrs) as? PlatformColor) == SourceModeStyle.default
+            .keyColor)
     }
 
     @Test func sourceModeUsesAMonospacedBaseFont() {
         var configuration = MarkdownEditorConfiguration.default
         configuration.renderingMode = .source
-        let font = TextStylingService.makeBaseFontAndStyle(fontName: "Helvetica", fontSize: 14, configuration: configuration).font
+        let font = TextStylingService.makeBaseFontAndStyle(
+            fontName: "Helvetica",
+            fontSize: 14,
+            configuration: configuration,
+        ).font
         #if os(macOS)
-        let mono = PlatformFontDescriptor.SymbolicTraits.monoSpace
+            let mono = PlatformFontDescriptor.SymbolicTraits.monoSpace
         #else
-        let mono = PlatformFontDescriptor.SymbolicTraits.traitMonoSpace
+            let mono = PlatformFontDescriptor.SymbolicTraits.traitMonoSpace
         #endif
         #expect(font.fontDescriptor.symbolicTraits.contains(mono))
         let formatted = TextStylingService.makeBaseFontAndStyle(fontName: "Helvetica", fontSize: 14).font

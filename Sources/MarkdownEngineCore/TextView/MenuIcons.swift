@@ -8,9 +8,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 
 enum MenuIcons {
@@ -20,13 +20,13 @@ enum MenuIcons {
     }
 
     #if os(macOS)
-    static func image(for title: String) -> NSImage? {
-        symbol(for: title).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
-    }
+        static func image(for title: String) -> NSImage? {
+            symbol(for: title).flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        }
     #else
-    static func image(for title: String) -> UIImage? {
-        symbol(for: title).flatMap { UIImage(systemName: $0) }
-    }
+        static func image(for title: String) -> UIImage? {
+            symbol(for: title).flatMap { UIImage(systemName: $0) }
+        }
     #endif
 
     /// Titles with an icon (all the menu titles the engine shows).

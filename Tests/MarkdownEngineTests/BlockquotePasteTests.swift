@@ -9,12 +9,11 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Blockquote multi-line paste")
 struct BlockquotePasteTests {
-
     private func paste(_ text: String, at location: Int, into document: String) -> String {
         MarkdownLists.blockquoteContinuedPaste(text, at: location, in: document)
     }
@@ -23,7 +22,7 @@ struct BlockquotePasteTests {
     func prefixesEveryLine() {
         // caret at end of "> " (location 2)
         #expect(paste("line1\nline2\nline3", at: 2, into: "> ")
-                == "line1\n> line2\n> line3")
+            == "line1\n> line2\n> line3")
     }
 
     @Test("caret after existing quote content still prefixes following lines")

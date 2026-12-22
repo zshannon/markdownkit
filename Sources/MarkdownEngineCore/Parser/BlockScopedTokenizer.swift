@@ -13,8 +13,8 @@
 import Foundation
 
 extension MarkdownTokenizer {
-
-    /// Per-block memo (substring → block-relative tokens): only the edited block re-parses, O(change). FIFO-capped, locked.
+    /// Per-block memo (substring → block-relative tokens): only the edited block re-parses, O(change). FIFO-capped,
+    /// locked.
     /// Keyed by UTF-16 units, since a `String` equals its other normalizations, whose ranges differ.
     private static var blockTokenCache: [[unichar]: [MarkdownToken]] = [:]
     private static let blockTokenCacheCap = 4096
@@ -40,12 +40,18 @@ extension MarkdownTokenizer {
         let prevTokens = cachedTokens
         tokensLock.unlock()
 
-        let result: [MarkdownToken]
-        if let prevChars, let prevTokens,
-           let (incr, _) = incrementalTokens(oldChars: prevChars, prevTokens: prevTokens, newChars: newChars, blocks: blocks, ns: ns) {
-            result = incr
+        let result: [MarkdownToken] = if let prevChars, let prevTokens,
+                                         let (incr, _) = incrementalTokens(
+                                             oldChars: prevChars,
+                                             prevTokens: prevTokens,
+                                             newChars: newChars,
+                                             blocks: blocks,
+                                             ns: ns,
+                                         )
+        {
+            incr
         } else {
-            result = fullTokens(blocks: blocks, ns: ns)
+            fullTokens(blocks: blocks, ns: ns)
         }
 
         tokensLock.lock(); cachedTokenChars = newChars; cachedTokens = result; tokensLock.unlock()
@@ -63,7 +69,13 @@ extension MarkdownTokenizer {
     }
 
     /// Reuse prefix/suffix tokens (suffix shifted) and re-tokenize only touched blocks; nil to fall back to full.
-    private static func incrementalTokens(oldChars o: [unichar], prevTokens: [MarkdownToken], newChars n: [unichar], blocks: [Block], ns: NSString) -> (tokens: [MarkdownToken], retok: Int)? {
+    private static func incrementalTokens(
+        oldChars o: [unichar],
+        prevTokens: [MarkdownToken],
+        newChars n: [unichar],
+        blocks: [Block],
+        ns: NSString,
+    ) -> (tokens: [MarkdownToken], retok: Int)? {
         let oldLen = o.count, newLen = n.count
         guard oldLen > 0, newLen > 0, !blocks.isEmpty else { return nil }
 
@@ -83,7 +95,8 @@ extension MarkdownTokenizer {
         // New blocks touching the changed char range [changeStart, changeEndNew].
         var lo = blocks.count, hi = -1
         for (i, b) in blocks.enumerated()
-        where b.range.location <= changeEndNew && NSMaxRange(b.range) >= changeStart {
+            where b.range.location <= changeEndNew && NSMaxRange(b.range) >= changeStart
+        {
             lo = min(lo, i); hi = max(hi, i)
         }
         if hi < 0 { return delta == 0 ? (prevTokens, 0) : nil }
@@ -99,7 +112,8 @@ extension MarkdownTokenizer {
                 }
                 let cutEndOld = NSMaxRange(blocks[hi].range) - delta
                 if t.range.location < cutEndOld, NSMaxRange(t.range) > cutEndOld {
-                    while hi < blocks.count - 1, NSMaxRange(blocks[hi].range) - delta < NSMaxRange(t.range) { hi += 1; expanded = true }
+                    while hi < blocks.count - 1,
+                          NSMaxRange(blocks[hi].range) - delta < NSMaxRange(t.range) { hi += 1; expanded = true }
                 }
             }
         }
@@ -108,13 +122,14 @@ extension MarkdownTokenizer {
         let regionEndOld = NSMaxRange(blocks[hi].range) - delta
 
         var result: [MarkdownToken] = []
-        for t in prevTokens where NSMaxRange(t.range) <= regionStart { result.append(t) }   // prefix, unchanged
-        for i in lo...hi {                                                                   // changed window, retokenized
+        for t in prevTokens where NSMaxRange(t.range) <= regionStart { result.append(t) } // prefix, unchanged
+        for i in lo ... hi { // changed window, retokenized
             let off = blocks[i].range.location
             let rel = cachedBlockTokens(kind: blocks[i].kind, sub: ns.substring(with: blocks[i].range))
             result.append(contentsOf: rel.map { $0.shifted(by: off) })
         }
-        for t in prevTokens where t.range.location >= regionEndOld { result.append(t.shifted(by: delta)) }  // suffix, shifted
+        for t in prevTokens
+            where t.range.location >= regionEndOld { result.append(t.shifted(by: delta)) } // suffix, shifted
         return (result, hi - lo + 1)
     }
 
@@ -160,7 +175,7 @@ private extension MarkdownToken {
             kind: kind,
             range: move(range),
             contentRange: move(contentRange),
-            markerRanges: markerRanges.map(move)
+            markerRanges: markerRanges.map(move),
         )
     }
 }

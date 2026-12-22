@@ -7,9 +7,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 import SwiftUI
@@ -20,48 +20,48 @@ public extension Color {
     /// Translucent pastel blue highlight that adapts to light and dark appearances.
     static let blueHighlighter = mdDynamicHighlighter(
         light: (0.24, 0.58, 0.98, 0.24),
-        dark: (0.26, 0.60, 1.00, 0.30)
+        dark: (0.26, 0.60, 1.00, 0.30),
     )
 
     /// Translucent pastel green highlight that adapts to light and dark appearances.
     static let greenHighlighter = mdDynamicHighlighter(
         light: (0.22, 0.78, 0.42, 0.24),
-        dark: (0.24, 0.80, 0.46, 0.28)
+        dark: (0.24, 0.80, 0.46, 0.28),
     )
 
     /// Translucent pastel orange highlight that adapts to light and dark appearances.
     static let orangeHighlighter = mdDynamicHighlighter(
         light: (1.00, 0.58, 0.16, 0.26),
-        dark: (1.00, 0.60, 0.20, 0.30)
+        dark: (1.00, 0.60, 0.20, 0.30),
     )
 
     /// Translucent pastel pink highlight that adapts to light and dark appearances.
     static let pinkHighlighter = mdDynamicHighlighter(
         light: (0.98, 0.36, 0.60, 0.24),
-        dark: (1.00, 0.40, 0.64, 0.30)
+        dark: (1.00, 0.40, 0.64, 0.30),
     )
 
     /// Translucent pastel yellow highlight that adapts to light and dark appearances.
     static let yellowHighlighter = mdDynamicHighlighter(
         light: (1.00, 0.85, 0.22, 0.36),
-        dark: (0.98, 0.80, 0.20, 0.30)
+        dark: (0.98, 0.80, 0.20, 0.30),
     )
 
     private static func mdDynamicHighlighter(
         light: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat),
-        dark: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat)
+        dark: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat),
     ) -> Color {
         #if os(macOS)
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let c = isDark ? dark : light
-            return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
-        })
+            Color(nsColor: NSColor(name: nil) { appearance in
+                let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let c = isDark ? dark : light
+                return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a)
+            })
         #else
-        return Color(uiColor: UIColor { traits in
-            let c = traits.userInterfaceStyle == .dark ? dark : light
-            return UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
-        })
+            Color(uiColor: UIColor { traits in
+                let c = traits.userInterfaceStyle == .dark ? dark : light
+                return UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
+            })
         #endif
     }
 }
@@ -83,7 +83,7 @@ public struct MarkdownHighlightConfig: Equatable, Sendable {
 
     public init(
         cornerRadius: CGFloat = 0,
-        padding: CGFloat = 0
+        padding: CGFloat = 0,
     ) {
         self.cornerRadius = max(0, cornerRadius)
         self.padding = max(0, padding)
@@ -107,12 +107,12 @@ public struct MarkdownAnnotation {
     public let id: AnyHashable?
     public let range: Range<Int>
 
-    public init<Content: View>(
+    public init(
         _ range: Range<Int>,
         id: AnyHashable? = nil,
         highlight: Color,
         alignment: Alignment = .center,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: () -> some View,
     ) {
         self.range = range
         self.id = id
@@ -121,15 +121,15 @@ public struct MarkdownAnnotation {
         self.content = AnyView(content())
     }
 
-    public init<Content: View>(
+    public init(
         _ range: ClosedRange<Int>,
         id: AnyHashable? = nil,
         highlight: Color,
         alignment: Alignment = .center,
-        @ViewBuilder content: () -> Content
+        @ViewBuilder content: () -> some View,
     ) {
         let upper = range.upperBound < Int.max ? range.upperBound + 1 : Int.max
-        self.range = range.lowerBound..<upper
+        self.range = range.lowerBound ..< upper
         self.id = id
         self.highlight = highlight
         self.alignment = alignment
@@ -139,26 +139,26 @@ public struct MarkdownAnnotation {
     public init(
         _ range: Range<Int>,
         id: AnyHashable? = nil,
-        highlight: Color
+        highlight: Color,
     ) {
         self.range = range
         self.id = id
         self.highlight = highlight
-        self.alignment = .center
-        self.content = nil
+        alignment = .center
+        content = nil
     }
 
     public init(
         _ range: ClosedRange<Int>,
         id: AnyHashable? = nil,
-        highlight: Color
+        highlight: Color,
     ) {
         let upper = range.upperBound < Int.max ? range.upperBound + 1 : Int.max
-        self.range = range.lowerBound..<upper
+        self.range = range.lowerBound ..< upper
         self.id = id
         self.highlight = highlight
-        self.alignment = .center
-        self.content = nil
+        alignment = .center
+        content = nil
     }
 
     /// Clamps `[lowerBound, upperBound)` to `[0, documentLength]`, returning `nil` when empty or out of bounds.
@@ -181,29 +181,27 @@ public struct MarkdownAnnotation {
         for viewSize: CGSize,
         in highlightRect: CGRect,
         alignment: Alignment,
-        isRightToLeft: Bool = false
+        isRightToLeft: Bool = false,
     ) -> CGRect {
         let safeWidth = viewSize.width.isFinite ? max(0, viewSize.width) : 0
         let safeHeight = viewSize.height.isFinite ? max(0, viewSize.height) : 0
 
-        let xFraction: CGFloat
-        switch alignment.horizontal {
+        let xFraction: CGFloat = switch alignment.horizontal {
         case .leading, .listRowSeparatorLeading:
-            xFraction = isRightToLeft ? 1 : 0
+            isRightToLeft ? 1 : 0
         case .trailing, .listRowSeparatorTrailing:
-            xFraction = isRightToLeft ? 0 : 1
+            isRightToLeft ? 0 : 1
         default:
-            xFraction = 0.5
+            0.5
         }
 
-        let yFraction: CGFloat
-        switch alignment.vertical {
+        let yFraction: CGFloat = switch alignment.vertical {
         case .top, .firstTextBaseline:
-            yFraction = 0
+            0
         case .bottom, .lastTextBaseline:
-            yFraction = 1
+            1
         default:
-            yFraction = 0.5
+            0.5
         }
 
         let x = highlightRect.minX + (highlightRect.width - safeWidth) * xFraction
@@ -219,11 +217,11 @@ public typealias Annotation = MarkdownAnnotation
 @resultBuilder
 public struct MarkdownAnnotationsBuilder {
     public static func buildArray(_ components: [[MarkdownAnnotation]]) -> [MarkdownAnnotation] {
-        components.flatMap { $0 }
+        components.flatMap(\.self)
     }
 
     public static func buildBlock(_ components: [MarkdownAnnotation]...) -> [MarkdownAnnotation] {
-        components.flatMap { $0 }
+        components.flatMap(\.self)
     }
 
     public static func buildEither(first component: [MarkdownAnnotation]) -> [MarkdownAnnotation] {

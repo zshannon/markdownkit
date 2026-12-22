@@ -10,9 +10,9 @@
 import SwiftUI
 
 #if os(macOS)
-typealias PlatformViewController = NSViewController
+    typealias PlatformViewController = NSViewController
 #else
-typealias PlatformViewController = UIViewController
+    typealias PlatformViewController = UIViewController
 #endif
 
 /// A ``TypedComponentHost`` whose props and view only its registration knows.
@@ -69,14 +69,14 @@ final class TypedComponentHost<Props: MarkdownComponent, Content: View>: HostedC
         actions: MarkdownComponentActions,
         directive: MarkdownDirective,
         isEditable: Bool,
-        render: @escaping Render
+        render: @escaping Render,
     ) throws {
         let input = try Input(directive, isEditable: isEditable)
         self.actions = actions
         self.input = input
         self.render = render
         controller = makeOverlayHostingController(
-            rootView: SizedComponent(content: render(input, actions), isInline: input.form == .text)
+            rootView: SizedComponent(content: render(input, actions), isInline: input.form == .text),
         )
         controller.rootView.onSizeChange = { [weak self] in self?.resized(to: $0) }
     }
@@ -98,7 +98,7 @@ final class TypedComponentHost<Props: MarkdownComponent, Content: View>: HostedC
 
     /// Leaves the view alone unless the directive now says something else.
     func update(_ directive: MarkdownDirective, isEditable: Bool) throws {
-        show(try Input(directive, isEditable: isEditable))
+        try show(Input(directive, isEditable: isEditable))
     }
 
     func update(isEditable: Bool) {

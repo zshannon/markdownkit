@@ -49,7 +49,7 @@ func syncEditorController(
     explicit: MarkdownEditorController?,
     fallback: inout MarkdownEditorController?,
     textView: PlatformEditorTextView,
-    toolbarConfiguration: MarkdownToolbarConfiguration?
+    toolbarConfiguration: MarkdownToolbarConfiguration?,
 ) -> MarkdownEditorController? {
     let needsFallback = toolbarConfiguration != nil
     let previousController = textView.editorController
@@ -73,7 +73,7 @@ func syncEditorController(
     resolved?.setToolbarConfiguration(toolbarConfiguration, deferUpdates: deferUpdates)
     resolved?.updateAnnotations(
         annotations.map { MarkdownActiveAnnotation(highlight: $0.highlight, id: $0.id, range: $0.range) },
-        deferUpdates: deferUpdates
+        deferUpdates: deferUpdates,
     )
     return resolved
 }
@@ -82,13 +82,13 @@ func syncEditorController(
 
 struct MarkdownToolbarHostView: View {
     #if os(iOS) || os(visionOS)
-    fileprivate static let stripHeight: CGFloat = 44
+        fileprivate static let stripHeight: CGFloat = 44
     #else
-    fileprivate static let stripHeight: CGFloat = 28
+        fileprivate static let stripHeight: CGFloat = 28
     #endif
 
     let controller: MarkdownEditorController
-    var onMeasuredHeightChange: (@MainActor (CGFloat) -> Void)? = nil
+    var onMeasuredHeightChange: (@MainActor (CGFloat) -> Void)?
 
     var body: some View {
         let _ = controller.toolbarPresenceRevision
@@ -106,14 +106,14 @@ struct MarkdownToolbarHostView: View {
                             controller: controller,
                             pinned: pinned,
                             scrollable: scrollable,
-                            style: style
+                            style: style,
                         )
                     } else {
                         MarkdownToolbarStyledRenderer(
                             controller: controller,
                             pinned: pinned,
                             scrollable: scrollable,
-                            style: DefaultMarkdownToolbarStyle()
+                            style: DefaultMarkdownToolbarStyle(),
                         )
                     }
                 }
@@ -163,22 +163,21 @@ struct MarkdownToolbarHostView: View {
         }
 
         return items.map { item in
-            let baseID: AnyHashable
-            switch item.kind {
+            let baseID: AnyHashable = switch item.kind {
             case let .badge(text):
-                baseID = "badge:\(text)"
+                "badge:\(text)"
             case let .button(spec):
-                baseID = spec.id ?? AnyHashable("button:\(spec.title)")
+                spec.id ?? AnyHashable("button:\(spec.title)")
             case .defaultFormatting:
-                baseID = "defaultFormatting"
+                "defaultFormatting"
             case .divider:
-                baseID = "divider"
+                "divider"
             case let .format(format):
-                baseID = "format:\(format)"
+                "format:\(format)"
             case .pinned:
-                baseID = "pinned"
+                "pinned"
             case .spacer:
-                baseID = "spacer"
+                "spacer"
             }
             return KeyedItem(id: unique(baseID), item: item)
         }
@@ -187,7 +186,7 @@ struct MarkdownToolbarHostView: View {
     @MainActor
     static func partition(
         _ items: [MarkdownToolbarItem],
-        controller: MarkdownEditorController
+        controller: MarkdownEditorController,
     ) -> (pinned: [MarkdownToolbarItem], scrollable: [MarkdownToolbarItem]) {
         var pinned: [MarkdownToolbarItem] = []
         var scrollable: [MarkdownToolbarItem] = []
@@ -195,7 +194,7 @@ struct MarkdownToolbarHostView: View {
         func appendExpanded(
             _ item: MarkdownToolbarItem,
             disabled: Bool,
-            toPinned: Bool
+            toPinned: Bool,
         ) {
             let isDisabled = disabled || item.isDisabled
             switch item.kind {
@@ -233,17 +232,17 @@ private func openStyledToolbar(
     controller: MarkdownEditorController,
     pinned: [MarkdownToolbarHostView.KeyedItem],
     scrollable: [MarkdownToolbarHostView.KeyedItem],
-    style: any MarkdownToolbarStyle
+    style: any MarkdownToolbarStyle,
 ) -> AnyView {
     @MainActor
-    func open<S: MarkdownToolbarStyle>(_ style: S) -> AnyView {
+    func open(_ style: some MarkdownToolbarStyle) -> AnyView {
         AnyView(
             MarkdownToolbarStyledRenderer(
                 controller: controller,
                 pinned: pinned,
                 scrollable: scrollable,
-                style: style
-            )
+                style: style,
+            ),
         )
     }
     return open(style)
@@ -265,7 +264,7 @@ private struct MarkdownToolbarStyledRenderer<Style: MarkdownToolbarStyle>: View 
                 ScrollableStrip(controller: controller, items: scrollable, style: style)
             }
 
-            if !scrollable.isEmpty && !pinned.isEmpty {
+            if !scrollable.isEmpty, !pinned.isEmpty {
                 style.makeDivider()
                     .padding(.horizontal, 2)
             }
@@ -276,7 +275,7 @@ private struct MarkdownToolbarStyledRenderer<Style: MarkdownToolbarStyle>: View 
                         Self.ItemContent(
                             controller: controller,
                             item: entry.item,
-                            style: style
+                            style: style,
                         )
                     }
                 }
@@ -310,7 +309,7 @@ private struct MarkdownToolbarStyledRenderer<Style: MarkdownToolbarStyle>: View 
     private static func ItemContent(
         controller: MarkdownEditorController,
         item: MarkdownToolbarItem,
-        style: Style
+        style: Style,
     ) -> some View {
         switch item.kind {
         case let .badge(address):
@@ -327,12 +326,12 @@ private struct MarkdownToolbarStyledRenderer<Style: MarkdownToolbarStyle>: View 
                 isDisabled: item.isDisabled,
                 isTextOnly: spec.isTextOnly,
                 label: MarkdownToolbarItemLabel(ButtonLabel(spec)),
-                title: spec.title
+                title: spec.title,
             )
             ToolbarItemButton(
                 action: spec.action,
                 configuration: configuration,
-                style: style
+                style: style,
             )
         case .defaultFormatting, .pinned:
             EmptyView()
@@ -343,7 +342,7 @@ private struct MarkdownToolbarStyledRenderer<Style: MarkdownToolbarStyle>: View 
                 controller: controller,
                 format: format,
                 isDisabled: item.isDisabled,
-                style: style
+                style: style,
             )
         case let .spacer(minLength):
             Spacer(minLength: minLength)
@@ -377,7 +376,7 @@ private struct MarkdownToolbarStyledRenderer<Style: MarkdownToolbarStyle>: View 
                     MarkdownToolbarStyledRenderer.ItemContent(
                         controller: controller,
                         item: entry.item,
-                        style: style
+                        style: style,
                     )
                 }
             }
@@ -402,7 +401,7 @@ private struct ToolbarItemButton<Style: MarkdownToolbarStyle>: View {
         .accessibilityLabel(localizedTitle)
         .accessibilityAddTraits(configuration.isActive ? .isSelected : [])
         #if os(macOS)
-        .help(localizedTitle)
+            .help(localizedTitle)
         #endif
     }
 }
@@ -424,12 +423,12 @@ private struct FormatButtonLeaf<Style: MarkdownToolbarStyle>: View {
             isDisabled: isEffectivelyDisabled,
             isTextOnly: format.systemImage == nil,
             label: MarkdownToolbarItemLabel(LabelContent),
-            title: format.title
+            title: format.title,
         )
         ToolbarItemButton(
             action: { format.trigger(in: context) },
             configuration: configuration,
-            style: style
+            style: style,
         )
     }
 

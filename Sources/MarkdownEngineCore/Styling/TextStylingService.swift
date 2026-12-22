@@ -8,22 +8,22 @@
 // Applies base text styling and refreshes only changed sections so editing
 // stays smooth while Markdown formatting updates.
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
-struct TextStylingService {
+enum TextStylingService {
     static func makeBaseTypingAttributes(
         font: PlatformFont,
         paragraphStyle: NSParagraphStyle,
-        theme: MarkdownEditorTheme = .default
+        theme: MarkdownEditorTheme = .default,
     ) -> [NSAttributedString.Key: Any] {
         [
             .font: font,
             .foregroundColor: theme.bodyText,
-            .paragraphStyle: paragraphStyle
+            .paragraphStyle: paragraphStyle,
         ]
     }
 
@@ -31,7 +31,7 @@ struct TextStylingService {
         fontName: String,
         fontSize: CGFloat,
         layoutBridge: LayoutBridge? = nil,
-        configuration: MarkdownEditorConfiguration = .default
+        configuration: MarkdownEditorConfiguration = .default,
     ) -> (font: PlatformFont, style: NSMutableParagraphStyle) {
         let baseFont = configuration.renderingMode == .source
             ? configuration.source.font(size: fontSize)
@@ -46,7 +46,7 @@ struct TextStylingService {
         paragraph.lineBreakMode = .byWordWrapping
         // 24 explicit tab stops at indentPerLevel intervals, then natural wrap.
         let perLevel = configuration.lists.indentPerLevel
-        paragraph.tabStops = (1...24).map { NSTextTab(textAlignment: .left, location: CGFloat($0) * perLevel) }
+        paragraph.tabStops = (1 ... 24).map { NSTextTab(textAlignment: .left, location: CGFloat($0) * perLevel) }
         paragraph.defaultTabInterval = 0
         return (baseFont, paragraph)
     }
@@ -61,14 +61,14 @@ struct TextStylingService {
         activeTokenIndices: Set<Int>,
         precomputedTokens: [MarkdownToken]? = nil,
         components: [Int: StyledComponent] = [:],
-        configuration: MarkdownEditorConfiguration = .default
+        configuration: MarkdownEditorConfiguration = .default,
     ) {
         let paragraphs = normalize(paragraphCandidates)
 
         textView.typingAttributes = makeBaseTypingAttributes(
             font: baseFont,
             paragraphStyle: paragraphStyle,
-            theme: configuration.theme
+            theme: configuration.theme,
         )
 
         guard !paragraphs.isEmpty else {
@@ -86,10 +86,10 @@ struct TextStylingService {
             precomputedTokens: precomputedTokens,
             scopedRanges: paragraphs,
             components: components,
-            configuration: configuration
+            configuration: configuration,
         )
 
-        let spellingDisabledRanges = styledRanges.compactMap { (range, attrs) -> NSRange? in
+        let spellingDisabledRanges = styledRanges.compactMap { range, attrs -> NSRange? in
             attrs[.spellingState] as? Int == 0 ? range : nil
         }
 
@@ -108,9 +108,9 @@ struct TextStylingService {
             baseAttributes: [
                 .font: baseFont,
                 .foregroundColor: configuration.theme.bodyText,
-                .paragraphStyle: paragraphStyle
+                .paragraphStyle: paragraphStyle,
             ],
-            to: textView.mdTextStorage
+            to: textView.mdTextStorage,
         )
         textView.mdTextStorage?.endEditing()
         // No ensureLayout here:
@@ -128,12 +128,13 @@ struct TextStylingService {
         paragraphs: [NSRange],
         baseAttributes: [NSAttributedString.Key: Any],
         to storage: NSMutableAttributedString?,
-        minimumParagraphsForIndex: Int = 32
+        minimumParagraphsForIndex: Int = 32,
     ) {
         // A document-wide restyle can arrive as one paragraph. Flatten only its
         // intersections so partial paragraphs keep the same clipping and key order.
         if paragraphs.count == 1, let paragraph = paragraphs.first,
-           paragraph.length > 2000 || styledRanges.count > 64 {
+           paragraph.length > 2000 || styledRanges.count > 64
+        {
             var base = baseAttributes
             base.removeValue(forKey: .link)
             storage?.setAttributes(base, range: paragraph)
@@ -177,7 +178,7 @@ struct TextStylingService {
         let indices: [Int]
 
         func members(for paragraph: Int) -> ArraySlice<Int> {
-            indices[offsets[paragraph]..<offsets[paragraph + 1]]
+            indices[offsets[paragraph] ..< offsets[paragraph + 1]]
         }
     }
 
@@ -232,7 +233,7 @@ struct TextStylingService {
             // is what keeps the sweep linear. A range starting past this paragraph's end
             // is only skipped: a later, longer paragraph can still contain it.
             var kept = 0
-            for slot in 0..<active.count {
+            for slot in 0 ..< active.count {
                 let rangeIndex = active[slot]
                 guard ends[rangeIndex] > paragraphStart else { continue }
                 active[kept] = rangeIndex
@@ -245,7 +246,7 @@ struct TextStylingService {
         }
 
         for pair in pairs { offsets[pair.paragraph + 1] += 1 }
-        for index in 1...paragraphs.count { offsets[index] += offsets[index - 1] }
+        for index in 1 ... paragraphs.count { offsets[index] += offsets[index - 1] }
         var indices = [Int](repeating: 0, count: pairs.count)
         var fill = offsets
         for pair in pairs {
@@ -254,8 +255,9 @@ struct TextStylingService {
         }
         // The sweep collects by start; the apply loop needs the original emission order.
         for paragraphIndex in paragraphs.indices
-        where offsets[paragraphIndex + 1] - offsets[paragraphIndex] > 1 {
-            indices[offsets[paragraphIndex]..<offsets[paragraphIndex + 1]].sort()
+            where offsets[paragraphIndex + 1] - offsets[paragraphIndex] > 1
+        {
+            indices[offsets[paragraphIndex] ..< offsets[paragraphIndex + 1]].sort()
         }
         return OverlapIndex(offsets: offsets, indices: indices)
     }
@@ -275,7 +277,8 @@ struct TextStylingService {
     static func textRange(from range: NSRange, in contentStorage: NSTextContentStorage) -> NSTextRange? {
         let docStart = contentStorage.documentRange.location
         guard let start = contentStorage.location(docStart, offsetBy: range.location),
-              let end = contentStorage.location(start, offsetBy: range.length) else {
+              let end = contentStorage.location(start, offsetBy: range.length)
+        else {
             return nil
         }
         return NSTextRange(location: start, end: end)

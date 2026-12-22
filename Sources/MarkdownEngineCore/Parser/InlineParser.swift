@@ -47,9 +47,11 @@ indirect enum InlineNode: Equatable {
     case code(range: NSRange, content: NSRange)
     /// `*`/`_` emphasis. `markers` is `[openMarker, closeMarker]`.
     case emphasis(EmphasisKind, range: NSRange, markers: [NSRange], children: [InlineNode])
-    /// `[text](url)`. `markers` is `[ "[", "]", "(", ")" ]`, plus the `{…}` attribute block when present; text is recursively parsed.
+    /// `[text](url)`. `markers` is `[ "[", "]", "(", ")" ]`, plus the `{…}` attribute block when present; text is
+    /// recursively parsed.
     case link(range: NSRange, textRange: NSRange, url: NSRange, markers: [NSRange], children: [InlineNode])
-    /// `![alt](url)`. `markers` is `[ "![", "]", "(", ")" ]`, plus the `{…}` attribute block when present. Alt is opaque.
+    /// `![alt](url)`. `markers` is `[ "![", "]", "(", ")" ]`, plus the `{…}` attribute block when present. Alt is
+    /// opaque.
     case image(range: NSRange, alt: NSRange, url: NSRange, markers: [NSRange])
     /// `~~text~~`. `markers` is `[openMarker, closeMarker]`; content recursively parsed.
     case strikethrough(range: NSRange, markers: [NSRange], children: [InlineNode])
@@ -64,7 +66,6 @@ indirect enum InlineNode: Equatable {
 }
 
 enum InlineParser {
-
     private static let backtick: unichar = 0x60
     private static let colon: unichar = 0x3A
     private static let asterisk: unichar = 0x2A
@@ -116,11 +117,11 @@ enum InlineParser {
 
         var fullRange: NSRange {
             switch self {
-            case .code(let r, _), .emphasis(_, let r, _, _), .link(let r, _, _, _),
-                 .image(let r, _, _, _),
-                 .strikethrough(let r, _, _), .mark(let r, _, _), .inlineLatex(let r, _, _), .escape(let r, _, _),
-                 .textDirective(_, let r):
-                return r
+            case let .code(r, _), let .emphasis(_, r, _, _), let .link(r, _, _, _),
+                 let .image(r, _, _, _),
+                 let .strikethrough(r, _, _), let .mark(r, _, _), let .inlineLatex(r, _, _), let .escape(r, _, _),
+                 let .textDirective(_, r):
+                r
             }
         }
     }
@@ -216,7 +217,7 @@ enum InlineParser {
               ns.character(at: raw.location) == space,
               ns.character(at: NSMaxRange(raw) - 1) == space else { return raw }
         var allSpaces = true
-        for k in raw.location..<NSMaxRange(raw) where ns.character(at: k) != space {
+        for k in raw.location ..< NSMaxRange(raw) where ns.character(at: k) != space {
             allSpaces = false; break
         }
         guard !allSpaces else { return raw }
@@ -234,9 +235,9 @@ enum InlineParser {
                 spans.append(.escape(
                     range: NSRange(location: i, length: 2),
                     character: NSRange(location: i + 1, length: 1),
-                    marker: NSRange(location: i, length: 1)
+                    marker: NSRange(location: i, length: 1),
                 ))
-                i += 2   // the escaped char can't itself start a new escape (even/odd `\\`)
+                i += 2 // the escaped char can't itself start a new escape (even/odd `\\`)
             } else {
                 i += 1
             }
@@ -257,7 +258,8 @@ enum InlineParser {
         while i < len {
             if claimed.contains(i) { i += 1; continue }
             if let span = matchClaimedSpan(ns, len, at: i),
-               !hasDisallowedClaimedOverlap(span) {
+               !hasDisallowedClaimedOverlap(span)
+            {
                 spans.append(span)
                 i = NSMaxRange(span.fullRange)
             } else {
@@ -300,7 +302,7 @@ enum InlineParser {
                 NSRange(location: closeBracket, length: 1),
                 NSRange(location: closeBracket + 1, length: 1),
                 NSRange(location: closeParen, length: 1),
-            ] + (attributes.map { [$0] } ?? [])
+            ] + (attributes.map { [$0] } ?? []),
         )
     }
 
@@ -323,14 +325,15 @@ enum InlineParser {
                 NSRange(location: closeBracket, length: 1),
                 NSRange(location: closeBracket + 1, length: 1),
                 NSRange(location: closeParen, length: 1),
-            ] + (attributes.map { [$0] } ?? [])
+            ] + (attributes.map { [$0] } ?? []),
         )
     }
 
     /// A valid `{…}` attribute block starting right after `closeParen`, on the same line.
     private static func attributeBlock(_ ns: NSString, _ len: Int, after closeParen: Int) -> NSRange? {
         let open = closeParen + 1
-        guard peek(ns, open, len) == lbrace, let close = findChar(ns, len, from: open + 1, char: rbrace) else { return nil }
+        guard peek(ns, open, len) == lbrace,
+              let close = findChar(ns, len, from: open + 1, char: rbrace) else { return nil }
         let range = NSRange(location: open, length: close + 1 - open)
         return MarkdownAttributes(source: ns.substring(with: range)) != nil ? range : nil
     }
@@ -344,12 +347,11 @@ enum InlineParser {
             let ch = ns.character(at: k)
             if ch == newline { return nil }
             if ch == tilde {
-                guard peek(ns, k + 1, len) == tilde else { return nil }
-                guard k > contentStart, peek(ns, k + 2, len) != tilde else { return nil }
+                guard peek(ns, k + 1, len) == tilde, k > contentStart, peek(ns, k + 2, len) != tilde else { return nil }
                 return .strikethrough(
                     range: NSRange(location: i, length: (k + 2) - i),
                     contentRange: NSRange(location: contentStart, length: k - contentStart),
-                    markers: [NSRange(location: i, length: 2), NSRange(location: k, length: 2)]
+                    markers: [NSRange(location: i, length: 2), NSRange(location: k, length: 2)],
                 )
             }
             k += 1
@@ -361,7 +363,8 @@ enum InlineParser {
     private static func matchMark(_ ns: NSString, _ len: Int, start i: Int) -> Span? {
         if i > 0, ns.character(at: i - 1) == equals { return nil }
         let contentStart = i + 2
-        guard contentStart < len, peek(ns, contentStart, len) != equals, !isSpace(ns.character(at: contentStart)) else { return nil }
+        guard contentStart < len, peek(ns, contentStart, len) != equals,
+              !isSpace(ns.character(at: contentStart)) else { return nil }
         var k = contentStart
         while k < len {
             let ch = ns.character(at: k)
@@ -372,7 +375,7 @@ enum InlineParser {
                 return .mark(
                     range: NSRange(location: i, length: (k + 2) - i),
                     contentRange: NSRange(location: contentStart, length: k - contentStart),
-                    markers: [NSRange(location: i, length: 2), NSRange(location: k, length: 2)]
+                    markers: [NSRange(location: i, length: 2), NSRange(location: k, length: 2)],
                 )
             }
             k += 1
@@ -397,7 +400,7 @@ enum InlineParser {
                 return .inlineLatex(
                     range: NSRange(location: i, length: (k + 1) - i),
                     content: content,
-                    markers: [NSRange(location: i, length: 1), NSRange(location: k, length: 1)]
+                    markers: [NSRange(location: i, length: 1), NSRange(location: k, length: 1)],
                 )
             }
             k += 1
@@ -450,17 +453,17 @@ enum InlineParser {
         let n = u.count
         func digit(_ x: Int) -> Bool { x >= 0 && x < n && u[x] >= 0x30 && u[x] <= 0x39 }
         var i = 0
-        if i < n, u[i] == 0x2B || u[i] == 0x2D { i += 1 }   // + / -
+        if i < n, u[i] == 0x2B || u[i] == 0x2D { i += 1 } // + / -
         guard digit(i) else { return false }
         var sawDigit = false
         while i < n {
             if digit(i) { sawDigit = true; i += 1 }
             else if u[i] == 0x2C, digit(i + 1), digit(i + 2), digit(i + 3), !digit(i + 4) {
-                i += 4   // a strict `,DDD` thousands group
+                i += 4 // a strict `,DDD` thousands group
             } else { break }
         }
         guard sawDigit else { return false }
-        if i < n, u[i] == 0x2E {            // optional `.DDD+`
+        if i < n, u[i] == 0x2E { // optional `.DDD+`
             i += 1
             guard digit(i) else { return false }
             while digit(i) { i += 1 }
@@ -506,7 +509,7 @@ enum InlineParser {
             if runs[idx].canClose {
                 closeAgainstStack(closerIdx: idx, runs: &runs, stack: &stack, spans: &spans)
             }
-            if runs[idx].canOpen && runs[idx].remaining > 0 {
+            if runs[idx].canOpen, runs[idx].remaining > 0 {
                 stack.append(idx)
             }
         }
@@ -543,7 +546,7 @@ enum InlineParser {
             }
             runs.append(DelimRun(
                 char: c, originalLength: j - i, leftEdge: i, rightEdge: j,
-                canOpen: canOpen, canClose: canClose, lineIdx: lineIdx
+                canOpen: canOpen, canClose: canClose, lineIdx: lineIdx,
             ))
             i = j
         }
@@ -551,7 +554,7 @@ enum InlineParser {
     }
 
     private static func closeAgainstStack(
-        closerIdx: Int, runs: inout [DelimRun], stack: inout [Int], spans: inout [Span]
+        closerIdx: Int, runs: inout [DelimRun], stack: inout [Int], spans: inout [Span],
     ) {
         var sp = stack.count - 1
         while sp >= 0, runs[closerIdx].remaining > 0 {
@@ -568,7 +571,7 @@ enum InlineParser {
             if openerBoth || closerBoth {
                 let sum = runs[openerIdx].originalLength + runs[closerIdx].originalLength
                 let bothMod3 = runs[openerIdx].originalLength % 3 == 0 && runs[closerIdx].originalLength % 3 == 0
-                if sum % 3 == 0 && !bothMod3 { sp -= 1; continue }
+                if sum % 3 == 0, !bothMod3 { sp -= 1; continue }
             }
 
             let matchLen = avail >= 3 ? 3 : (avail >= 2 ? 2 : 1)
@@ -580,7 +583,7 @@ enum InlineParser {
                 kind: kind,
                 range: NSRange(location: openerMarkerStart, length: (closerMarkerStart + matchLen) - openerMarkerStart),
                 open: NSRange(location: openerMarkerStart, length: matchLen),
-                close: NSRange(location: closerMarkerStart, length: matchLen)
+                close: NSRange(location: closerMarkerStart, length: matchLen),
             ))
 
             runs[openerIdx].rightEdge -= matchLen
@@ -611,7 +614,7 @@ enum InlineParser {
     /// Consumes spans from `cursor` for as long as they fall inside `region`,
     /// leaving `cursor` on the first span that doesn't.
     private static func buildTree(
-        region: NSRange, ordered: [Span], cursor: inout Int, ns: NSString
+        region: NSRange, ordered: [Span], cursor: inout Int, ns: NSString,
     ) -> [InlineNode] {
         var result: [InlineNode] = []
         var textStart = region.location
@@ -626,29 +629,29 @@ enum InlineParser {
                 result.append(.text(NSRange(location: textStart, length: fr.location - textStart)))
             }
             switch span {
-            case .code(let range, let content):
+            case let .code(range, content):
                 result.append(.code(range: range, content: content))
-            case .emphasis(let kind, let range, let open, let close):
+            case let .emphasis(kind, range, open, close):
                 let content = NSRange(location: NSMaxRange(open), length: close.location - NSMaxRange(open))
                 result.append(.emphasis(kind, range: range, markers: [open, close],
                                         children: buildTree(region: content, ordered: ordered,
                                                             cursor: &cursor, ns: ns)))
-            case .link(let range, let textRange, let url, let markers):
+            case let .link(range, textRange, url, markers):
                 result.append(.link(range: range, textRange: textRange, url: url, markers: markers,
-                                     children: reparse(textRange, ns: ns)))
-            case .image(let range, let alt, let url, let markers):
+                                    children: reparse(textRange, ns: ns)))
+            case let .image(range, alt, url, markers):
                 result.append(.image(range: range, alt: alt, url: url, markers: markers))
-            case .strikethrough(let range, let contentRange, let markers):
+            case let .strikethrough(range, contentRange, markers):
                 result.append(.strikethrough(range: range, markers: markers,
                                              children: reparse(contentRange, ns: ns)))
-            case .mark(let range, let contentRange, let markers):
+            case let .mark(range, contentRange, markers):
                 result.append(.mark(range: range, markers: markers,
                                     children: reparse(contentRange, ns: ns)))
-            case .inlineLatex(let range, let content, let markers):
+            case let .inlineLatex(range, content, markers):
                 result.append(.inlineLatex(range: range, content: content, markers: markers))
-            case .escape(let range, let character, let marker):
+            case let .escape(range, character, marker):
                 result.append(.escape(range: range, character: character, marker: marker))
-            case .textDirective(let head, let range):
+            case let .textDirective(head, range):
                 result.append(.textDirective(head: head, range: range))
             }
             // Every span but emphasis is opaque, so nothing should remain
@@ -677,16 +680,31 @@ enum InlineParser {
     private static func offset(_ node: InlineNode, by d: Int) -> InlineNode {
         func s(_ r: NSRange) -> NSRange { NSRange(location: r.location + d, length: r.length) }
         switch node {
-        case .text(let r): return .text(s(r))
-        case .code(let r, let c): return .code(range: s(r), content: s(c))
-        case .emphasis(let k, let r, let m, let ch): return .emphasis(k, range: s(r), markers: m.map(s), children: offsetNodes(ch, by: d))
-        case .link(let r, let tr, let u, let m, let ch): return .link(range: s(r), textRange: s(tr), url: s(u), markers: m.map(s), children: offsetNodes(ch, by: d))
-        case .image(let r, let a, let u, let m): return .image(range: s(r), alt: s(a), url: s(u), markers: m.map(s))
-        case .strikethrough(let r, let m, let ch): return .strikethrough(range: s(r), markers: m.map(s), children: offsetNodes(ch, by: d))
-        case .mark(let r, let m, let ch): return .mark(range: s(r), markers: m.map(s), children: offsetNodes(ch, by: d))
-        case .inlineLatex(let r, let c, let m): return .inlineLatex(range: s(r), content: s(c), markers: m.map(s))
-        case .escape(let r, let c, let m): return .escape(range: s(r), character: s(c), marker: s(m))
-        case .textDirective(let h, let r): return .textDirective(head: h.shifted(by: d), range: s(r))
+        case let .text(r): return .text(s(r))
+        case let .code(r, c): return .code(range: s(r), content: s(c))
+        case let .emphasis(k, r, m, ch): return .emphasis(
+                k,
+                range: s(r),
+                markers: m.map(s),
+                children: offsetNodes(ch, by: d),
+            )
+        case let .link(r, tr, u, m, ch): return .link(
+                range: s(r),
+                textRange: s(tr),
+                url: s(u),
+                markers: m.map(s),
+                children: offsetNodes(ch, by: d),
+            )
+        case let .image(r, a, u, m): return .image(range: s(r), alt: s(a), url: s(u), markers: m.map(s))
+        case let .strikethrough(r, m, ch): return .strikethrough(
+                range: s(r),
+                markers: m.map(s),
+                children: offsetNodes(ch, by: d),
+            )
+        case let .mark(r, m, ch): return .mark(range: s(r), markers: m.map(s), children: offsetNodes(ch, by: d))
+        case let .inlineLatex(r, c, m): return .inlineLatex(range: s(r), content: s(c), markers: m.map(s))
+        case let .escape(r, c, m): return .escape(range: s(r), character: s(c), marker: s(m))
+        case let .textDirective(h, r): return .textDirective(head: h.shifted(by: d), range: s(r))
         }
     }
 

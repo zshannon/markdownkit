@@ -8,14 +8,13 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 extension MarkdownStyler {
-
     // MARK: Markdown Image Links ![alt](url)
 
     /// Style `![alt](source){attrs}` by asking the embedder-supplied
@@ -59,7 +58,7 @@ extension MarkdownStyler {
             let maxWidth: CGFloat = {
                 if let tc = ctx.layoutBridge?.firstTextContainer {
                     let w = tc.size.width - tc.lineFragmentPadding * 2
-                    if w > 0 && w < imageConfig.unreasonableMaxWidth { return w }
+                    if w > 0, w < imageConfig.unreasonableMaxWidth { return w }
                 }
                 return imageConfig.fallbackMaxWidth
             }()
@@ -69,7 +68,7 @@ extension MarkdownStyler {
                 attributes: attributes,
                 widthHint: ImageStyle.widthHint(alt: ctx.nsText.substring(with: token.contentRange)),
                 maxWidth: maxWidth,
-                lineHeight: lineHeight
+                lineHeight: lineHeight,
             )
 
             if attributes.size == .icon {
@@ -103,7 +102,7 @@ extension MarkdownStyler {
                     alignment: .left,
                     mode: .visibleSource(imageGap: imageConfig.imageGap),
                     ctx: ctx,
-                    attrs: &attrs
+                    attrs: &attrs,
                 )
             } else {
                 rendered = appendRenderedStandaloneBlock(
@@ -117,7 +116,7 @@ extension MarkdownStyler {
                     leadingIndent: leadingIndent,
                     mode: .collapsedSource(markerTexts: ["![", "]", "(", ")"]),
                     ctx: ctx,
-                    attrs: &attrs
+                    attrs: &attrs,
                 )
                 if rendered {
                     // The standalone helper hides the alt text + the
@@ -127,7 +126,7 @@ extension MarkdownStyler {
                     attrs.append((urlRange, [
                         .foregroundColor: PlatformColor.clear,
                         .font: ctx.latexMarkerFont,
-                        .kern: -HeadingHelpers.textWidth(urlText, font: ctx.latexMarkerFont)
+                        .kern: -HeadingHelpers.textWidth(urlText, font: ctx.latexMarkerFont),
                     ]))
                 }
             }
@@ -143,25 +142,29 @@ extension MarkdownStyler {
     /// rest of the source collapses.
     private static func appendInlineImage(
         _ image: PlatformImage, size: CGSize, for token: MarkdownToken,
-        ctx: StylingContext, attrs: inout [StyledRange]
+        ctx: StylingContext, attrs: inout [StyledRange],
     ) {
         let anchor = NSRange(location: token.range.location, length: 1)
         let anchorText = ctx.nsText.substring(with: anchor)
         attrs.append((anchor, [
             .latexImage: image,
             // Positive y = how far the image reaches below the baseline.
-            .latexBounds: NSValue(mdRect: CGRect(x: 0, y: -ctx.baseFont.descender, width: size.width, height: size.height)),
+            .latexBounds: NSValue(mdRect: CGRect(
+                x: 0,
+                y: -ctx.baseFont.descender,
+                width: size.width,
+                height: size.height,
+            )),
             .foregroundColor: PlatformColor.clear,
             .font: ctx.latexMarkerFont,
-            .kern: size.width - HeadingHelpers.textWidth(anchorText, font: ctx.latexMarkerFont)
+            .kern: size.width - HeadingHelpers.textWidth(anchorText, font: ctx.latexMarkerFont),
         ]))
         let rest = NSRange(location: anchor.location + 1, length: token.range.length - 1)
         guard rest.length > 0 else { return }
         attrs.append((rest, [
             .foregroundColor: PlatformColor.clear,
             .font: ctx.latexMarkerFont,
-            .kern: -ctx.latexMarkerFont.pointSize
+            .kern: -ctx.latexMarkerFont.pointSize,
         ]))
     }
-
 }

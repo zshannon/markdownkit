@@ -26,7 +26,7 @@ struct CodeBlockDeliveryStage: Equatable, Sendable {
         holdsUpdates: Bool,
         isDue: Bool,
         isUpdating: Bool,
-        widthChanged: Bool
+        widthChanged: Bool,
     ) -> (Self, CodeBlockDelivery?) {
         var next = self
         if widthChanged {

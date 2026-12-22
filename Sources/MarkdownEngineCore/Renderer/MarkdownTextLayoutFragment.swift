@@ -9,9 +9,9 @@
 //  via NSTextLayoutFragment instead of NSLayoutManager glyph overrides.
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 
 // MARK: - Custom attribute keys for rendering overlays
@@ -39,7 +39,6 @@ extension NSAttributedString.Key {
 }
 
 final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
-
     /// Horizontal space (points) each blockquote nesting level occupies —
     /// shared so the styler's text indent and the painted bars line up.
     static let blockquoteIndentPerLevel: CGFloat = 18
@@ -50,7 +49,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     // MARK: - FB15131180
 
-    /// Maps to TextKit-2's private `extraLineFragmentAttributes` selector so we can pin the trailing extra-line metrics to body font; otherwise a trailing heading paragraph inflates `usageBoundsForTextContainer` by ~30pt when the caret enters it. Pattern from STTextView.
+    /// Maps to TextKit-2's private `extraLineFragmentAttributes` selector so we can pin the trailing extra-line metrics
+    /// to body font; otherwise a trailing heading paragraph inflates `usageBoundsForTextContainer` by ~30pt when the
+    /// caret enters it. Pattern from STTextView.
     @objc(extraLineFragmentAttributes)
     dynamic var stExtraLineFragmentAttributes: NSDictionary?
 
@@ -128,7 +129,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     /// Returns the drawing position for a character at `docIndex` (document-level NSRange location).
     /// `point` is the draw origin passed to `draw(at:in:)`.
-    private func drawPosition(forDocumentCharAt docIndex: Int, point: CGPoint) -> (x: CGFloat, baselineY: CGFloat, lineHeight: CGFloat)? {
+    private func drawPosition(forDocumentCharAt docIndex: Int,
+                              point: CGPoint) -> (x: CGFloat, baselineY: CGFloat, lineHeight: CGFloat)?
+    {
         guard let fragRange = fragmentNSRange else { return nil }
         let localIndex = docIndex - fragRange.location
         guard localIndex >= 0 else { return nil }
@@ -138,13 +141,13 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         // heights would double-count the inter-line offset on wrapped lines.
         for lineFragment in textLineFragments {
             let lr = lineFragment.characterRange
-            if localIndex >= lr.location && localIndex < lr.location + lr.length {
+            if localIndex >= lr.location, localIndex < lr.location + lr.length {
                 let charPos = lineFragment.locationForCharacter(at: localIndex)
                 let tb = lineFragment.typographicBounds
                 return (
                     x: point.x + tb.origin.x + charPos.x,
                     baselineY: point.y + tb.origin.y + charPos.y,
-                    lineHeight: tb.height
+                    lineHeight: tb.height,
                 )
             }
         }
@@ -156,7 +159,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     private func lineBounds(forLocalIndex localIndex: Int, point: CGPoint) -> CGRect? {
         for lineFragment in textLineFragments {
             let lr = lineFragment.characterRange
-            if localIndex >= lr.location && localIndex < lr.location + lr.length {
+            if localIndex >= lr.location, localIndex < lr.location + lr.length {
                 let tb = lineFragment.typographicBounds
                 return CGRect(x: point.x + lineFragment.glyphOrigin.x + tb.origin.x,
                               y: point.y + tb.origin.y,
@@ -177,7 +180,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     }
 
     /// Maximum cap height and positive descent across visible fonts in `range`.
-    private func highlightFontMetrics(in range: NSRange, fallback: PlatformFont) -> (capHeight: CGFloat, descent: CGFloat) {
+    private func highlightFontMetrics(in range: NSRange,
+                                      fallback: PlatformFont) -> (capHeight: CGFloat, descent: CGFloat)
+    {
         guard let ts = textStorage, range.location >= 0, NSMaxRange(range) <= ts.length, range.length > 0 else {
             return (fallback.capHeight, abs(fallback.descender))
         }
@@ -215,7 +220,8 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                 guard part.length > 0 else { continue }
                 let tb = line.typographicBounds
                 let x0 = line.locationForCharacter(at: part.location).x
-                let x1 = NSMaxRange(part) >= NSMaxRange(lr) ? tb.width : line.locationForCharacter(at: NSMaxRange(part)).x
+                let x1 = NSMaxRange(part) >= NSMaxRange(lr) ? tb.width : line.locationForCharacter(at: NSMaxRange(part))
+                    .x
                 let rawWidth = abs(x1 - x0)
                 guard rawWidth > 0 else { continue }
                 let docPart = NSRange(location: frag.location + part.location, length: part.length)
@@ -229,7 +235,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                     x: point.x + tb.origin.x + min(x0, x1) - padding,
                     y: topY,
                     width: rawWidth + padding * 2,
-                    height: max(1, bottomY - topY)
+                    height: max(1, bottomY - topY),
                 )
                 highlight.color.setFill()
                 let path = radius > 0
@@ -285,7 +291,8 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         var effectiveHeight = layoutFragmentFrame.height
         if textLineFragments.count > 1,
            let lastLF = textLineFragments.last,
-           lastLF.characterRange.length == 0 {
+           lastLF.characterRange.length == 0
+        {
             effectiveHeight -= lastLF.typographicBounds.height
         }
 
@@ -304,19 +311,23 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             x: point.x - layoutFragmentFrame.origin.x,
             y: snappedY,
             width: containerWidth,
-            height: snappedMaxY - snappedY
+            height: snappedMaxY - snappedY,
         )
 
-        let selectionRects = selectionRectsInDrawCoordinates(drawPoint: point, snappedY: snappedY, snappedMaxY: snappedMaxY)
+        let selectionRects = selectionRectsInDrawCoordinates(
+            drawPoint: point,
+            snappedY: snappedY,
+            snappedMaxY: snappedMaxY,
+        )
         color.setFill()
         if selectionRects.isEmpty {
             PlatformBezierPath(rect: bgRect).fill()
         } else {
             let path = PlatformBezierPath(rect: bgRect)
             #if os(macOS)
-            path.windingRule = .evenOdd
+                path.windingRule = .evenOdd
             #else
-            path.usesEvenOddFillRule = true
+                path.usesEvenOddFillRule = true
             #endif
             for r in selectionRects {
                 path.append(PlatformBezierPath(rect: r.intersection(bgRect)))
@@ -327,12 +338,14 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     /// Returns active text-selection rectangles intersecting this fragment, in
     /// the same draw-relative coordinate system used by `drawCodeBlockBackground`.
-    private func selectionRectsInDrawCoordinates(drawPoint: CGPoint, snappedY: CGFloat, snappedMaxY: CGFloat) -> [CGRect] {
+    private func selectionRectsInDrawCoordinates(drawPoint: CGPoint, snappedY: CGFloat,
+                                                 snappedMaxY: CGFloat) -> [CGRect]
+    {
         guard let tlm = textLayoutManager else { return [] }
         var rects: [CGRect] = []
 
         let dx = drawPoint.x - layoutFragmentFrame.origin.x
-        let myRange = self.rangeInElement
+        let myRange = rangeInElement
 
         for selection in tlm.textSelections {
             for textRange in selection.textRanges {
@@ -350,7 +363,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                         x: segFrame.origin.x + dx,
                         y: snappedY,
                         width: segFrame.width,
-                        height: snappedMaxY - snappedY
+                        height: snappedMaxY - snappedY,
                     )
                     rects.append(drawRect)
                     return true
@@ -379,7 +392,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         attrRange: NSRange,
         imageBounds: CGRect,
         blockOffsetY: CGFloat?,
-        point: CGPoint
+        point: CGPoint,
     ) -> CGRect? {
         guard let pos = drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return nil }
         let fragLocation = fragmentNSRange?.location ?? 0
@@ -394,20 +407,19 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         let firstLineMinY = firstLb?.origin.y ?? (pos.baselineY - lineHeight)
         let lastLineMaxY = (lastLb?.origin.y ?? firstLineMinY) + (lastLb?.height ?? lineHeight)
 
-        let yPosition: CGFloat
-        if let blockOffsetY {
+        let yPosition: CGFloat = if let blockOffsetY {
             // Backward-compatible interpretation: `blockOffsetY` is the gap
             // from the FIRST line's top to the image's top (= baseLineHeight
             // + imageGap on a single-line source). Re-anchor to the last
             // line by subtracting one line height, leaving the same single-
             // line geometry intact while pushing the image down by one
             // extra line per wrap.
-            yPosition = lastLineMaxY + blockOffsetY - lineHeight
+            lastLineMaxY + blockOffsetY - lineHeight
         } else {
-            yPosition = firstLineMinY + (lineHeight - imageBounds.height) / 2
+            firstLineMinY + (lineHeight - imageBounds.height) / 2
         }
         return CGRect(x: pos.x, y: yPosition,
-                       width: imageBounds.width, height: imageBounds.height)
+                      width: imageBounds.width, height: imageBounds.height)
     }
 
     /// Returns the rects of all block images in this fragment, relative to
@@ -427,7 +439,12 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             let boundsVal = ts.attribute(.latexBounds, at: attrRange.location, effectiveRange: nil) as? NSValue
             let imageBounds = boundsVal?.mdRect ?? .zero
             let blockOffsetY = ts.attribute(.latexBlockOffsetY, at: attrRange.location, effectiveRange: nil) as? CGFloat
-            if let rect = blockImageDrawRect(attrRange: attrRange, imageBounds: imageBounds, blockOffsetY: blockOffsetY, point: point) {
+            if let rect = blockImageDrawRect(
+                attrRange: attrRange,
+                imageBounds: imageBounds,
+                blockOffsetY: blockOffsetY,
+                point: point,
+            ) {
                 rects.append(rect)
             }
         }
@@ -459,7 +476,12 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
             let drawRect: CGRect
             if isBlock {
-                guard let rect = blockImageDrawRect(attrRange: attrRange, imageBounds: imageBounds, blockOffsetY: blockOffsetY, point: point) else { return }
+                guard let rect = blockImageDrawRect(
+                    attrRange: attrRange,
+                    imageBounds: imageBounds,
+                    blockOffsetY: blockOffsetY,
+                    point: point,
+                ) else { return }
                 drawRect = rect
             } else {
                 let descent = imageBounds.origin.y
@@ -519,7 +541,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                     x: point.x - layoutFragmentFrame.origin.x,
                     y: centerY - 0.5,
                     width: containerWidth,
-                    height: 1
+                    height: 1,
                 )
                 PlatformBezierPath(rect: bandRect).fill()
             }
@@ -561,10 +583,10 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             if let level = ts.attribute(.blockquoteLevel, at: docStart, effectiveRange: nil) as? Int {
                 // tb.origin.y is already relative to this layout fragment.
                 let barY = point.y + tb.origin.y
-                for i in 0..<level {
+                for i in 0 ..< level {
                     let barX = leftEdge + CGFloat(i) * indentPerLevel + indentPerLevel * 0.25
                     PlatformBezierPath(rect: CGRect(
-                        x: barX, y: barY, width: barWidth, height: tb.height
+                        x: barX, y: barY, width: barWidth, height: tb.height,
                     )).fill()
                 }
             }
@@ -578,7 +600,11 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         guard let ts = textStorage, let range = fragmentNSRange else { return nil }
         var width: CGFloat?
         ts.enumerateAttribute(.componentError, in: range) { value, attrRange, _ in
-            guard value is String, let kern = ts.attribute(.kern, at: attrRange.location, effectiveRange: nil) as? CGFloat
+            guard value is String, let kern = ts.attribute(
+                .kern,
+                at: attrRange.location,
+                effectiveRange: nil,
+            ) as? CGFloat
             else { return }
             width = max(width ?? 0, kern)
         }
@@ -601,9 +627,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             message.draw(
                 at: CGPoint(
                     x: pos.x + HeadingHelpers.textWidth(last, font: sourceFont) + MarkdownStyler.componentErrorGap,
-                    y: pos.baselineY - font.ascender
+                    y: pos.baselineY - font.ascender,
                 ),
-                withAttributes: [.font: font, .foregroundColor: MarkdownStyler.componentErrorColor]
+                withAttributes: [.font: font, .foregroundColor: MarkdownStyler.componentErrorColor],
             )
         }
     }
@@ -616,9 +642,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     /// advance so a `•` of a different width still sits where `-`/`*`/`+` was.
     private func drawBulletMarkers(at point: CGPoint, in context: CGContext) {
         guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return }
-        let selectionRanges: [NSRange] = {
-            (textLayoutManager?.mdHost?.mdSelectedRanges ?? []).filter { $0.length > 0 }
-        }()
+        let selectionRanges: [NSRange] = (textLayoutManager?.mdHost?.mdSelectedRanges ?? []).filter { $0.length > 0 }
 
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
@@ -631,10 +655,10 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             guard let self, (value as? Bool) == true else { return }
             // Leave a selected marker alone so the highlighted raw char shows.
             if selectionRanges.contains(where: { NSIntersectionRange($0, attrRange).length > 0 }) { return }
-            guard let pos = self.drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return }
+            guard let pos = drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return }
 
             let font = (ts.attribute(.font, at: attrRange.location, effectiveRange: nil) as? PlatformFont)
-                ?? (self.textLayoutManager?.mdHost?.mdFont ?? PlatformFont.systemFont(ofSize: PlatformFont.systemFontSize))
+                ?? (textLayoutManager?.mdHost?.mdFont ?? PlatformFont.systemFont(ofSize: PlatformFont.systemFontSize))
             let bulletAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: theme.bodyText]
             let bullet = "•" as NSString
 
@@ -652,9 +676,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     private func drawTaskCheckboxes(at point: CGPoint, in context: CGContext) {
         guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return }
-        let selectionRanges: [NSRange] = {
-            (textLayoutManager?.mdHost?.mdSelectedRanges ?? []).filter { $0.length > 0 }
-        }()
+        let selectionRanges: [NSRange] = (textLayoutManager?.mdHost?.mdSelectedRanges ?? []).filter { $0.length > 0 }
 
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
@@ -713,13 +735,13 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
 final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate {
     #if os(iOS) || os(visionOS)
-    weak var host: MarkdownLayoutHost?
+        weak var host: MarkdownLayoutHost?
     #endif
 
     func textLayoutManager(
         _ textLayoutManager: NSTextLayoutManager,
-        textLayoutFragmentFor location: any NSTextLocation,
-        in textElement: NSTextElement
+        textLayoutFragmentFor _: any NSTextLocation,
+        in textElement: NSTextElement,
     ) -> NSTextLayoutFragment {
         let fragment = MarkdownTextLayoutFragment(textElement: textElement, range: textElement.elementRange)
         // Seed body font + paragraphStyle so the trailing fragment doesn't inherit heading metrics (FB15131180).
@@ -733,7 +755,7 @@ final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate
             fragment.stExtraLineFragmentAttributes = NSDictionary(dictionary: [
                 NSAttributedString.Key.font: baseFont,
                 NSAttributedString.Key.foregroundColor: textView.configuration.theme.bodyText,
-                NSAttributedString.Key.paragraphStyle: para
+                NSAttributedString.Key.paragraphStyle: para,
             ])
         }
         return fragment

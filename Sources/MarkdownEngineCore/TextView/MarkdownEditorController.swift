@@ -9,17 +9,17 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 import Observation
 
 #if os(macOS)
-typealias PlatformCellField = NSTextField
+    typealias PlatformCellField = NSTextField
 #else
-typealias PlatformCellField = UITextField
+    typealias PlatformCellField = UITextField
 #endif
 
 @MainActor
@@ -56,10 +56,11 @@ public final class MarkdownEditorController {
     @ObservationIgnored public var onScroll: (() -> Void)? {
         didSet {
             #if os(iOS) || os(visionOS)
-            updateScrollPoller()
+                updateScrollPoller()
             #endif
         }
     }
+
     /// Items added to the menu of a text selection (right-click on the Mac, the edit menu on iOS).
     @ObservationIgnored public var selectionMenu: (() -> [EditorMenuEntry])?
 
@@ -86,21 +87,21 @@ public final class MarkdownEditorController {
 
     private var cellField: PlatformCellField? { textView?.editingCellField }
     #if os(macOS)
-    @ObservationIgnored private var cellSelectionObserver: NSObjectProtocol?
+        @ObservationIgnored private var cellSelectionObserver: NSObjectProtocol?
     #endif
     @ObservationIgnored private var delivery: Delivery?
     @ObservationIgnored private var lastStyleInput: StyleInput?
     #if os(macOS)
-    @ObservationIgnored private weak var observedCellField: NSTextField?
+        @ObservationIgnored private weak var observedCellField: NSTextField?
     #endif
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     #if os(iOS) || os(visionOS)
-    @ObservationIgnored private var offsetObservation: NSKeyValueObservation?
+        @ObservationIgnored private var offsetObservation: NSKeyValueObservation?
     #endif
     @ObservationIgnored private var refreshToolbar: (@MainActor () -> Void)?
     @ObservationIgnored private var scrollObservers: [NSObjectProtocol] = []
     #if os(iOS) || os(visionOS)
-    @ObservationIgnored private var scrollPoller: ScrollPoller?
+        @ObservationIgnored private var scrollPoller: ScrollPoller?
     #endif
     @ObservationIgnored private var storedAnnotations: [MarkdownActiveAnnotation] = []
     @ObservationIgnored private var storedHighlights: [EditorHighlight] = []
@@ -163,7 +164,7 @@ public final class MarkdownEditorController {
         if isTransitioning != session.table.isTransitioning { isTransitioning = session.table.isTransitioning }
         if tableCell != cell { tableCell = cell }
         #if os(macOS)
-        observeCellFieldSelection(cellField)
+            observeCellFieldSelection(cellField)
         #endif
         if textView == nil {
             if selection != NSRange(location: 0, length: 0) { selection = NSRange(location: 0, length: 0) }
@@ -216,7 +217,7 @@ public final class MarkdownEditorController {
 
     func updateAnnotations(
         _ next: [MarkdownActiveAnnotation],
-        deferUpdates: Bool = false
+        deferUpdates: Bool = false,
     ) {
         guard next != storedAnnotations else { return }
         storedAnnotations = next
@@ -232,7 +233,7 @@ public final class MarkdownEditorController {
         guard !isEditingTableCell, range.location != NSNotFound else { return [] }
         let start = max(0, range.location)
         let end = range.location + range.length
-        let selectionRange = range.length > 0 && end > start ? start..<end : nil
+        let selectionRange = range.length > 0 && end > start ? start ..< end : nil
         let documentLength = storedTextView?.mdTextStorage?.length
         return storedAnnotations.filter { annotation in
             let effectiveRange: Range<Int>
@@ -240,15 +241,15 @@ public final class MarkdownEditorController {
                 guard let clamped = MarkdownAnnotation.clampedNSRange(
                     lowerBound: annotation.range.lowerBound,
                     upperBound: annotation.range.upperBound,
-                    documentLength: documentLength
+                    documentLength: documentLength,
                 ) else {
                     return false
                 }
-                effectiveRange = clamped.location..<NSMaxRange(clamped)
+                effectiveRange = clamped.location ..< NSMaxRange(clamped)
             } else {
                 let lower = max(0, annotation.range.lowerBound)
                 guard annotation.range.upperBound > lower else { return false }
-                effectiveRange = lower..<annotation.range.upperBound
+                effectiveRange = lower ..< annotation.range.upperBound
             }
             if let selectionRange {
                 return effectiveRange.overlaps(selectionRange)
@@ -265,7 +266,7 @@ public final class MarkdownEditorController {
 
     func setToolbarConfiguration(
         _ configuration: MarkdownToolbarConfiguration?,
-        deferUpdates: Bool = false
+        deferUpdates: Bool = false,
     ) {
         let hadConfiguration = toolbarConfiguration != nil
         let hasConfiguration = configuration != nil
@@ -303,24 +304,24 @@ public final class MarkdownEditorController {
     }
 
     #if os(macOS)
-    private func observeCellFieldSelection(_ field: NSTextField?) {
-        guard field !== observedCellField else { return }
-        observedCellField = field
-        if let cellSelectionObserver {
-            NotificationCenter.default.removeObserver(cellSelectionObserver)
-            self.cellSelectionObserver = nil
-        }
-        guard let editor = field?.currentEditor() as? NSTextView else { return }
-        cellSelectionObserver = NotificationCenter.default.addObserver(
-            forName: NSTextView.didChangeSelectionNotification,
-            object: editor,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.refreshBlockStyle()
+        private func observeCellFieldSelection(_ field: NSTextField?) {
+            guard field !== observedCellField else { return }
+            observedCellField = field
+            if let cellSelectionObserver {
+                NotificationCenter.default.removeObserver(cellSelectionObserver)
+                self.cellSelectionObserver = nil
+            }
+            guard let editor = field?.currentEditor() as? NSTextView else { return }
+            cellSelectionObserver = NotificationCenter.default.addObserver(
+                forName: NSTextView.didChangeSelectionNotification,
+                object: editor,
+                queue: .main,
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.refreshBlockStyle()
+                }
             }
         }
-    }
     #endif
 
     /// A, B, … Z, AA, AB …
@@ -339,17 +340,17 @@ public final class MarkdownEditorController {
     /// Inserts `text` at the cell's caret (e.g. `:` or a cell reference).
     public func insertInTableCell(_ text: String) {
         #if os(iOS) || os(visionOS)
-        guard let field = cellField else { return }
-        field.insertText(text)
-        refreshBlockStyle()
+            guard let field = cellField else { return }
+            field.insertText(text)
+            refreshBlockStyle()
         #elseif os(macOS)
-        guard let field = cellField else { return }
-        if let editor = field.currentEditor() as? NSTextView {
-            editor.insertText(text, replacementRange: editor.selectedRange())
-        } else {
-            field.stringValue += text
-        }
-        refreshBlockStyle()
+            guard let field = cellField else { return }
+            if let editor = field.currentEditor() as? NSTextView {
+                editor.insertText(text, replacementRange: editor.selectedRange())
+            } else {
+                field.stringValue += text
+            }
+            refreshBlockStyle()
         #endif
     }
 
@@ -358,40 +359,40 @@ public final class MarkdownEditorController {
     /// an `=` in front.
     public func insertFunctionInTableCell(_ name: String) {
         #if os(iOS) || os(visionOS)
-        guard let field = cellField else { return }
-        var text = field.text ?? ""
-        if !text.hasPrefix("=") {
-            text = "=" + text
-            field.text = text
-            if let end = field.position(from: field.endOfDocument, offset: 0) {
-                field.selectedTextRange = field.textRange(from: end, to: end)
-            }
-        }
-        field.insertText("\(name)()")
-        if let caret = field.selectedTextRange?.start, let inside = field.position(from: caret, offset: -1) {
-            field.selectedTextRange = field.textRange(from: inside, to: inside)
-        }
-        field.sendActions(for: .editingChanged)
-        refreshBlockStyle()
-        #elseif os(macOS)
-        guard let field = cellField else { return }
-        if let editor = field.currentEditor() as? NSTextView {
-            if !editor.string.hasPrefix("=") {
-                editor.insertText("=", replacementRange: NSRange(location: 0, length: 0))
-                let end = (editor.string as NSString).length
-                editor.setSelectedRange(NSRange(location: end, length: 0))
-            }
-            editor.insertText("\(name)()", replacementRange: editor.selectedRange())
-            let inside = max(0, editor.selectedRange().location - 1)
-            editor.setSelectedRange(NSRange(location: inside, length: 0))
-        } else {
-            var text = field.stringValue
+            guard let field = cellField else { return }
+            var text = field.text ?? ""
             if !text.hasPrefix("=") {
                 text = "=" + text
+                field.text = text
+                if let end = field.position(from: field.endOfDocument, offset: 0) {
+                    field.selectedTextRange = field.textRange(from: end, to: end)
+                }
             }
-            field.stringValue = text + "\(name)()"
-        }
-        refreshBlockStyle()
+            field.insertText("\(name)()")
+            if let caret = field.selectedTextRange?.start, let inside = field.position(from: caret, offset: -1) {
+                field.selectedTextRange = field.textRange(from: inside, to: inside)
+            }
+            field.sendActions(for: .editingChanged)
+            refreshBlockStyle()
+        #elseif os(macOS)
+            guard let field = cellField else { return }
+            if let editor = field.currentEditor() as? NSTextView {
+                if !editor.string.hasPrefix("=") {
+                    editor.insertText("=", replacementRange: NSRange(location: 0, length: 0))
+                    let end = (editor.string as NSString).length
+                    editor.setSelectedRange(NSRange(location: end, length: 0))
+                }
+                editor.insertText("\(name)()", replacementRange: editor.selectedRange())
+                let inside = max(0, editor.selectedRange().location - 1)
+                editor.setSelectedRange(NSRange(location: inside, length: 0))
+            } else {
+                var text = field.stringValue
+                if !text.hasPrefix("=") {
+                    text = "=" + text
+                }
+                field.stringValue = text + "\(name)()"
+            }
+            refreshBlockStyle()
         #endif
     }
 
@@ -407,7 +408,7 @@ public final class MarkdownEditorController {
             storedHighlights = newValue
             textView?.highlights = newValue
             #if os(iOS) || os(visionOS)
-            updateScrollPoller()
+                updateScrollPoller()
             #endif
             highlightRevision &+= 1
         }
@@ -417,59 +418,63 @@ public final class MarkdownEditorController {
         for o in scrollObservers { NotificationCenter.default.removeObserver(o) }
         scrollObservers = []
         #if os(iOS) || os(visionOS)
-        offsetObservation?.invalidate()
-        offsetObservation = nil
-        scrollPoller?.stop()
-        scrollPoller = nil
+            offsetObservation?.invalidate()
+            offsetObservation = nil
+            scrollPoller?.stop()
+            scrollPoller = nil
         #endif
         guard let textView else { return }
         textView.highlights = storedHighlights
         textView.onHighlightsShifted = { [weak self, weak textView] in
             guard let self, let textView, self.textView === textView else { return }
-            self.storedHighlights = textView.highlights
+            storedHighlights = textView.highlights
             #if os(iOS) || os(visionOS)
-            self.updateScrollPoller()
+                updateScrollPoller()
             #endif
-            self.highlightRevision &+= 1
-            self.onHighlightsShifted?()
+            highlightRevision &+= 1
+            onHighlightsShifted?()
         }
         textView.onHighlightClick = { [weak self] id in self?.onHighlightClick?(id) }
         textView.selectionMenu = { [weak self] in self?.selectionMenu?() ?? [] }
         #if os(macOS)
-        // The scroll view exists once the editor is in its window; try again a beat later if not yet.
-        func observeScrolling() {
-            guard let clip = textView.enclosingScrollView?.contentView else { return }
-            clip.postsBoundsChangedNotifications = true
-            scrollObservers.append(NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.highlightRevision &+= 1; self?.onScroll?() }
-            })
-        }
-        if textView.enclosingScrollView != nil { observeScrolling() } else {
-            DispatchQueue.main.async { [weak self] in if self?.textView === textView { observeScrolling() } }
-        }
+            // The scroll view exists once the editor is in its window; try again a beat later if not yet.
+            func observeScrolling() {
+                guard let clip = textView.enclosingScrollView?.contentView else { return }
+                clip.postsBoundsChangedNotifications = true
+                scrollObservers.append(NotificationCenter.default.addObserver(
+                    forName: NSView.boundsDidChangeNotification,
+                    object: clip,
+                    queue: .main,
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.highlightRevision &+= 1; self?.onScroll?() }
+                })
+            }
+            if textView.enclosingScrollView != nil { observeScrolling() } else {
+                DispatchQueue.main.async { [weak self] in if self?.textView === textView { observeScrolling() } }
+            }
         #else
-        offsetObservation = textView.observe(\.contentOffset) { [weak self] _, _ in
-            MainActor.assumeIsolated { self?.highlightRevision &+= 1; self?.onScroll?() }
-        }
-        updateScrollPoller()
+            offsetObservation = textView.observe(\.contentOffset) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.highlightRevision &+= 1; self?.onScroll?() }
+            }
+            updateScrollPoller()
         #endif
     }
 
     #if os(iOS) || os(visionOS)
-    // KVO misses some drag and deceleration frames. Only consumers of those
-    // frames need a display link in addition to the normal offset observation.
-    private func updateScrollPoller() {
-        guard let textView, !storedHighlights.isEmpty || onScroll != nil else {
-            scrollPoller?.stop()
-            scrollPoller = nil
-            return
+        /// KVO misses some drag and deceleration frames. Only consumers of those
+        /// frames need a display link in addition to the normal offset observation.
+        private func updateScrollPoller() {
+            guard let textView, !storedHighlights.isEmpty || onScroll != nil else {
+                scrollPoller?.stop()
+                scrollPoller = nil
+                return
+            }
+            guard scrollPoller == nil else { return }
+            scrollPoller = ScrollPoller(textView) { [weak self] in
+                self?.highlightRevision &+= 1
+                self?.onScroll?()
+            }
         }
-        guard scrollPoller == nil else { return }
-        scrollPoller = ScrollPoller(textView) { [weak self] in
-            self?.highlightRevision &+= 1
-            self?.onScroll?()
-        }
-    }
     #endif
 
     // MARK: Reading position
@@ -478,17 +483,17 @@ public final class MarkdownEditorController {
     public var topVisibleCharacter: Int? {
         guard let textView else { return nil }
         #if os(macOS)
-        guard let scrollView = textView.enclosingScrollView, let doc = scrollView.documentView else { return nil }
-        let clip = scrollView.contentView.bounds
-        let docPoint = CGPoint(x: clip.minX, y: clip.minY + scrollView.contentInsets.top + 2)
-        var point = textView.convert(docPoint, from: doc)
-        point.x = textView.textContainerOrigin.x + 24
-        return min(textView.characterIndexForInsertion(at: point), (textView.string as NSString).length)
+            guard let scrollView = textView.enclosingScrollView, let doc = scrollView.documentView else { return nil }
+            let clip = scrollView.contentView.bounds
+            let docPoint = CGPoint(x: clip.minX, y: clip.minY + scrollView.contentInsets.top + 2)
+            var point = textView.convert(docPoint, from: doc)
+            point.x = textView.textContainerOrigin.x + 24
+            return min(textView.characterIndexForInsertion(at: point), (textView.string as NSString).length)
         #else
-        let point = CGPoint(x: textView.textContainerInset.left + 8,
-                            y: textView.contentOffset.y + textView.adjustedContentInset.top + 2)
-        guard let position = textView.closestPosition(to: point) else { return nil }
-        return textView.offset(from: textView.beginningOfDocument, to: position)
+            let point = CGPoint(x: textView.textContainerInset.left + 8,
+                                y: textView.contentOffset.y + textView.adjustedContentInset.top + 2)
+            guard let position = textView.closestPosition(to: point) else { return nil }
+            return textView.offset(from: textView.beginningOfDocument, to: position)
         #endif
     }
 
@@ -498,19 +503,29 @@ public final class MarkdownEditorController {
         let length = (textView.string as NSString).length
         let probe = NSRange(location: min(max(character, 0), max(length - 1, 0)), length: length > 0 ? 1 : 0)
         #if os(macOS)
-        guard let scrollView = textView.enclosingScrollView,
-              let rect = textView.viewRect(forCharacterRange: probe, using: textView.layoutBridge), rect != .zero else { return }
-        let origin = scrollView.contentView.bounds.origin
-        scrollView.contentView.scroll(to: CGPoint(x: origin.x, y: origin.y + rect.minY - scrollView.contentInsets.top))
-        scrollView.reflectScrolledClipView(scrollView.contentView)
-        (scrollView as? ClampedScrollView)?.clampToInsets()
+            guard let scrollView = textView.enclosingScrollView,
+                  let rect = textView.viewRect(forCharacterRange: probe, using: textView.layoutBridge),
+                  rect != .zero else { return }
+            let origin = scrollView.contentView.bounds.origin
+            scrollView.contentView.scroll(to: CGPoint(
+                x: origin.x,
+                y: origin.y + rect.minY - scrollView.contentInsets.top,
+            ))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+            (scrollView as? ClampedScrollView)?.clampToInsets()
         #else
-        guard let bridge = textView.layoutBridge else { return }
-        let box = bridge.boundingRect(forCharacterRange: probe, in: textView.textContainer)
-        guard box != .zero else { return }
-        let top = box.minY + textView.textContainerInset.top - textView.adjustedContentInset.top
-        let maxY = max(textView.contentSize.height - textView.bounds.height + textView.adjustedContentInset.bottom, -textView.adjustedContentInset.top)
-        textView.setContentOffset(CGPoint(x: 0, y: min(max(top, -textView.adjustedContentInset.top), maxY)), animated: false)
+            guard let bridge = textView.layoutBridge else { return }
+            let box = bridge.boundingRect(forCharacterRange: probe, in: textView.textContainer)
+            guard box != .zero else { return }
+            let top = box.minY + textView.textContainerInset.top - textView.adjustedContentInset.top
+            let maxY = max(
+                textView.contentSize.height - textView.bounds.height + textView.adjustedContentInset.bottom,
+                -textView.adjustedContentInset.top,
+            )
+            textView.setContentOffset(
+                CGPoint(x: 0, y: min(max(top, -textView.adjustedContentInset.top), maxY)),
+                animated: false,
+            )
         #endif
     }
 
@@ -519,23 +534,31 @@ public final class MarkdownEditorController {
     public func frame(ofHighlight id: String) -> CGRect? {
         guard let textView, let h = textView.highlights.first(where: { $0.id == id }) else { return nil }
         #if os(macOS)
-        guard let rect = textView.viewRect(forCharacterRange: h.range, using: textView.layoutBridge), rect != .zero else { return nil }
-        return rect
+            guard let rect = textView.viewRect(forCharacterRange: h.range, using: textView.layoutBridge),
+                  rect != .zero else { return nil }
+            return rect
         #else
-        guard let bridge = textView.layoutBridge else { return nil }
-        // Measuring a highlight lays its text out, and doing that for notes far off screen (each frame
-        // while scrolling) shifted the content size under the reader: the view jumped to the end or back.
-        // So only ask about the ones within the screen's characters.
-        if let top = textView.closestPosition(to: CGPoint(x: textView.textContainerInset.left + 8, y: textView.contentOffset.y)),
-           let bottom = textView.closestPosition(to: CGPoint(x: textView.textContainerInset.left + 8, y: textView.contentOffset.y + textView.bounds.height)) {
-            let first = textView.offset(from: textView.beginningOfDocument, to: top)
-            let last = textView.offset(from: textView.beginningOfDocument, to: bottom)
-            guard NSMaxRange(h.range) >= first - 200, h.range.location <= last + 200 else { return nil }
-        }
-        let box = bridge.boundingRect(forCharacterRange: h.range, in: textView.textContainer)
-        guard box != .zero else { return nil }
-        return box.offsetBy(dx: textView.textContainerInset.left - textView.bounds.minX,
-                            dy: textView.textContainerInset.top - textView.bounds.minY)
+            guard let bridge = textView.layoutBridge else { return nil }
+            // Measuring a highlight lays its text out, and doing that for notes far off screen (each frame
+            // while scrolling) shifted the content size under the reader: the view jumped to the end or back.
+            // So only ask about the ones within the screen's characters.
+            if let top = textView.closestPosition(to: CGPoint(
+                   x: textView.textContainerInset.left + 8,
+                   y: textView.contentOffset.y,
+               )),
+               let bottom = textView.closestPosition(to: CGPoint(
+                   x: textView.textContainerInset.left + 8,
+                   y: textView.contentOffset.y + textView.bounds.height,
+               ))
+            {
+                let first = textView.offset(from: textView.beginningOfDocument, to: top)
+                let last = textView.offset(from: textView.beginningOfDocument, to: bottom)
+                guard NSMaxRange(h.range) >= first - 200, h.range.location <= last + 200 else { return nil }
+            }
+            let box = bridge.boundingRect(forCharacterRange: h.range, in: textView.textContainer)
+            guard box != .zero else { return nil }
+            return box.offsetBy(dx: textView.textContainerInset.left - textView.bounds.minX,
+                                dy: textView.textContainerInset.top - textView.bounds.minY)
         #endif
     }
 
@@ -544,12 +567,15 @@ public final class MarkdownEditorController {
         observers = []
         guard let textView else { return }
         #if os(macOS)
-        let names = [NSText.didChangeNotification, NSTextView.didChangeSelectionNotification]
+            let names = [NSText.didChangeNotification, NSTextView.didChangeSelectionNotification]
         #else
-        let names = [UITextView.textDidChangeNotification]
+            let names = [UITextView.textDidChangeNotification]
         #endif
         for name in names {
-            observers.append(NotificationCenter.default.addObserver(forName: name, object: textView, queue: .main) { [weak self, weak textView] _ in
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: textView, queue: .main) { [
+                weak self,
+                weak textView,
+            ] _ in
                 MainActor.assumeIsolated {
                     guard let self, let textView else { return }
                     // A rebuild presents the controller once its styling is in.
@@ -570,19 +596,19 @@ public final class MarkdownEditorController {
             }
             syncDerivedSelectionState()
             #if os(iOS) || os(visionOS)
-            let text = field.text ?? ""
-            let cellRange: NSRange
-            if let range = field.selectedTextRange {
-                let start = field.offset(from: field.beginningOfDocument, to: range.start)
-                let end = field.offset(from: field.beginningOfDocument, to: range.end)
-                cellRange = NSRange(location: start, length: max(0, end - start))
-            } else {
-                cellRange = NSRange(location: (text as NSString).length, length: 0)
-            }
+                let text = field.text ?? ""
+                let cellRange: NSRange
+                if let range = field.selectedTextRange {
+                    let start = field.offset(from: field.beginningOfDocument, to: range.start)
+                    let end = field.offset(from: field.beginningOfDocument, to: range.end)
+                    cellRange = NSRange(location: start, length: max(0, end - start))
+                } else {
+                    cellRange = NSRange(location: (text as NSString).length, length: 0)
+                }
             #else
-            let text = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
-            let cellRange = (field.currentEditor() as? NSTextView)?.selectedRange()
-                ?? NSRange(location: (text as NSString).length, length: 0)
+                let text = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
+                let cellRange = (field.currentEditor() as? NSTextView)?.selectedRange()
+                    ?? NSRange(location: (text as NSString).length, length: 0)
             #endif
             let input = StyleInput.cell(field: ObjectIdentifier(field), selection: cellRange, text: text as NSString)
             guard input != lastStyleInput else { return }
@@ -608,9 +634,9 @@ public final class MarkdownEditorController {
         if style != currentBlockStyle { currentBlockStyle = style }
         let inlineStyles = MarkdownFormatting.inlineStyles(for: range, in: text) {
             #if os(macOS)
-            tokens ?? (textView.delegate as? NativeTextViewCoordinator)?.parsedDocument(for: text).tokens
+                tokens ?? (textView.delegate as? NativeTextViewCoordinator)?.parsedDocument(for: text).tokens
             #else
-            tokens ?? (textView.delegate as? MarkdownUICoordinator)?.tokens(for: text, in: textView)
+                tokens ?? (textView.delegate as? MarkdownUICoordinator)?.tokens(for: text, in: textView)
             #endif
         }
         if inlineStyles != currentInlineStyles { currentInlineStyles = inlineStyles }
@@ -621,32 +647,40 @@ public final class MarkdownEditorController {
     /// Bold, italic, strikethrough or inline code around the selection (toggles).
     public func toggle(_ style: MarkdownFormatting.InlineStyle) {
         #if os(iOS) || os(visionOS)
-        if let field = cellField {
-            guard let range = field.selectedTextRange else { return }
-            let text = field.text ?? ""
-            let start = field.offset(from: field.beginningOfDocument, to: range.start)
-            let end = field.offset(from: field.beginningOfDocument, to: range.end)
-            let edit = MarkdownFormatting.toggle(style, in: text, selection: NSRange(location: start, length: end - start))
-            field.text = (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
-            if let a = field.position(from: field.beginningOfDocument, offset: edit.selection.location),
-               let b = field.position(from: a, offset: edit.selection.length) {
-                field.selectedTextRange = field.textRange(from: a, to: b)
+            if let field = cellField {
+                guard let range = field.selectedTextRange else { return }
+                let text = field.text ?? ""
+                let start = field.offset(from: field.beginningOfDocument, to: range.start)
+                let end = field.offset(from: field.beginningOfDocument, to: range.end)
+                let edit = MarkdownFormatting.toggle(
+                    style,
+                    in: text,
+                    selection: NSRange(location: start, length: end - start),
+                )
+                field.text = (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
+                if let a = field.position(from: field.beginningOfDocument, offset: edit.selection.location),
+                   let b = field.position(from: a, offset: edit.selection.length)
+                {
+                    field.selectedTextRange = field.textRange(from: a, to: b)
+                }
+                field.sendActions(for: .editingChanged)
+                refreshBlockStyle()
+                return
             }
-            field.sendActions(for: .editingChanged)
-            refreshBlockStyle()
-            return
-        }
         #elseif os(macOS)
-        if let field = cellField {
-            guard let editor = field.currentEditor() as? NSTextView else { return }
-            let edit = MarkdownFormatting.toggle(style, in: editor.string, selection: editor.selectedRange())
-            editor.insertText(edit.replacement, replacementRange: edit.range)
-            let length = (editor.string as NSString).length
-            let start = min(max(0, edit.selection.location), length)
-            editor.setSelectedRange(NSRange(location: start, length: min(max(0, edit.selection.length), length - start)))
-            refreshBlockStyle()
-            return
-        }
+            if let field = cellField {
+                guard let editor = field.currentEditor() as? NSTextView else { return }
+                let edit = MarkdownFormatting.toggle(style, in: editor.string, selection: editor.selectedRange())
+                editor.insertText(edit.replacement, replacementRange: edit.range)
+                let length = (editor.string as NSString).length
+                let start = min(max(0, edit.selection.location), length)
+                editor.setSelectedRange(NSRange(
+                    location: start,
+                    length: min(max(0, edit.selection.length), length - start),
+                ))
+                refreshBlockStyle()
+                return
+            }
         #endif
         guard !session.table.isEditing else { return }
         perform("Format") { MarkdownFormatting.toggle(style, in: $0, selection: $1) }
@@ -699,29 +733,32 @@ public final class MarkdownEditorController {
     public func showFind(replacing: Bool = false) {
         guard let textView else { return }
         #if os(macOS)
-        textView.window?.makeFirstResponder(textView)
-        let item = NSMenuItem()
-        item.tag = Int((replacing ? NSTextFinder.Action.showReplaceInterface : NSTextFinder.Action.showFindInterface).rawValue)
-        textView.performTextFinderAction(item)
+            textView.window?.makeFirstResponder(textView)
+            let item = NSMenuItem()
+            item
+                .tag =
+                Int((replacing ? NSTextFinder.Action.showReplaceInterface : NSTextFinder.Action.showFindInterface)
+                        .rawValue)
+            textView.performTextFinderAction(item)
         #else
-        textView.findInteraction?.presentFindNavigator(showingReplace: replacing)
+            textView.findInteraction?.presentFindNavigator(showingReplace: replacing)
         #endif
     }
 
     /// Hides the keyboard (iOS) / gives up focus.
     public func endEditing() {
         #if !os(macOS)
-        // Dismissing forgets which cell is active.
-        let field = cellField
+            // Dismissing forgets which cell is active.
+            let field = cellField
         #endif
         textView?.sendTable(.dismiss)
         #if os(macOS)
-        textView?.window?.makeFirstResponder(nil)
+            textView?.window?.makeFirstResponder(nil)
         #else
-        // First, since UIKit then hands focus back to the text view.
-        field?.resignFirstResponder()
-        textView?.resignFirstResponder()
-        textView?.endEditing(true)
+            // First, since UIKit then hands focus back to the text view.
+            field?.resignFirstResponder()
+            textView?.resignFirstResponder()
+            textView?.endEditing(true)
         #endif
         apply(session)
     }
@@ -735,9 +772,9 @@ public final class MarkdownEditorController {
     /// The current selection (UTF-16 range in the markdown source).
     public var selectedRange: NSRange? {
         #if os(macOS)
-        textView?.selectedRange()
+            textView?.selectedRange()
         #else
-        textView?.selectedRange
+            textView?.selectedRange
         #endif
     }
 
@@ -746,9 +783,9 @@ public final class MarkdownEditorController {
     public func insertText(_ text: String, actionName: String = "Insert") {
         guard !session.table.isEditing, let textView else { return }
         #if os(macOS)
-        let selection = textView.selectedRange()
+            let selection = textView.selectedRange()
         #else
-        let selection = textView.selectedRange
+            let selection = textView.selectedRange
         #endif
         textView.insertMarkdown(text, replacing: selection, actionName: actionName)
     }
@@ -766,17 +803,22 @@ public final class MarkdownEditorController {
     public var caretRect: CGRect? {
         guard let textView, let range = selectedRange else { return nil }
         #if os(macOS)
-        // The character before the caret: an empty range has no segment to
-        // measure. (Layout, not `firstRect`, which wakes the input method.)
-        let probe = range.location > 0 ? NSRange(location: range.location - 1, length: 1) : NSRange(location: 0, length: 0)
-        guard let rect = textView.viewRect(forCharacterRange: probe, using: textView.layoutBridge), rect != .zero else { return nil }
-        return CGRect(x: probe.length > 0 ? rect.maxX : rect.minX, y: rect.minY, width: 1, height: rect.height)
+            // The character before the caret: an empty range has no segment to
+            // measure. (Layout, not `firstRect`, which wakes the input method.)
+            let probe = range.location > 0 ? NSRange(location: range.location - 1, length: 1) : NSRange(
+                location: 0,
+                length: 0,
+            )
+            guard let rect = textView.viewRect(forCharacterRange: probe, using: textView.layoutBridge),
+                  rect != .zero else { return nil }
+            return CGRect(x: probe.length > 0 ? rect.maxX : rect.minX, y: rect.minY, width: 1, height: rect.height)
         #else
-        guard let position = textView.position(from: textView.beginningOfDocument, offset: range.location) else { return nil }
-        let rect = textView.caretRect(for: position)
-        guard !rect.isNull, !rect.isInfinite else { return nil }
-        // A UITextView scrolls by moving its bounds; the frame is what's on screen.
-        return rect.offsetBy(dx: -textView.bounds.minX, dy: -textView.bounds.minY)
+            guard let position = textView.position(from: textView.beginningOfDocument, offset: range.location)
+            else { return nil }
+            let rect = textView.caretRect(for: position)
+            guard !rect.isNull, !rect.isInfinite else { return nil }
+            // A UITextView scrolls by moving its bounds; the frame is what's on screen.
+            return rect.offsetBy(dx: -textView.bounds.minX, dy: -textView.bounds.minY)
         #endif
     }
 
@@ -799,9 +841,9 @@ public final class MarkdownEditorController {
     public var attributeTarget: MarkdownAttributeTarget? {
         guard let textView else { return nil }
         #if os(macOS)
-        let location = textView.selectedRange().location
+            let location = textView.selectedRange().location
         #else
-        let location = textView.selectedRange.location
+            let location = textView.selectedRange.location
         #endif
         return MarkdownAttributeEditing.target(at: location, in: textView.string)
     }
@@ -837,9 +879,9 @@ public final class MarkdownEditorController {
     private func apply(_ action: MarkerAction, kinds: Set<MarkdownAttributeTarget.Kind>) -> Bool {
         guard let textView else { return false }
         #if os(macOS)
-        let location = textView.selectedRange().location
+            let location = textView.selectedRange().location
         #else
-        let location = textView.selectedRange.location
+            let location = textView.selectedRange.location
         #endif
         return textView.applyMarkerAction(action, at: location, kinds: kinds)
     }
@@ -847,39 +889,39 @@ public final class MarkdownEditorController {
     /// Makes the editor first responder.
     public func focus() {
         #if os(macOS)
-        textView?.window?.makeFirstResponder(textView)
+            textView?.window?.makeFirstResponder(textView)
         #else
-        textView?.becomeFirstResponder()
+            textView?.becomeFirstResponder()
         #endif
     }
 }
 
 #if os(iOS) || os(visionOS)
-/// Calls `changed` on the frame after a text view's content offset or size changed.
-@MainActor
-private final class ScrollPoller: NSObject {
-    private weak var view: UIScrollView?
-    private var link: CADisplayLink?
-    private var last = CGPoint.zero
-    private let changed: () -> Void
+    /// Calls `changed` on the frame after a text view's content offset or size changed.
+    @MainActor
+    private final class ScrollPoller: NSObject {
+        private weak var view: UIScrollView?
+        private var link: CADisplayLink?
+        private var last = CGPoint.zero
+        private let changed: () -> Void
 
-    init(_ view: UIScrollView, changed: @escaping () -> Void) {
-        self.view = view
-        self.changed = changed
-        super.init()
-        last = view.contentOffset
-        let link = CADisplayLink(target: self, selector: #selector(tick))
-        link.add(to: .main, forMode: .common)
-        self.link = link
+        init(_ view: UIScrollView, changed: @escaping () -> Void) {
+            self.view = view
+            self.changed = changed
+            super.init()
+            last = view.contentOffset
+            let link = CADisplayLink(target: self, selector: #selector(tick))
+            link.add(to: .main, forMode: .common)
+            self.link = link
+        }
+
+        func stop() { link?.invalidate(); link = nil }
+
+        @objc private func tick() {
+            guard let view else { stop(); return }
+            guard view.window != nil, view.contentOffset != last else { return }
+            last = view.contentOffset
+            changed()
+        }
     }
-
-    func stop() { link?.invalidate(); link = nil }
-
-    @objc private func tick() {
-        guard let view else { stop(); return }
-        guard view.window != nil, view.contentOffset != last else { return }
-        last = view.contentOffset
-        changed()
-    }
-}
 #endif

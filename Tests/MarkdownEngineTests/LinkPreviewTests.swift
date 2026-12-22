@@ -7,39 +7,42 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Link previews")
 struct LinkPreviewTests {
-
     struct Provider: LinkPreviewProvider {
         var preview: LinkPreview? = LinkPreview(title: "Swift", summary: "A language", subtitle: "swift.org")
-        func preview(for request: LinkPreviewRequest) -> LinkPreview? { preview }
+        func preview(for _: LinkPreviewRequest) -> LinkPreview? { preview }
         func fingerprint() -> AnyHashable { 1 }
     }
 
     private func styled(_ text: String, _ provider: Provider = Provider(), caret: Int? = nil) -> [StyledRange] {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         var configuration = MarkdownEditorConfiguration.default
         configuration.services.linkPreviews = provider
         let ns = text as NSString
         let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
         let active = caret.map {
-            MarkdownDetection.computeActiveTokenIndices(selectionRange: NSRange(location: $0, length: 0), tokens: tokens, in: ns)
+            MarkdownDetection.computeActiveTokenIndices(
+                selectionRange: NSRange(location: $0, length: 0),
+                tokens: tokens,
+                in: ns,
+            )
         } ?? []
         return MarkdownStyler.styleAttributes(
             text: text, fontName: "Helvetica", fontSize: 14,
             caretLocation: caret ?? ns.length, activeTokenIndices: active,
-            precomputedTokens: tokens, configuration: configuration
+            precomputedTokens: tokens, configuration: configuration,
         )
     }
 
@@ -79,7 +82,10 @@ struct LinkPreviewTests {
         #expect(card.block)
         // Source visible: the attribute block is not collapsed to clear text.
         let attrBlock = ("[Swift](https://swift.org){.preview}" as NSString).range(of: "{.preview}")
-        let hidden = attrs.contains { NSLocationInRange(attrBlock.location, $0.0) && ($0.1[.foregroundColor] as? PlatformColor) == .clear }
+        let hidden = attrs
+            .contains {
+                NSLocationInRange(attrBlock.location, $0.0) && ($0.1[.foregroundColor] as? PlatformColor) == .clear
+            }
         #expect(!hidden)
     }
 
@@ -105,11 +111,22 @@ struct LinkPreviewTests {
     }
 
     @Test func loadingCardsFallBackToTheLinkText() {
-        let request = LinkPreviewRequest(destination: "https://www.swift.org/blog/", text: "Blog", attributes: MarkdownAttributes())
+        let request = LinkPreviewRequest(
+            destination: "https://www.swift.org/blog/",
+            text: "Blog",
+            attributes: MarkdownAttributes(),
+        )
         let content = LinkCardContent(.loading, request: request)
         #expect(content.title == "Blog")
         #expect(content.subtitle == "swift.org")
-        let file = LinkCardContent(.loading, request: LinkPreviewRequest(destination: "_attachments/Q3%20report.pdf", text: "", attributes: MarkdownAttributes()))
+        let file = LinkCardContent(
+            .loading,
+            request: LinkPreviewRequest(
+                destination: "_attachments/Q3%20report.pdf",
+                text: "",
+                attributes: MarkdownAttributes(),
+            ),
+        )
         #expect(file.title == "_attachments/Q3%20report.pdf")
         #expect(file.subtitle == "Q3 report.pdf")
     }

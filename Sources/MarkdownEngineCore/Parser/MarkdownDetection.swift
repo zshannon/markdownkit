@@ -10,7 +10,6 @@
 import Foundation
 
 enum MarkdownDetection {
-
     // MARK: - Active Token Indices
 
     /// When the caret activates (reveals the raw source of) a table.
@@ -28,14 +27,14 @@ enum MarkdownDetection {
         tokens: [MarkdownToken],
         in text: NSString,
         suppressed: Bool = false,
-        tableReveal: TableRevealPolicy = .caret
+        tableReveal: TableRevealPolicy = .caret,
     ) -> Set<Int> {
         // Read-only mode (no caret) hides all tokens regardless of any trailing selection.
         if suppressed { return [] }
         var indices: Set<Int> = []
         let caretLocation = selectionRange.location
         for (index, token) in tokens.enumerated() {
-            if token.kind == .table, case .only(let revealed) = tableReveal {
+            if token.kind == .table, case let .only(revealed) = tableReveal {
                 if token.range.location == revealed { indices.insert(index) }
                 continue
             }
@@ -46,22 +45,26 @@ enum MarkdownDetection {
             if token.kind == .frontmatter {
                 // A caret before the opening `---` (where a note opens) keeps it collapsed.
                 if (caretLocation > start && caretLocation <= end)
-                    || (selectionRange.length > 0 && NSIntersectionRange(selectionRange, token.range).length > 0) {
+                    || (selectionRange.length > 0 && NSIntersectionRange(selectionRange, token.range).length > 0)
+                {
                     indices.insert(index)
                 }
                 continue
             }
-            if selectionRange.length > 0 && (token.kind == .inlineLatex || token.kind == .blockLatex) && NSIntersectionRange(selectionRange, token.range).length > 0 {
+            if selectionRange.length > 0, token.kind == .inlineLatex || token.kind == .blockLatex, NSIntersectionRange(
+                selectionRange,
+                token.range,
+            ).length > 0 {
                 indices.insert(index)
                 continue
             }
-            if caretLocation >= start && caretLocation < end {
+            if caretLocation >= start, caretLocation < end {
                 indices.insert(index)
                 continue
             }
             if caretLocation == end {
                 let lastIndex = end - 1
-                if lastIndex >= start && lastIndex < text.length {
+                if lastIndex >= start, lastIndex < text.length {
                     let lastChar = text.substring(with: NSRange(location: lastIndex, length: 1))
                     if lastChar != "\n" {
                         indices.insert(index)
@@ -93,7 +96,8 @@ enum MarkdownDetection {
 
     /// Slow: parses tokens each call
     static func isInsideCodeBlock(range: NSRange, in text: String) -> Bool {
-        let codeTokens = MarkdownTokenizer.parseTokensViaAST(in: text).filter { $0.kind == .codeBlock || $0.kind == .inlineCode }
+        let codeTokens = MarkdownTokenizer.parseTokensViaAST(in: text)
+            .filter { $0.kind == .codeBlock || $0.kind == .inlineCode }
         return isInsideCodeBlock(range: range, codeTokens: codeTokens)
     }
 
@@ -108,9 +112,9 @@ enum MarkdownDetection {
             let start = token.range.location
             let end = start + token.range.length
             if range.length == 0 {
-                if range.location >= start && range.location <= end { return true }
+                if range.location >= start, range.location <= end { return true }
             } else {
-                if range.location < end && range.location + range.length > start { return true }
+                if range.location < end, range.location + range.length > start { return true }
             }
         }
         return false
@@ -132,7 +136,7 @@ enum MarkdownDetection {
         text.getCharacters(&buffer, range: scan)
         var count = 0
         var i = 0
-        while i + 2 < length {                           // i can reach length - 3
+        while i + 2 < length { // i can reach length - 3
             if buffer[i] == 0x60, buffer[i + 1] == 0x60, buffer[i + 2] == 0x60 {
                 count += 1
                 i += 3
@@ -149,7 +153,7 @@ enum MarkdownDetection {
         var start = 0
         while start < text.length {
             let hit = text.range(
-                of: ":::", options: .literal, range: NSRange(location: start, length: text.length - start)
+                of: ":::", options: .literal, range: NSRange(location: start, length: text.length - start),
             )
             guard hit.location != NSNotFound else { break }
             let line = text.lineRange(for: hit)
@@ -174,18 +178,17 @@ enum MarkdownDetection {
         for token in latexTokens {
             let start = token.range.location
             let end = start + token.range.length
-            if location >= start && location <= end { return true }
+            if location >= start, location <= end { return true }
         }
         return false
     }
-
 }
 
 extension FenceCensus {
     init(in text: NSString) {
         self.init(
             backticks: MarkdownDetection.tripleBacktickCount(in: text),
-            directives: MarkdownDetection.directiveFences(in: text)
+            directives: MarkdownDetection.directiveFences(in: text),
         )
     }
 }

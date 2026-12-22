@@ -23,7 +23,7 @@ struct DocumentSyncStage: Equatable, Sendable {
         isWritingToolsActive: Bool,
         outgoingDocument: String?,
         ready: UInt64?,
-        result: WritingResult?
+        result: WritingResult?,
     ) -> (Self, DocumentWrite?) {
         switch change {
         case .baseline, .beginWritingTools:

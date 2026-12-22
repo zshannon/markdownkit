@@ -12,9 +12,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -43,20 +43,20 @@ extension TableGridLayout {
         let t = tableRect, b = Self.borderWidth
         let gutterMid = t.minY - Self.gutter.top / 2
         switch marker {
-        case .columnHandle(let c):
+        case let .columnHandle(c):
             let mid = (columnLeft[c] + columnLeft[c + 1] - b) / 2
             return CGRect(x: mid - Self.handleLength / 2, y: gutterMid - Self.handleThickness / 2,
                           width: Self.handleLength, height: Self.handleThickness)
-        case .rowHandle(let r):
+        case let .rowHandle(r):
             let length = min(Self.handleLength, rowHeight(r) - 6)
             let mid = rowTop[r] + rowHeight(r) / 2
             // Thinner than column handles: it sits in the first cell's padding.
             return CGRect(x: t.minX + 3, y: mid - length / 2, width: 4, height: length)
-        case .insertColumn(let i):
+        case let .insertColumn(i):
             let d = Self.plusDiameter
             let x = min(max(columnLeft[i] - b / 2, d / 2), size.width - d / 2)
             return CGRect(x: x - d / 2, y: gutterMid - d / 2, width: d, height: d)
-        case .insertRow(let i):
+        case let .insertRow(i):
             let d = Self.plusDiameter
             return CGRect(x: t.minX + 1, y: rowTop[i] - b / 2 - d / 2, width: d, height: d)
         case .addRow:
@@ -83,13 +83,13 @@ extension TableGridLayout {
             }
             // Near a column border, in the top gutter or the header row.
             if p.y < rowTop[1] {
-                for i in 0...columnCount where abs(columnLeft[i] - Self.borderWidth / 2 - p.x) < 12 {
+                for i in 0 ... columnCount where abs(columnLeft[i] - Self.borderWidth / 2 - p.x) < 12 {
                     markers.append(.insertColumn(i))
                 }
             }
             // Near a row border below the header, at the table's left edge.
             if p.x < t.minX + 28 {
-                for i in 1...rowCount where abs(rowTop[i] - Self.borderWidth / 2 - p.y) < 8 {
+                for i in 1 ... rowCount where abs(rowTop[i] - Self.borderWidth / 2 - p.y) < 8 {
                     markers.append(.insertRow(i))
                 }
             }
@@ -107,21 +107,30 @@ extension TableGridLayout {
 
     private static func priority(_ marker: TableGridMarker) -> Int {
         switch marker {
-        case .insertColumn, .insertRow: return 0
-        case .columnHandle, .rowHandle: return 1
-        case .addRow, .addColumn: return 2
+        case .insertColumn, .insertRow: 0
+        case .columnHandle, .rowHandle: 1
+        case .addRow, .addColumn: 2
         }
     }
 
     /// Draws `markers`; `highlighted` (under the pointer) in the accent color.
-    func drawMarkers(_ markers: [TableGridMarker], highlighted: TableGridMarker?, accent: PlatformColor, muted: PlatformColor) {
+    func drawMarkers(
+        _ markers: [TableGridMarker],
+        highlighted: TableGridMarker?,
+        accent: PlatformColor,
+        muted: PlatformColor,
+    ) {
         for marker in markers {
             let r = rect(for: marker)
             let hot = marker == highlighted
             switch marker {
             case .columnHandle, .rowHandle:
                 (hot ? accent : muted.withAlphaComponent(0.45)).setFill()
-                PlatformBezierPath(roundedRect: r, xRadius: r.width.mdMin(r.height) / 2, yRadius: r.width.mdMin(r.height) / 2).fill()
+                PlatformBezierPath(
+                    roundedRect: r,
+                    xRadius: r.width.mdMin(r.height) / 2,
+                    yRadius: r.width.mdMin(r.height) / 2,
+                ).fill()
             case .insertColumn, .insertRow:
                 (hot ? accent : accent.withAlphaComponent(0.85)).setFill()
                 PlatformBezierPath(ovalIn: r).fill()
@@ -148,12 +157,15 @@ extension TableGridLayout {
     }
 
     /// The table after the "+" marker's insert, and the cell to edit next; nil for handles.
-    func apply(_ marker: TableGridMarker, to table: MarkdownTable) -> (table: MarkdownTable, focus: (row: Int, column: Int), actionName: String)? {
+    func apply(_ marker: TableGridMarker, to table: MarkdownTable) -> (table: MarkdownTable, focus: (
+        row: Int,
+        column: Int,
+    ), actionName: String)? {
         var t = table
         switch marker {
-        case .insertColumn(let i): t.insertColumn(at: i); return (t, (0, i), "Insert Column")
+        case let .insertColumn(i): t.insertColumn(at: i); return (t, (0, i), "Insert Column")
         case .addColumn: t.insertColumn(at: t.columnCount); return (t, (0, t.columnCount - 1), "Add Column")
-        case .insertRow(let i): t.insertRow(at: i); return (t, (i, 0), "Insert Row")
+        case let .insertRow(i): t.insertRow(at: i); return (t, (i, 0), "Insert Row")
         case .addRow: t.insertRow(at: t.rowCount); return (t, (t.rowCount - 1, 0), "Add Row")
         case .columnHandle, .rowHandle: return nil
         }

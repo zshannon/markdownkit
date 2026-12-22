@@ -7,21 +7,23 @@
 
 // Small helper values for heading size/spacing, plus shared text measurements.
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 
 enum HeadingHelpers {
-
     /// Use heading context to scale LaTeX font size consistently with surrounding text.
     static func latexFontSize(
         for token: MarkdownToken,
         tokens: [MarkdownToken],
         baseFont: PlatformFont,
-        configuration: HeadingStyle = .default
+        configuration: HeadingStyle = .default,
     ) -> CGFloat {
-        if let headingToken = tokens.first(where: { $0.kind == .heading && NSLocationInRange(token.contentRange.location, $0.contentRange) }) {
+        if let headingToken = tokens.first(where: { $0.kind == .heading && NSLocationInRange(
+            token.contentRange.location,
+            $0.contentRange,
+        ) }) {
             let level = headingToken.markerRanges.first?.length ?? 1
             return baseFont.pointSize * configuration.fontMultiplier(for: level)
         }
@@ -52,11 +54,11 @@ enum HeadingHelpers {
 
     static func checkboxExtraSpacing(
         font: PlatformFont,
-        configuration: CheckboxStyle = .default
+        configuration: CheckboxStyle = .default,
     ) -> CGFloat {
         max(
             configuration.minimumExtraSpacing,
-            ceil(font.pointSize * configuration.extraSpacingPerFontPointFraction)
+            ceil(font.pointSize * configuration.extraSpacingPerFontPointFraction),
         )
     }
 }

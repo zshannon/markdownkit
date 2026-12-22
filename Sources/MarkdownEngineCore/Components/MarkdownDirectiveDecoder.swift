@@ -26,11 +26,12 @@ struct MarkdownDirectiveError: Equatable, LocalizedError {
         case let .unsupported(type): "“\(attribute)” is a \(type), which an attribute can't hold."
         }
     }
+
     let reason: Reason
 }
 
 struct MarkdownDirectiveDecoder {
-    func decode<Props: Decodable>(_ type: Props.Type, from directive: MarkdownDirective) throws -> Props {
+    func decode<Props: Decodable>(_: Props.Type, from directive: MarkdownDirective) throws -> Props {
         try Props(from: DirectiveDecoder(attributes: DirectiveAttributes(directive), component: directive.name))
     }
 }
@@ -75,7 +76,7 @@ private struct DirectiveDecoder: Decoder {
     let component: String
     let userInfo: [CodingUserInfoKey: Any] = [:]
 
-    func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedDecodingContainer<Key> {
+    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedDecodingContainer<Key> {
         KeyedDecodingContainer(DirectiveContainer(attributes: attributes))
     }
 
@@ -110,7 +111,7 @@ private struct DirectiveContainer<Key: CodingKey>: KeyedDecodingContainerProtoco
             return try T(from: AttributeDecoder(attribute: key.stringValue, value: value))
         } catch is DecodingError {
             throw MarkdownDirectiveError(
-                attribute: key.stringValue, reason: .invalid(type: "\(type)", value: value.text)
+                attribute: key.stringValue, reason: .invalid(type: "\(type)", value: value.text),
             )
         }
     }
@@ -120,7 +121,7 @@ private struct DirectiveContainer<Key: CodingKey>: KeyedDecodingContainerProtoco
     }
 
     func nestedContainer<NestedKey: CodingKey>(
-        keyedBy type: NestedKey.Type, forKey key: Key
+        keyedBy _: NestedKey.Type, forKey key: Key,
     ) throws -> KeyedDecodingContainer<NestedKey> {
         throw MarkdownDirectiveError(attribute: key.stringValue, reason: .unsupported(type: "nested value"))
     }
@@ -145,13 +146,13 @@ private struct AttributeDecoder: Decoder, SingleValueDecodingContainer {
     let userInfo: [CodingUserInfoKey: Any] = [:]
     let value: DirectiveAttributes.Value
 
-    func container<Key: CodingKey>(keyedBy type: Key.Type) throws -> KeyedDecodingContainer<Key> {
+    func container<Key: CodingKey>(keyedBy _: Key.Type) throws -> KeyedDecodingContainer<Key> {
         throw MarkdownDirectiveError(attribute: attribute, reason: .unsupported(type: "nested value"))
     }
 
     func decode<T: Decodable>(_ type: T.Type) throws -> T {
         if case .flag = value, let on = true as? T { return on }
-        guard let parser = type as? any (Decodable & LosslessStringConvertible).Type else { return try T(from: self) }
+        guard let parser = type as? any(Decodable & LosslessStringConvertible).Type else { return try T(from: self) }
         guard let parsed = parser.init(value.text) as? T else {
             throw DecodingError.dataCorrupted(DecodingError.Context(codingPath: [], debugDescription: value.text))
         }

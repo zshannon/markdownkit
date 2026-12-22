@@ -8,78 +8,78 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 
-public typealias PlatformFont = NSFont
-public typealias PlatformColor = NSColor
-public typealias PlatformImage = NSImage
-public typealias PlatformFontDescriptor = NSFontDescriptor
-public typealias PlatformBezierPath = NSBezierPath
-public typealias PlatformTextView = NSTextView
+    public typealias PlatformFont = NSFont
+    public typealias PlatformColor = NSColor
+    public typealias PlatformImage = NSImage
+    public typealias PlatformFontDescriptor = NSFontDescriptor
+    public typealias PlatformBezierPath = NSBezierPath
+    public typealias PlatformTextView = NSTextView
 #else
-import UIKit
+    import UIKit
 
-public typealias PlatformFont = UIFont
-public typealias PlatformColor = UIColor
-public typealias PlatformImage = UIImage
-public typealias PlatformFontDescriptor = UIFontDescriptor
-public typealias PlatformBezierPath = UIBezierPath
-public typealias PlatformTextView = UITextView
+    public typealias PlatformFont = UIFont
+    public typealias PlatformColor = UIColor
+    public typealias PlatformImage = UIImage
+    public typealias PlatformFontDescriptor = UIFontDescriptor
+    public typealias PlatformBezierPath = UIBezierPath
+    public typealias PlatformTextView = UITextView
 #endif
 
 // MARK: - Appearance
 
 #if os(macOS)
-public typealias PlatformAppearance = NSAppearance
+    public typealias PlatformAppearance = NSAppearance
 #else
-public typealias PlatformAppearance = UITraitCollection
+    public typealias PlatformAppearance = UITraitCollection
 #endif
 
 extension PlatformAppearance {
     /// The appearance the app is currently drawing with.
     static var mdCurrent: PlatformAppearance {
         #if os(macOS)
-        NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
+            NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
         #else
-        UITraitCollection.current
+            UITraitCollection.current
         #endif
     }
 
     func mdPerformAsCurrent(_ block: () -> Void) {
         #if os(macOS)
-        performAsCurrentDrawingAppearance(block)
+            performAsCurrentDrawingAppearance(block)
         #else
-        performAsCurrent(block)
+            performAsCurrent(block)
         #endif
     }
 }
 
-extension PlatformColor {
+public extension PlatformColor {
     /// Resolves a dynamic (light/dark) color to concrete sRGB components
     /// under `appearance`, so `withAlphaComponent` doesn't freeze the wrong variant.
-    func mdResolved(in appearance: PlatformAppearance) -> PlatformColor {
+    internal func mdResolved(in appearance: PlatformAppearance) -> PlatformColor {
         #if os(macOS)
-        var resolved: PlatformColor = self
-        appearance.performAsCurrentDrawingAppearance {
-            resolved = self.usingColorSpace(.sRGB) ?? self
-        }
-        return resolved
+            var resolved: PlatformColor = self
+            appearance.performAsCurrentDrawingAppearance {
+                resolved = self.usingColorSpace(.sRGB) ?? self
+            }
+            return resolved
         #else
-        return resolvedColor(with: appearance)
+            return resolvedColor(with: appearance)
         #endif
     }
 
     // Semantic system colors under one name on both platforms.
     #if os(macOS)
-    public static var mdLabel: PlatformColor { .labelColor }
-    public static var mdSecondaryLabel: PlatformColor { .secondaryLabelColor }
-    public static var mdTertiaryLabel: PlatformColor { .tertiaryLabelColor }
-    public static var mdLink: PlatformColor { .linkColor }
+        static var mdLabel: PlatformColor { .labelColor }
+        static var mdSecondaryLabel: PlatformColor { .secondaryLabelColor }
+        static var mdTertiaryLabel: PlatformColor { .tertiaryLabelColor }
+        static var mdLink: PlatformColor { .linkColor }
     #else
-    public static var mdLabel: PlatformColor { .label }
-    public static var mdSecondaryLabel: PlatformColor { .secondaryLabel }
-    public static var mdTertiaryLabel: PlatformColor { .tertiaryLabel }
-    public static var mdLink: PlatformColor { .link }
+        static var mdLabel: PlatformColor { .label }
+        static var mdSecondaryLabel: PlatformColor { .secondaryLabel }
+        static var mdTertiaryLabel: PlatformColor { .tertiaryLabel }
+        static var mdLink: PlatformColor { .link }
     #endif
 }
 
@@ -89,33 +89,33 @@ extension PlatformImage {
     /// Draws an image in a top-left-origin (flipped) coordinate space on both platforms.
     static func mdDrawing(size: CGSize, _ draw: @escaping () -> Void) -> PlatformImage {
         #if os(macOS)
-        return NSImage(size: size, flipped: true) { _ in draw(); return true }
+            return NSImage(size: size, flipped: true) { _ in draw(); return true }
         #else
-        let format = UIGraphicsImageRendererFormat.preferred()
-        format.opaque = false
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in draw() }
+            let format = UIGraphicsImageRendererFormat.preferred()
+            format.opaque = false
+            return UIGraphicsImageRenderer(size: size, format: format).image { _ in draw() }
         #endif
     }
 }
 
 #if os(iOS) || os(visionOS)
-extension UIBezierPath {
-    /// AppKit spelling, so path-building code is shared.
-    func line(to point: CGPoint) { addLine(to: point) }
-}
+    extension UIBezierPath {
+        /// AppKit spelling, so path-building code is shared.
+        func line(to point: CGPoint) { addLine(to: point) }
+    }
 #endif
 
 // MARK: - Text view
 
 extension PlatformTextView {
     #if os(iOS) || os(visionOS)
-    /// AppKit spelling of the full document text.
-    var string: String { text ?? "" }
+        /// AppKit spelling of the full document text.
+        var string: String { text ?? "" }
 
-    func setSelectedRange(_ range: NSRange) { selectedRange = range }
+        func setSelectedRange(_ range: NSRange) { selectedRange = range }
 
-    /// UIScrollView's bounds are its visible rect.
-    var visibleRect: CGRect { bounds }
+        /// UIScrollView's bounds are its visible rect.
+        var visibleRect: CGRect { bounds }
     #endif
 
     /// Text storage as an optional on both platforms (non-optional on UIKit).
@@ -125,9 +125,9 @@ extension PlatformTextView {
 
     var mdSelectedRange: NSRange {
         #if os(macOS)
-        selectedRange()
+            selectedRange()
         #else
-        selectedRange
+            selectedRange
         #endif
     }
 
@@ -135,46 +135,45 @@ extension PlatformTextView {
     /// flagged as programmatic for the coordinator.
     @discardableResult
     func mdReplace(_ range: NSRange, with string: String) -> Bool {
-        let changed: Bool
-        if let tracker = mdEditTracker {
-            changed = tracker.withStorageMutation { replaceStorage(range, with: string) }
+        let changed: Bool = if let tracker = mdEditTracker {
+            tracker.withStorageMutation { replaceStorage(range, with: string) }
         } else {
-            changed = replaceStorage(range, with: string)
+            replaceStorage(range, with: string)
         }
         #if os(macOS)
-        // Notify once, after the storage edit and its delegate echoes settle.
-        if changed { didChangeText() }
+            // Notify once, after the storage edit and its delegate echoes settle.
+            if changed { didChangeText() }
         #endif
         return changed
     }
 
     private func replaceStorage(_ range: NSRange, with string: String) -> Bool {
         #if os(macOS)
-        guard let textStorage, shouldChangeText(in: range, replacementString: string) else { return false }
-        textStorage.replaceCharacters(in: range, with: string)
+            guard let textStorage, shouldChangeText(in: range, replacementString: string) else { return false }
+            textStorage.replaceCharacters(in: range, with: string)
         #else
-        // Write the storage directly: `replace(_:withText:)` runs the text
-        // through input processing (smart dashes turn a table's `---` into `—`).
-        let storage = textStorage
-        guard NSMaxRange(range) <= storage.length else { return false }
-        let previous = storage.attributedSubstring(from: range).string
-        let inserted = NSRange(location: range.location, length: (string as NSString).length)
-        undoManager?.registerUndo(withTarget: self) { tv in
-            tv.mdReplace(inserted, with: previous)
-            // Undo/redo isn't a coordinator-driven edit: let it sync and restyle.
-            tv.delegate?.textViewDidChange?(tv)
-            // Without a typed edit's range that restyles around the caret, wherever that is.
-            let restored = NSRange(location: range.location, length: (previous as NSString).length)
-            tv.mdEditTracker?.restyleParagraphs([restored], in: tv)
-        }
-        let caret = selectedRange
-        storage.replaceCharacters(in: range, with: string)
-        // Keep the caret where it was relative to the edit.
-        if caret.location >= NSMaxRange(range) {
-            selectedRange = NSRange(location: caret.location - range.length + inserted.length, length: caret.length)
-        } else if caret.location > range.location {
-            selectedRange = NSRange(location: NSMaxRange(inserted), length: 0)
-        }
+            // Write the storage directly: `replace(_:withText:)` runs the text
+            // through input processing (smart dashes turn a table's `---` into `—`).
+            let storage = textStorage
+            guard NSMaxRange(range) <= storage.length else { return false }
+            let previous = storage.attributedSubstring(from: range).string
+            let inserted = NSRange(location: range.location, length: (string as NSString).length)
+            undoManager?.registerUndo(withTarget: self) { tv in
+                tv.mdReplace(inserted, with: previous)
+                // Undo/redo isn't a coordinator-driven edit: let it sync and restyle.
+                tv.delegate?.textViewDidChange?(tv)
+                // Without a typed edit's range that restyles around the caret, wherever that is.
+                let restored = NSRange(location: range.location, length: (previous as NSString).length)
+                tv.mdEditTracker?.restyleParagraphs([restored], in: tv)
+            }
+            let caret = selectedRange
+            storage.replaceCharacters(in: range, with: string)
+            // Keep the caret where it was relative to the edit.
+            if caret.location >= NSMaxRange(range) {
+                selectedRange = NSRange(location: caret.location - range.length + inserted.length, length: caret.length)
+            } else if caret.location > range.location {
+                selectedRange = NSRange(location: NSMaxRange(inserted), length: 0)
+            }
         #endif
         return true
     }
@@ -183,23 +182,25 @@ extension PlatformTextView {
 // MARK: - Fonts
 
 #if os(iOS) || os(visionOS)
-extension UIFontDescriptor.SymbolicTraits {
-    // AppKit spellings, so trait code is shared.
-    static let bold: Self = .traitBold
-    static let italic: Self = .traitItalic
-    static let monoSpace: Self = .traitMonoSpace
-}
+    extension UIFontDescriptor.SymbolicTraits {
+        // AppKit spellings, so trait code is shared.
+        static let bold: Self = .traitBold
+        static let italic: Self = .traitItalic
+        static let monoSpace: Self = .traitMonoSpace
+    }
 #endif
 
 extension PlatformFont {
     /// `descriptor` with its symbolic traits replaced by `traits`; nil if the
     /// family has no such face.
-    static func md(descriptor: PlatformFontDescriptor, traits: PlatformFontDescriptor.SymbolicTraits, size: CGFloat) -> PlatformFont? {
+    static func md(descriptor: PlatformFontDescriptor, traits: PlatformFontDescriptor.SymbolicTraits,
+                   size: CGFloat) -> PlatformFont?
+    {
         #if os(macOS)
-        return PlatformFont(descriptor: descriptor.withSymbolicTraits(traits), size: size)
+            return PlatformFont(descriptor: descriptor.withSymbolicTraits(traits), size: size)
         #else
-        guard let d = descriptor.withSymbolicTraits(traits) else { return nil }
-        return PlatformFont(descriptor: d, size: size)
+            guard let d = descriptor.withSymbolicTraits(traits) else { return nil }
+            return PlatformFont(descriptor: d, size: size)
         #endif
     }
 }
@@ -207,46 +208,46 @@ extension PlatformFont {
 // MARK: - Attribute keys and values
 
 #if os(iOS) || os(visionOS)
-extension NSAttributedString.Key {
-    /// AppKit's spelling-state key. UIKit has no equivalent; the attribute is
-    /// inert there but keeps the styler's output identical across platforms.
-    static let spellingState = NSAttributedString.Key("NSSpellingState")
-}
+    extension NSAttributedString.Key {
+        /// AppKit's spelling-state key. UIKit has no equivalent; the attribute is
+        /// inert there but keeps the styler's output identical across platforms.
+        static let spellingState = NSAttributedString.Key("NSSpellingState")
+    }
 #endif
 
 extension NSValue {
     convenience init(mdRect rect: CGRect) {
         #if os(macOS)
-        self.init(rect: rect)
+            self.init(rect: rect)
         #else
-        self.init(cgRect: rect)
+            self.init(cgRect: rect)
         #endif
     }
 
     var mdRect: CGRect {
         #if os(macOS)
-        rectValue
+            rectValue
         #else
-        cgRectValue
+            cgRectValue
         #endif
     }
 }
 
-extension PlatformColor {
+public extension PlatformColor {
     #if os(macOS)
-    public static var mdTextBackground: PlatformColor { .textBackgroundColor }
+        static var mdTextBackground: PlatformColor { .textBackgroundColor }
     #else
-    public static var mdTextBackground: PlatformColor { .systemBackground }
+        static var mdTextBackground: PlatformColor { .systemBackground }
     #endif
 
     /// sRGB components, or nil for pattern / non-convertible colors.
-    var mdRGB: (r: CGFloat, g: CGFloat, b: CGFloat)? {
+    internal var mdRGB: (r: CGFloat, g: CGFloat, b: CGFloat)? {
         #if os(macOS)
-        guard let c = usingColorSpace(.deviceRGB) else { return nil }
-        return (c.redComponent, c.greenComponent, c.blueComponent)
+            guard let c = usingColorSpace(.deviceRGB) else { return nil }
+            return (c.redComponent, c.greenComponent, c.blueComponent)
         #else
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        return getRed(&r, green: &g, blue: &b, alpha: &a) ? (r, g, b) : nil
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            return getRed(&r, green: &g, blue: &b, alpha: &a) ? (r, g, b) : nil
         #endif
     }
 }
@@ -274,11 +275,11 @@ protocol MarkdownLayoutHost: AnyObject {
 
 extension NSTextLayoutManager {
     #if os(macOS)
-    /// The editor view driving this layout manager, if any.
-    var mdHost: MarkdownLayoutHost? { textContainer?.textView as? MarkdownLayoutHost }
+        /// The editor view driving this layout manager, if any.
+        var mdHost: MarkdownLayoutHost? { textContainer?.textView as? MarkdownLayoutHost }
     #else
-    /// UIKit text containers have no view back-pointer.
-    var mdHost: MarkdownLayoutHost? { (delegate as? MarkdownLayoutManagerDelegate)?.host }
+        /// UIKit text containers have no view back-pointer.
+        var mdHost: MarkdownLayoutHost? { (delegate as? MarkdownLayoutManagerDelegate)?.host }
     #endif
 }
 
@@ -288,27 +289,27 @@ extension NSTextLayoutManager {
 /// natively top-left on UIKit) so NSString/NSImage/UIImage drawing lands in it.
 func mdPushGraphicsContext(_ cgContext: CGContext) {
     #if os(macOS)
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(cgContext: cgContext, flipped: true)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: cgContext, flipped: true)
     #else
-    UIGraphicsPushContext(cgContext)
+        UIGraphicsPushContext(cgContext)
     #endif
 }
 
 func mdPopGraphicsContext() {
     #if os(macOS)
-    NSGraphicsContext.restoreGraphicsState()
+        NSGraphicsContext.restoreGraphicsState()
     #else
-    UIGraphicsPopContext()
+        UIGraphicsPopContext()
     #endif
 }
 
 extension PlatformImage {
     static func mdSymbol(_ name: String) -> PlatformImage? {
         #if os(macOS)
-        PlatformImage(systemSymbolName: name, accessibilityDescription: nil)
+            PlatformImage(systemSymbolName: name, accessibilityDescription: nil)
         #else
-        PlatformImage(systemName: name)
+            PlatformImage(systemName: name)
         #endif
     }
 }
@@ -316,9 +317,9 @@ extension PlatformImage {
 extension PlatformImage {
     func mdApplying(_ config: PlatformImage.SymbolConfiguration) -> PlatformImage? {
         #if os(macOS)
-        withSymbolConfiguration(config)
+            withSymbolConfiguration(config)
         #else
-        applyingSymbolConfiguration(config)
+            applyingSymbolConfiguration(config)
         #endif
     }
 }
@@ -329,10 +330,11 @@ public enum MarkdownPlatform {
     /// Whether the app is currently drawing in a dark appearance.
     public static var isDarkAppearance: Bool {
         #if os(macOS)
-        let appearance = NSApp?.keyWindow?.effectiveAppearance ?? NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
-        return appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            let appearance = NSApp?.keyWindow?.effectiveAppearance ?? NSApp?.effectiveAppearance ?? NSAppearance
+                .currentDrawing()
+            return appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         #else
-        return UITraitCollection.current.userInterfaceStyle == .dark
+            return UITraitCollection.current.userInterfaceStyle == .dark
         #endif
     }
 
@@ -364,9 +366,9 @@ extension PlatformFont {
         let base = PlatformFont.systemFont(ofSize: size)
         guard let descriptor = base.fontDescriptor.withDesign(design) else { return base }
         #if os(macOS)
-        return PlatformFont(descriptor: descriptor, size: size) ?? base
+            return PlatformFont(descriptor: descriptor, size: size) ?? base
         #else
-        return PlatformFont(descriptor: descriptor, size: size)
+            return PlatformFont(descriptor: descriptor, size: size)
         #endif
     }
 }

@@ -124,6 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checking is enabled.
 
 ### Fixed
+- Switching documents while `onDropFiles` is still storing a dropped file no
+  longer inserts its markdown into the new document.
 - Typing right beside a `$$` block no longer joins the text to a line that isn't
   empty. It gets a line of its own.
 - Text that differs from earlier text only in its Unicode normalization (`é` as one

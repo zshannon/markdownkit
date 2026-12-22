@@ -7,35 +7,39 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 private struct FakeDiagrams: DiagramRenderer {
     var ready = true
     func supports(language: String) -> Bool { language.lowercased() == "mermaid" }
-    func image(language: String, source: String, maxWidth: CGFloat, theme: MarkdownEditorTheme) -> DiagramImage? {
+    func image(language _: String, source _: String, maxWidth _: CGFloat,
+               theme _: MarkdownEditorTheme) -> DiagramImage?
+    {
         guard ready else { return nil }
         let size = CGSize(width: 300, height: 120)
         #if os(macOS)
-        return DiagramImage(image: NSImage(size: size), size: size)
+            return DiagramImage(image: NSImage(size: size), size: size)
         #else
-        return DiagramImage(image: UIGraphicsImageRenderer(size: size).image { _ in }, size: size)
+            return DiagramImage(image: UIGraphicsImageRenderer(size: size).image { _ in }, size: size)
         #endif
     }
+
     func fingerprint() -> AnyHashable { ready }
 }
 
 @MainActor
 @Suite("Diagram blocks")
 struct DiagramStylingTests {
-
     private let text = "Intro\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\nOutro\n"
 
-    private func styled(_ text: String, diagrams: any DiagramRenderer, caret: Int = -1, active: Set<Int> = []) -> NSAttributedString {
+    private func styled(_ text: String, diagrams: any DiagramRenderer, caret: Int = -1,
+                        active: Set<Int> = []) -> NSAttributedString
+    {
         var configuration = MarkdownEditorConfiguration.default
         configuration.services.diagrams = diagrams
         let font = PlatformFont.systemFont(ofSize: 14)
@@ -51,7 +55,8 @@ struct DiagramStylingTests {
         TextStylingService.applyStyledRanges(
             MarkdownStyler.styleAttributes(text: text, fontName: font.fontName, fontSize: 14, caretLocation: caret,
                                            activeTokenIndices: active, configuration: configuration),
-            paragraphs: paragraphs, baseAttributes: [.font: font], to: storage)
+            paragraphs: paragraphs, baseAttributes: [.font: font], to: storage,
+        )
         return storage
     }
 

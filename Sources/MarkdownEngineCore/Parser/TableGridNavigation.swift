@@ -43,7 +43,8 @@ extension MarkdownTable {
         }
         switch move {
         case .next:
-            if column < lastColumn { return .focus(table: self, row: row, column: column + 1, actionName: "Edit Table") }
+            if column <
+                lastColumn { return .focus(table: self, row: row, column: column + 1, actionName: "Edit Table") }
             if row < lastRow { return .focus(table: self, row: row + 1, column: 0, actionName: "Edit Table") }
             return .focus(table: grown(), row: row + 1, column: 0, actionName: "Add Row")
         case .previous:
@@ -131,7 +132,10 @@ extension MarkdownTable {
         return [
             [
                 TableGridCommand(title: "Insert Column Left", action: .edit { $0.insertColumn(at: c); return (0, c) }),
-                TableGridCommand(title: "Insert Column Right", action: .edit { $0.insertColumn(at: c + 1); return (0, c + 1) }),
+                TableGridCommand(
+                    title: "Insert Column Right",
+                    action: .edit { $0.insertColumn(at: c + 1); return (0, c + 1) },
+                ),
             ],
             [
                 TableGridCommand(title: "Move Column Left", isEnabled: c > 0,
@@ -144,9 +148,16 @@ extension MarkdownTable {
                 TableGridCommand(title: "Fit Width to Content", isEnabled: columnWidths[c] != .auto,
                                  action: .edit { $0.columnWidths[c] = .auto; return nil }),
                 TableGridCommand(title: "Fit All Columns to Content", isEnabled: columnWidths.contains { $0 != .auto },
-                                 action: .edit { $0.columnWidths = Array(repeating: .auto, count: $0.columnCount); return nil }),
+                                 action: .edit { $0.columnWidths = Array(
+                                     repeating: .auto,
+                                     count: $0.columnCount,
+                                 ); return nil }),
             ],
-            [TableGridCommand(title: "Delete Column", isEnabled: columnCount > 1, action: .edit { $0.removeColumn(c); return nil })],
+            [TableGridCommand(
+                title: "Delete Column",
+                isEnabled: columnCount > 1,
+                action: .edit { $0.removeColumn(c); return nil },
+            )],
         ]
     }
 
@@ -154,11 +165,22 @@ extension MarkdownTable {
     func rowCommands(_ r: Int) -> [[TableGridCommand]] {
         [
             [
-                TableGridCommand(title: "Insert Row Above", isEnabled: r > 0, action: .edit { $0.insertRow(at: r); return (r, 0) }),
-                TableGridCommand(title: "Insert Row Below", action: .edit { $0.insertRow(at: r + 1); return (r + 1, 0) }),
+                TableGridCommand(
+                    title: "Insert Row Above",
+                    isEnabled: r > 0,
+                    action: .edit { $0.insertRow(at: r); return (r, 0) },
+                ),
+                TableGridCommand(
+                    title: "Insert Row Below",
+                    action: .edit { $0.insertRow(at: r + 1); return (r + 1, 0) },
+                ),
             ],
             [
-                TableGridCommand(title: "Move Row Up", isEnabled: r > 1, action: .edit { $0.moveRow(r, to: r - 1); return nil }),
+                TableGridCommand(
+                    title: "Move Row Up",
+                    isEnabled: r > 1,
+                    action: .edit { $0.moveRow(r, to: r - 1); return nil },
+                ),
                 TableGridCommand(title: "Move Row Down", isEnabled: r > 0 && r < rowCount - 1,
                                  action: .edit { $0.moveRow(r, to: r + 1); return nil }),
             ],

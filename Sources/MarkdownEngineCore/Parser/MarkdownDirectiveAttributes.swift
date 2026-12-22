@@ -87,7 +87,7 @@ extension MarkdownDirectiveAttributes {
     }
 
     private static func removePrefix(
-        of rest: inout Substring.UnicodeScalarView, while predicate: (Unicode.Scalar) -> Bool
+        of rest: inout Substring.UnicodeScalarView, while predicate: (Unicode.Scalar) -> Bool,
     ) -> String {
         let prefix = rest.prefix(while: predicate)
         rest = rest[prefix.endIndex...]

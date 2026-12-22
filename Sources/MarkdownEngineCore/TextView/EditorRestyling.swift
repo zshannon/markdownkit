@@ -8,11 +8,11 @@ extension PlatformEditorCoordinator {
 
     /// The tokens to style as active when the shell styles text itself, with `revealed` as Markdown.
     func activeIndices(
-        in text: NSString, revealed: RevealedSource, selection: NSRange, tokens: [MarkdownToken]
+        in text: NSString, revealed: RevealedSource, selection: NSRange, tokens: [MarkdownToken],
     ) -> Set<Int> {
         let indices = MarkdownDetection.computeActiveTokenIndices(
             selectionRange: selection, tokens: tokens, in: text,
-            tableReveal: showsTableGrids ? .only(revealed.table) : .caret
+            tableReveal: showsTableGrids ? .only(revealed.table) : .caret,
         )
         return indices.union(tokens.indices.filter {
             tokens[$0].kind.isDirective && tokens[$0].range.location == revealed.component
@@ -37,7 +37,7 @@ extension PlatformEditorCoordinator {
             caret: CaretContext(location: min(selection.location, text.length), string: string),
             component: caretComponent(at: selection.location, in: text, tokens: tokens),
             storageGeneration: storageGeneration(of: view),
-            table: caretTable(at: selection.location, tokens: tokens)
+            table: caretTable(at: selection.location, tokens: tokens),
         )
     }
 
@@ -48,7 +48,7 @@ extension PlatformEditorCoordinator {
         runtime.send(.refresh(
             facts: restyleFacts(in: view, selection: view.mdSelectedRange, tokens: documentTokens(in: view)),
             keepsTopLine: keepsTopLine,
-            spans: ranges.map(TextSpan.init)
+            spans: ranges.map(TextSpan.init),
         ))
     }
 
@@ -56,14 +56,14 @@ extension PlatformEditorCoordinator {
         followsLink: Bool = false,
         in view: PlatformEditorTextView,
         interaction: SelectionChange.Interaction = .other,
-        tokens: [MarkdownToken]
+        tokens: [MarkdownToken],
     ) -> SelectionChange {
         let selection = view.mdSelectedRange
         return SelectionChange(
             facts: restyleFacts(in: view, selection: selection, tokens: tokens),
             followsLink: followsLink,
             interaction: interaction,
-            selection: TextSpan(selection)
+            selection: TextSpan(selection),
         )
     }
 
@@ -72,9 +72,9 @@ extension PlatformEditorCoordinator {
         view.keepingTopLine {
             apply(plan, to: view)
             #if os(macOS)
-            if let scrollView = view.enclosingScrollView {
-                view.recalcOverscroll(for: scrollView, forceFullLayout: false)
-            }
+                if let scrollView = view.enclosingScrollView {
+                    view.recalcOverscroll(for: scrollView, forceFullLayout: false)
+                }
             #endif
         }
         // The components move with the text at once, instead of with the next update.
@@ -94,7 +94,7 @@ extension PlatformEditorCoordinator {
             paragraphs: restyledParagraphs(in: text, plan: plan, platform: .current, tokens: tokens),
             showsCaret: plan.showsCaret,
             tokens: tokens,
-            to: view
+            to: view,
         )
         guard plan.selectsOpenedToken, view.mdSelectedRange.length == 0 else { return }
         let opened = plan.activeTokens.subtracting(plan.previousActiveTokens).map { tokens[$0] }
@@ -109,12 +109,13 @@ extension PlatformEditorCoordinator {
         let tokens = documentTokens(in: view)
         applyRestyle(
             activeTokens: showsCaret ? activeIndices(
-                in: view.string as NSString, revealed: session.revealed, selection: view.mdSelectedRange, tokens: tokens
+                in: view.string as NSString, revealed: session.revealed, selection: view.mdSelectedRange,
+                tokens: tokens,
             ) : [],
             paragraphs: paragraphs,
             showsCaret: showsCaret,
             tokens: tokens,
-            to: view
+            to: view,
         )
     }
 
@@ -138,7 +139,7 @@ extension PlatformEditorCoordinator {
             span: TextSpan(table),
             tokens: Set(tokens.indices.filter {
                 tokens[$0].range.location >= table.location && NSMaxRange(tokens[$0].range) <= NSMaxRange(table)
-            })
+            }),
         )
     }
 }
@@ -172,7 +173,7 @@ extension CaretContext {
             location: location,
             paragraph: TextSpan((string as NSString).paragraphRange(for: NSRange(location: location, length: 0))),
             rule: MarkdownStyler.hrLineRange(at: location, in: string).map(TextSpan.init),
-            task: MarkdownStyler.taskSyntaxRange(at: location, in: string).map(TextSpan.init)
+            task: MarkdownStyler.taskSyntaxRange(at: location, in: string).map(TextSpan.init),
         )
     }
 }
@@ -180,7 +181,7 @@ extension CaretContext {
 /// The paragraphs whose presentation `plan` can change, including adjacent lines
 /// an edit may have joined or split. Only a fence change widens it to the document.
 func restyledParagraphs(
-    in text: NSString, plan: RestylePlan, platform: EditorPlatform, tokens: [MarkdownToken]
+    in text: NSString, plan: RestylePlan, platform: EditorPlatform, tokens: [MarkdownToken],
 ) -> [NSRange] {
     func clamped(_ span: TextSpan) -> NSRange {
         let location = min(span.location, text.length)
@@ -210,7 +211,11 @@ func restyledParagraphs(
         case .macOS: [.blockLatex, .inlineLatex]
         }
         for token in tokens where overlays.contains(token.kind)
-            && (NSIntersectionRange(token.range, edited).length > 0 || NSLocationInRange(edited.location, token.range)) {
+            && (NSIntersectionRange(token.range, edited).length > 0 || NSLocationInRange(
+                edited.location,
+                token.range,
+            ))
+        {
             result.append(text.paragraphRange(for: token.range))
             if token.kind == .table {
                 result += MarkdownFormulas.dependentTableParagraphs(in: text as String, excluding: token.range)
@@ -227,7 +232,8 @@ func restyledParagraphs(
         // Keep formulas scoped to the paragraphs crossed by the caret.
         let crossed = result.reduce(current, NSUnionRange)
         for token in tokens where [.blockLatex, .inlineLatex].contains(token.kind)
-            && NSIntersectionRange(token.range, crossed).length > 0 {
+            && NSIntersectionRange(token.range, crossed).length > 0
+        {
             result.append(text.paragraphRange(for: token.range))
         }
     case .spans:

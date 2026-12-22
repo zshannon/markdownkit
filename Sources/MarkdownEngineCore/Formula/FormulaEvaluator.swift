@@ -43,7 +43,8 @@ enum FormulaValue: Equatable, Sendable {
     static func number(from text: String) -> Double? {
         let t = text.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty, t.first != "+" || t.count > 1 else { return nil }
-        if t.hasSuffix("%"), let n = Double(t.dropLast().trimmingCharacters(in: .whitespaces)), n.isFinite { return n / 100 }
+        if t.hasSuffix("%"), let n = Double(t.dropLast().trimmingCharacters(in: .whitespaces)),
+           n.isFinite { return n / 100 }
         // Double("nan") / "inf" parse; they aren't numbers here.
         guard t.allSatisfy({ $0.isNumber || "+-.eE".contains($0) }), let n = Double(t), n.isFinite else { return nil }
         return n
@@ -86,7 +87,7 @@ final class FormulaEvaluator {
     /// The value of a cell, rounded as HyperFormula rounds its output.
     func displayValue(sheet: Int, row: Int, column: Int) -> FormulaValue {
         let value = cellValue(sheet: sheet, row: row, column: column)
-        if case .number(let n) = value { return .number(Self.round(n, precision: precisionRounding)) }
+        if case let .number(n) = value { return .number(Self.round(n, precision: precisionRounding)) }
         return value
     }
 
@@ -95,12 +96,12 @@ final class FormulaEvaluator {
         if let cached = cache[key] { return cached }
         guard sheet < workbook.sheets.count, row >= 0, column >= 0,
               row < workbook.sheets[sheet].cells.count, column < workbook.sheets[sheet].cells[row].count
-        else { return .blank }  // outside the table: an empty cell, as in a spreadsheet
+        else { return .blank } // outside the table: an empty cell, as in a spreadsheet
         let value: FormulaValue
         switch workbook.sheets[sheet].cells[row][column] {
-        case .literal(let v):
+        case let .literal(v):
             value = v
-        case .formula(let expression):
+        case let .formula(expression):
             guard let expression else { value = .error(.syntax); break }
             if inProgress.contains(key) { return .error(.cycle) }
             inProgress.insert(key)
@@ -132,8 +133,8 @@ final class FormulaEvaluator {
 
     func scalar(_ result: Result) -> FormulaValue {
         switch result {
-        case .value(let v): return v
-        case .range(let grid):
+        case let .value(v): return v
+        case let .range(grid):
             // A single-cell range is that cell; larger ones can't be one value.
             if grid.count == 1, grid[0].count == 1 { return grid[0][0] }
             return .error(.value)
@@ -146,32 +147,32 @@ final class FormulaEvaluator {
 
     func evaluate(_ expression: FormulaExpression, sheet: Int) -> Result {
         switch expression {
-        case .number(let n): return .value(.number(n))
-        case .string(let s): return .value(.string(s))
-        case .boolean(let b): return .value(.boolean(b))
-        case .cell(let ref):
+        case let .number(n): return .value(.number(n))
+        case let .string(s): return .value(.string(s))
+        case let .boolean(b): return .value(.boolean(b))
+        case let .cell(ref):
             guard let s = resolveSheet(ref.sheet, from: sheet) else { return .value(.error(.reference)) }
             return .value(cellValue(sheet: s, row: ref.row, column: ref.column))
-        case .range(let a, let b):
+        case let .range(a, b):
             guard let s = resolveSheet(a.sheet, from: sheet),
                   resolveSheet(b.sheet, from: sheet) == s else { return .value(.error(.reference)) }
-            let rows = min(a.row, b.row)...max(a.row, b.row)
-            let columns = min(a.column, b.column)...max(a.column, b.column)
+            let rows = min(a.row, b.row) ... max(a.row, b.row)
+            let columns = min(a.column, b.column) ... max(a.column, b.column)
             guard rows.count * columns.count <= 100_000 else { return .value(.error(.reference)) }
             return .range(rows.map { r in columns.map { c in cellValue(sheet: s, row: r, column: c) } })
-        case .unary(_, let operand):
+        case let .unary(_, operand):
             switch Self.toNumber(value(operand, sheet: sheet)) {
-            case .success(let n): return .value(.number(-n))
-            case .failure(let e): return .value(.error(e))
+            case let .success(n): return .value(.number(-n))
+            case let .failure(e): return .value(.error(e))
             }
-        case .percent(let operand):
+        case let .percent(operand):
             switch Self.toNumber(value(operand, sheet: sheet)) {
-            case .success(let n): return .value(.number(n / 100))
-            case .failure(let e): return .value(.error(e))
+            case let .success(n): return .value(.number(n / 100))
+            case let .failure(e): return .value(.error(e))
             }
-        case .binary(let op, let l, let r):
+        case let .binary(op, l, r):
             return .value(binary(op, value(l, sheet: sheet), value(r, sheet: sheet)))
-        case .call(let name, let args):
+        case let .call(name, args):
             return .value(FormulaFunctions.call(name, args, sheet: sheet, evaluator: self))
         }
     }
@@ -182,8 +183,8 @@ final class FormulaEvaluator {
     }
 
     private func binary(_ op: String, _ l: FormulaValue, _ r: FormulaValue) -> FormulaValue {
-        if case .error(let e) = l { return .error(e) }
-        if case .error(let e) = r { return .error(e) }
+        if case let .error(e) = l { return .error(e) }
+        if case let .error(e) = r { return .error(e) }
         switch op {
         case "&":
             return .string(Self.text(l) + Self.text(r))
@@ -199,8 +200,10 @@ final class FormulaEvaluator {
             }
         default:
             let a = Self.toNumber(l), b = Self.toNumber(r)
-            guard case .success(let x) = a else { if case .failure(let e) = a { return .error(e) }; return .error(.value) }
-            guard case .success(let y) = b else { if case .failure(let e) = b { return .error(e) }; return .error(.value) }
+            guard case let .success(x) = a
+            else { if case let .failure(e) = a { return .error(e) }; return .error(.value) }
+            guard case let .success(y) = b
+            else { if case let .failure(e) = b { return .error(e) }; return .error(.value) }
             switch op {
             case "+": return .number(x + y)
             case "-": return .number(x - y)
@@ -214,46 +217,44 @@ final class FormulaEvaluator {
         }
     }
 
-
-
     // MARK: Coercion
 
     /// A value as a number: blank is 0, booleans 1 / 0, numeric text its number.
     static func toNumber(_ v: FormulaValue) -> Swift.Result<Double, FormulaError> {
         switch v {
-        case .number(let n): return .success(n)
-        case .boolean(let b): return .success(b ? 1 : 0)
+        case let .number(n): return .success(n)
+        case let .boolean(b): return .success(b ? 1 : 0)
         case .blank: return .success(0)
-        case .string(let s):
+        case let .string(s):
             if let n = FormulaValue.number(from: s) { return .success(n) }
             return .failure(.value)
-        case .error(let e): return .failure(e)
+        case let .error(e): return .failure(e)
         }
     }
 
     static func toBool(_ v: FormulaValue) -> Swift.Result<Bool, FormulaError> {
         switch v {
-        case .boolean(let b): return .success(b)
-        case .number(let n): return .success(n != 0)
-        case .blank: return .success(false)
-        case .string(let s):
+        case let .boolean(b): .success(b)
+        case let .number(n): .success(n != 0)
+        case .blank: .success(false)
+        case let .string(s):
             switch s.uppercased() {
-            case "TRUE": return .success(true)
-            case "FALSE": return .success(false)
-            default: return .failure(.value)
+            case "TRUE": .success(true)
+            case "FALSE": .success(false)
+            default: .failure(.value)
             }
-        case .error(let e): return .failure(e)
+        case let .error(e): .failure(e)
         }
     }
 
     /// A value as text, as `&` and the text functions see it.
     static func text(_ v: FormulaValue) -> String {
         switch v {
-        case .number(let n): return format(n)
-        case .string(let s): return s
-        case .boolean(let b): return b ? "TRUE" : "FALSE"
-        case .blank: return ""
-        case .error(let e): return e.rawValue
+        case let .number(n): format(n)
+        case let .string(s): s
+        case let .boolean(b): b ? "TRUE" : "FALSE"
+        case .blank: ""
+        case let .error(e): e.rawValue
         }
     }
 
@@ -261,10 +262,10 @@ final class FormulaEvaluator {
     static func compare(_ l: FormulaValue, _ r: FormulaValue) -> Int {
         func rank(_ v: FormulaValue) -> Int {
             switch v {
-            case .number, .blank: return 0
-            case .string: return 1
-            case .boolean: return 2
-            case .error: return 3
+            case .number, .blank: 0
+            case .string: 1
+            case .boolean: 2
+            case .error: 3
             }
         }
         // Blank compares as 0 with numbers and "" with text.
@@ -275,11 +276,11 @@ final class FormulaEvaluator {
         let (a, b) = (rank(l), rank(r))
         if a != b { return a < b ? -1 : 1 }
         switch (l, r) {
-        case (.number(let x), .number(let y)): return x < y ? -1 : (x > y ? 1 : 0)
-        case (.string(let x), .string(let y)):
+        case let (.number(x), .number(y)): return x < y ? -1 : (x > y ? 1 : 0)
+        case let (.string(x), .string(y)):
             let c = x.compare(y, options: [.caseInsensitive])
             return c == .orderedAscending ? -1 : (c == .orderedDescending ? 1 : 0)
-        case (.boolean(let x), .boolean(let y)): return x == y ? 0 : (!x ? -1 : 1)
+        case let (.boolean(x), .boolean(y)): return x == y ? 0 : (!x ? -1 : 1)
         default: return 0
         }
     }

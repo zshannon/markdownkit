@@ -12,7 +12,6 @@ import CoreGraphics
 import Foundation
 
 public struct MarkdownAttributes: Equatable, Sendable {
-
     public enum Item: Equatable, Sendable {
         case `class`(String)
         case id(String)
@@ -36,17 +35,17 @@ public struct MarkdownAttributes: Equatable, Sendable {
 
     /// Parses a full block including the braces; nil if it isn't valid attribute syntax.
     public init?(source: String) {
-        guard source.hasPrefix("{"), source.hasSuffix("}"), source.count >= 2 else { return nil }
-        guard let items = Self.parseItems(String(source.dropFirst().dropLast())) else { return nil }
+        guard source.hasPrefix("{"), source.hasSuffix("}"), source.count >= 2,
+              let items = Self.parseItems(String(source.dropFirst().dropLast())) else { return nil }
         self.items = items
     }
 
     public var classes: [String] {
-        items.compactMap { if case .class(let c) = $0 { return c } else { return nil } }
+        items.compactMap { if case let .class(c) = $0 { c } else { nil } }
     }
 
     public func value(for key: String) -> String? {
-        for case .pair(let k, let v) in items.reversed() where k == key { return v }
+        for case let .pair(k, v) in items.reversed() where k == key { return v }
         return nil
     }
 
@@ -65,9 +64,9 @@ public struct MarkdownAttributes: Equatable, Sendable {
     public mutating func setSize(_ size: Size?) {
         items.removeAll { item in
             switch item {
-            case .class(let c): return Size(rawValue: c) != nil
-            case .pair(let k, _): return k == "width" || k == "height"
-            case .id: return false
+            case let .class(c): Size(rawValue: c) != nil
+            case let .pair(k, _): k == "width" || k == "height"
+            case .id: false
             }
         }
         if let size { items.append(.class(size.rawValue)) }
@@ -78,9 +77,9 @@ public struct MarkdownAttributes: Equatable, Sendable {
         guard !items.isEmpty else { return "" }
         let parts = items.map { item -> String in
             switch item {
-            case .class(let c): return ".\(c)"
-            case .id(let i): return "#\(i)"
-            case .pair(let k, let v):
+            case let .class(c): return ".\(c)"
+            case let .id(i): return "#\(i)"
+            case let .pair(k, v):
                 let bare = !v.isEmpty && v.unicodeScalars.allSatisfy { Self.isValueChar($0) }
                 return bare ? "\(k)=\(v)" : "\(k)=\"\(v.replacingOccurrences(of: "\"", with: "\\\""))\""
             }

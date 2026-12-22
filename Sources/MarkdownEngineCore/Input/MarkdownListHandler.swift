@@ -8,12 +8,12 @@
 // Makes list editing feel natural by continuing items, handling indentation,
 // and applying spacing/alignment that keeps lists easy to read.
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 
-struct MarkdownLists {
+enum MarkdownLists {
     static func performEdit(_ textView: PlatformTextView, replace range: NSRange, with string: String) {
         let ns = textView.string as NSString
         let loc = min(range.location, ns.length)
@@ -25,18 +25,18 @@ struct MarkdownLists {
     }
 
     // Markers: `-`/`*`/`+` (raw Markdown) + legacy `•` (rendered, never typed).
-    static let listRegex = try! NSRegularExpression(
-        pattern: #"^\s*((?:(\d+)\.|[-•*+])(?:\s+\[[ xX]\])?\s+)"#
+    static let listRegex = try? NSRegularExpression(
+        pattern: #"^\s*((?:(\d+)\.|[-•*+])(?:\s+\[[ xX]\])?\s+)"#,
     )
     /// Blockquote line: ≤3 indent + `>` marker run; group 1 = whitespace, group 2 = markers.
-    // Trailing `[ \t]*` so the prefix length covers the space(s) the continuation
-    // inserts (`markers + " "`) — otherwise exiting an empty quote leaves a stray
-    // space (greedy like listRegex's `\s+`).
-    static let blockquoteRegex = try! NSRegularExpression(
-        pattern: #"^( {0,3})(>+(?:[ \t]+>+)*)[ \t]*"#
+    /// Trailing `[ \t]*` so the prefix length covers the space(s) the continuation
+    /// inserts (`markers + " "`) — otherwise exiting an empty quote leaves a stray
+    /// space (greedy like listRegex's `\s+`).
+    static let blockquoteRegex = try? NSRegularExpression(
+        pattern: #"^( {0,3})(>+(?:[ \t]+>+)*)[ \t]*"#,
     )
-    static let dashNoSpaceRegex = try! NSRegularExpression(pattern: #"^\s*-(?!\s)"#)
-    static let leadingWhitespaceRegex = try! NSRegularExpression(pattern: #"^\s*"#)
+    static let dashNoSpaceRegex = try? NSRegularExpression(pattern: #"^\s*-(?!\s)"#)
+    static let leadingWhitespaceRegex = try? NSRegularExpression(pattern: #"^\s*"#)
 
     static func indentLevel(from leadingWhitespace: String) -> Int {
         let tabCount = leadingWhitespace.filter { $0 == "\t" }.count
@@ -48,12 +48,12 @@ struct MarkdownLists {
     private static func removeLinePrefixAndExit(
         textView: PlatformTextView,
         currentLineRange: NSRange,
-        prefixLength: Int
+        prefixLength: Int,
     ) -> Bool {
         let lineEnd = currentLineRange.location + currentLineRange.length
         let hasNewline = currentLineRange.length > 0
             && (textView.string as NSString)
-                .substring(with: NSRange(location: lineEnd - 1, length: 1)) == "\n"
+            .substring(with: NSRange(location: lineEnd - 1, length: 1)) == "\n"
         let maxBodyLen = hasNewline ? currentLineRange.length - 1 : currentLineRange.length
         let removalLength = min(prefixLength, maxBodyLen)
         let removalRange = NSRange(location: currentLineRange.location, length: removalLength)
@@ -72,9 +72,9 @@ struct MarkdownLists {
         guard location >= 0, location <= ns.length else { return pasted }
         let lineRange = ns.lineRange(for: NSRange(location: location, length: 0))
         let nsLine = ns.substring(with: lineRange) as NSString
-        guard let match = blockquoteRegex.firstMatch(
+        guard let match = blockquoteRegex?.firstMatch(
             in: nsLine as String,
-            range: NSRange(location: 0, length: nsLine.length)
+            range: NSRange(location: 0, length: nsLine.length),
         ) else { return pasted }
         let ws = nsLine.substring(with: match.range(at: 1))
         let markers = nsLine.substring(with: match.range(at: 2))
@@ -91,15 +91,16 @@ struct MarkdownLists {
         textView: PlatformTextView,
         affectedCharRange: NSRange,
         replacementString: String?,
-        codeTokens: [MarkdownToken]? = nil
+        codeTokens: [MarkdownToken]? = nil,
     ) -> Bool {
-        guard let replacementString = replacementString else { return true }
+        guard let replacementString else { return true }
 
         // Fast path: skip the expensive isInsideCodeBlock scan for ordinary typing.
         if replacementString.count == 1,
            let ch = replacementString.first,
-           ch != ">" && ch != "[" && ch != "(" && ch != "{" &&
-           ch != "\t" && ch != " " && ch != "\n" {
+           ch != ">", ch != "[", ch != "(", ch != "{",
+           ch != "\t", ch != " ", ch != "\n"
+        {
             return true
         }
 
@@ -117,16 +118,15 @@ struct MarkdownLists {
         // From the caller's parse when there is one (O(#code tokens)); otherwise
         // the old derivation, which bridges + scans + tokenizes the document.
         // (Ported from swift-markdown-engine #96.)
-        let isInCodeBlock: Bool
-        if let codeTokens {
-            isInCodeBlock = MarkdownDetection.isInsideCodeBlock(location: affectedCharRange.location, codeTokens: codeTokens)
+        let isInCodeBlock: Bool = if let codeTokens {
+            MarkdownDetection.isInsideCodeBlock(location: affectedCharRange.location, codeTokens: codeTokens)
         } else {
-            isInCodeBlock = textView.string.contains("`")
+            textView.string.contains("`")
                 ? MarkdownDetection.isInsideCodeBlock(location: affectedCharRange.location, in: textView.string)
                 : false
         }
 
-        if replacementString == ">" && affectedCharRange.length == 0 && !isInCodeBlock {
+        if replacementString == ">", affectedCharRange.length == 0, !isInCodeBlock {
             let insertionLocation = affectedCharRange.location
             guard insertionLocation > 0 else { return true }
             let nsText = textView.string as NSString
@@ -153,7 +153,7 @@ struct MarkdownLists {
                         MarkdownLists.performEdit(
                             textView,
                             replace: NSRange(location: insertionLocation - 1, length: 2),
-                            with: "[[]]"
+                            with: "[[]]",
                         )
                     } else {
                         // If the char to the right is not "]" (e.g. newline), do not delete it.
@@ -175,32 +175,52 @@ struct MarkdownLists {
         }
 
         // TAB: indent list items (skip in code blocks)
-        if replacementString == "\t" && !isInCodeBlock {
+        if replacementString == "\t", !isInCodeBlock {
             guard listsEnabled else { return true }
             let nsText = textView.string as NSString
             let insertionLocation = affectedCharRange.location
             let safeLocTAB = min(affectedCharRange.location, nsText.length)
             let currentLineRange = nsText.lineRange(for: NSRange(location: safeLocTAB, length: 0))
             let currentLine = nsText.substring(with: currentLineRange)
-            if MarkdownLists.listRegex.firstMatch(in: currentLine, range: NSRange(location: 0, length: currentLine.utf16.count)) != nil {
-                if let wsMatch = MarkdownLists.leadingWhitespaceRegex.firstMatch(in: currentLine, range: NSRange(location: 0, length: currentLine.utf16.count)) {
+            if MarkdownLists.listRegex?.firstMatch(
+                in: currentLine,
+                range: NSRange(location: 0, length: currentLine.utf16.count),
+            ) != nil {
+                if let wsMatch = MarkdownLists.leadingWhitespaceRegex?.firstMatch(
+                    in: currentLine,
+                    range: NSRange(location: 0, length: currentLine.utf16.count),
+                ) {
                     let ws = (currentLine as NSString).substring(with: wsMatch.range)
                     let level = MarkdownLists.indentLevel(from: ws)
                     if level >= MarkdownEditorConfiguration.default.lists.maximumNestingLevel {
                         return false
                     }
                 }
-                MarkdownLists.performEdit(textView, replace: NSRange(location: currentLineRange.location, length: 0), with: "\t")
+                MarkdownLists.performEdit(
+                    textView,
+                    replace: NSRange(location: currentLineRange.location, length: 0),
+                    with: "\t",
+                )
                 textView.setSelectedRange(NSRange(location: insertionLocation + 1, length: 0))
                 return false
             }
-            if MarkdownLists.dashNoSpaceRegex.firstMatch(in: currentLine, range: NSRange(location: 0, length: currentLine.utf16.count)) != nil {
-                if let wsMatch = MarkdownLists.leadingWhitespaceRegex.firstMatch(in: currentLine, range: NSRange(location: 0, length: currentLine.utf16.count)) {
+            if MarkdownLists.dashNoSpaceRegex?.firstMatch(
+                in: currentLine,
+                range: NSRange(location: 0, length: currentLine.utf16.count),
+            ) != nil {
+                if let wsMatch = MarkdownLists.leadingWhitespaceRegex?.firstMatch(
+                    in: currentLine,
+                    range: NSRange(location: 0, length: currentLine.utf16.count),
+                ) {
                     let ws = (currentLine as NSString).substring(with: wsMatch.range)
                     let level = MarkdownLists.indentLevel(from: ws)
                     if level >= MarkdownEditorConfiguration.default.lists.maximumNestingLevel { return false }
                 }
-                MarkdownLists.performEdit(textView, replace: NSRange(location: currentLineRange.location, length: 0), with: "\t")
+                MarkdownLists.performEdit(
+                    textView,
+                    replace: NSRange(location: currentLineRange.location, length: 0),
+                    with: "\t",
+                )
                 textView.setSelectedRange(NSRange(location: insertionLocation + 1, length: 0))
                 return false
             }
@@ -219,7 +239,7 @@ struct MarkdownLists {
             if currentLine.range(of: "^```\\w*$", options: .regularExpression) != nil {
                 // Allocation-free scans (no substring arrays / copies).
                 let openingCount = MarkdownDetection.tripleBacktickCount(
-                    in: nsText, range: NSRange(location: 0, length: currentLineRange.location)
+                    in: nsText, range: NSRange(location: 0, length: currentLineRange.location),
                 )
                 let afterLineStart = currentLineRange.location + currentLineRange.length
                 let hasClosingAfter: Bool = {
@@ -230,7 +250,7 @@ struct MarkdownLists {
                 let lineEnd = currentLineRange.location + max(0, currentLineRange.length - 1)
                 let cursorAtLineEnd = affectedCharRange.location >= lineEnd
 
-                if openingCount.isMultiple(of: 2) && cursorAtLineEnd && !hasClosingAfter {
+                if openingCount.isMultiple(of: 2), cursorAtLineEnd, !hasClosingAfter {
                     let insertionLocation = affectedCharRange.location
                     let completion = "\n\n```"
                     MarkdownLists.performEdit(textView, replace: affectedCharRange, with: completion)
@@ -240,13 +260,13 @@ struct MarkdownLists {
             }
 
             // Skip list / blockquote continuation in code blocks.
-            guard listsEnabled && !isInCodeBlock else { return true }
+            guard listsEnabled, !isInCodeBlock else { return true }
 
             // Blockquote continuation: `> foo` → `\n> `, `>>>` stays `>>>`, empty marker → exit.
             let quoteLine = nsText.substring(with: currentLineRange)
-            if let quoteMatch = MarkdownLists.blockquoteRegex.firstMatch(
+            if let quoteMatch = MarkdownLists.blockquoteRegex?.firstMatch(
                 in: quoteLine,
-                range: NSRange(location: 0, length: quoteLine.utf16.count)
+                range: NSRange(location: 0, length: quoteLine.utf16.count),
             ) {
                 let ws = (quoteLine as NSString).substring(with: quoteMatch.range(at: 1))
                 let markers = (quoteLine as NSString).substring(with: quoteMatch.range(at: 2))
@@ -261,7 +281,7 @@ struct MarkdownLists {
                     return removeLinePrefixAndExit(
                         textView: textView,
                         currentLineRange: currentLineRange,
-                        prefixLength: prefixLength
+                        prefixLength: prefixLength,
                     )
                 }
                 MarkdownLists.performEdit(textView, replace: affectedCharRange, with: "\n" + ws + markers + " ")
@@ -269,30 +289,37 @@ struct MarkdownLists {
             }
 
             let listLine = nsText.substring(with: currentLineRange)
-            if let match = MarkdownLists.listRegex.firstMatch(in: listLine, range: NSRange(location: 0, length: listLine.utf16.count)) {
+            if let match = MarkdownLists.listRegex?.firstMatch(
+                in: listLine,
+                range: NSRange(location: 0, length: listLine.utf16.count),
+            ) {
                 let contentStart = match.range.location + match.range.length
                 let contentLength = listLine.utf16.count - contentStart
                 let contentRangeLocal = NSRange(location: contentStart, length: contentLength)
-                let contentText = (listLine as NSString).substring(with: contentRangeLocal).trimmingCharacters(in: .whitespacesAndNewlines)
+                let contentText = (listLine as NSString).substring(with: contentRangeLocal)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
                 if contentText.isEmpty {
                     return removeLinePrefixAndExit(
                         textView: textView,
                         currentLineRange: currentLineRange,
-                        prefixLength: match.range.location + match.range.length
+                        prefixLength: match.range.location + match.range.length,
                     )
                 }
-                let leadingWhitespace: String
-                if let wsMatch = MarkdownLists.leadingWhitespaceRegex.firstMatch(in: listLine, range: NSRange(location: 0, length: listLine.utf16.count)) {
-                    leadingWhitespace = (listLine as NSString).substring(with: wsMatch.range)
+                let leadingWhitespace: String = if let wsMatch = MarkdownLists.leadingWhitespaceRegex?.firstMatch(
+                    in: listLine,
+                    range: NSRange(location: 0, length: listLine.utf16.count),
+                ) {
+                    (listLine as NSString).substring(with: wsMatch.range)
                 } else {
-                    leadingWhitespace = ""
+                    ""
                 }
                 let markerRaw = (listLine as NSString).substring(with: match.range(at: 1))
                 let marker = markerRaw.trimmingCharacters(in: .whitespaces)
                 let hasCheckbox = marker.range(of: #"\[[ xX]\]"#, options: .regularExpression) != nil
                 let newListItem: String
                 if match.range(at: 2).location != NSNotFound,
-                   let number = Int((listLine as NSString).substring(with: match.range(at: 2))) {
+                   let number = Int((listLine as NSString).substring(with: match.range(at: 2)))
+                {
                     if hasCheckbox {
                         newListItem = "\n" + leadingWhitespace + "\(number + 1). [ ] "
                     } else {

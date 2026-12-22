@@ -13,14 +13,14 @@ import Foundation
 
 /// One list-item line: marker run, optional GFM checkbox, and indent column count.
 struct ListItem: Equatable {
-    let range: NSRange          // the item's full line (incl. trailing newline)
+    let range: NSRange // the item's full line (incl. trailing newline)
     let marker: NSRange
     let ordered: Bool
-    let number: Int?            // ordered start value, e.g. `5.` → 5
+    let number: Int? // ordered start value, e.g. `5.` → 5
     let checkbox: NSRange?
     let checked: Bool
     let indent: Int
-    let contentRange: NSRange   // text after the marker (and checkbox)
+    let contentRange: NSRange // text after the marker (and checkbox)
     let inlines: [InlineNode]
 }
 
@@ -41,17 +41,16 @@ indirect enum BlockNode: Equatable {
 
     var range: NSRange {
         switch self {
-        case .paragraph(let r, _), .heading(_, let r, _, _), .blockquote(let r, _),
-             .list(let r, _), .codeBlock(let r), .blockLatex(let r), .table(let r),
-             .thematicBreak(let r), .blank(let r), .frontmatter(let r),
-             .containerDirective(let r), .leafDirective(let r):
-            return r
+        case let .paragraph(r, _), let .heading(_, r, _, _), let .blockquote(r, _),
+             let .list(r, _), let .codeBlock(r), let .blockLatex(r), let .table(r),
+             let .thematicBreak(r), let .blank(r), let .frontmatter(r),
+             let .containerDirective(r), let .leafDirective(r):
+            r
         }
     }
 }
 
 enum DocumentAST {
-
     private static let hash: unichar = 0x23
     private static let space: unichar = 0x20
     private static let tab: unichar = 0x09
@@ -213,9 +212,9 @@ enum DocumentAST {
         var ordered = false
         var number: Int?
         let c = i < end ? ns.character(at: i) : 0
-        if c == 0x2D || c == 0x2A || c == 0x2B {        // - * +
+        if c == 0x2D || c == 0x2A || c == 0x2B { // - * +
             i += 1
-        } else {                                        // N. / N)
+        } else { // N. / N)
             var value = 0
             var digits = 0
             while i < end, ns.character(at: i) >= 0x30, ns.character(at: i) <= 0x39, digits < 9 {
@@ -223,15 +222,15 @@ enum DocumentAST {
             }
             ordered = true
             number = value
-            if i < end { i += 1 }                       // the `.` or `)`
+            if i < end { i += 1 } // the `.` or `)`
         }
         let marker = NSRange(location: markerStart, length: i - markerStart)
         if i < end, ns.character(at: i) == space || ns.character(at: i) == tab { i += 1 }
         var checkbox: NSRange?
         var checked = false
-        if i + 2 < end, ns.character(at: i) == 0x5B, ns.character(at: i + 2) == 0x5D {   // [ x ]
+        if i + 2 < end, ns.character(at: i) == 0x5B, ns.character(at: i + 2) == 0x5D { // [ x ]
             let mid = ns.character(at: i + 1)
-            if mid == space || mid == 0x78 || mid == 0x58 {     // space / x / X
+            if mid == space || mid == 0x78 || mid == 0x58 { // space / x / X
                 checkbox = NSRange(location: i, length: 3)
                 checked = (mid == 0x78 || mid == 0x58)
                 i += 3

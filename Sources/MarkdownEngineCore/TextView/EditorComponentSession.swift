@@ -1,8 +1,8 @@
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
-import UIKit.UIGestureRecognizerSubclass
+    import UIKit
+    import UIKit.UIGestureRecognizerSubclass
 #endif
 
 /// The shell's side of a directive shown as its component. What is open as Markdown is the pipe's
@@ -11,7 +11,7 @@ import UIKit.UIGestureRecognizerSubclass
 extension PlatformEditorCoordinator {
     /// The directive a token stands for and its component, if this editor shows it as one.
     func registeredComponent(
-        at index: Int, in text: NSString, tokens: [MarkdownToken]
+        at index: Int, in text: NSString, tokens: [MarkdownToken],
     ) -> (directive: MarkdownDirective, registration: MarkdownComponentRegistration)? {
         let token = tokens[index]
         guard configuration.renderingMode == .formatted, let componentRegistry, NSMaxRange(token.range) <= text.length,
@@ -24,7 +24,7 @@ extension PlatformEditorCoordinator {
 
     /// How to style the directives that `paragraphs` reach, or all of them.
     func styledComponents(
-        active: Set<Int>, in view: PlatformEditorTextView, paragraphs: [NSRange]? = nil, tokens: [MarkdownToken]
+        active: Set<Int>, in view: PlatformEditorTextView, paragraphs: [NSRange]? = nil, tokens: [MarkdownToken],
     ) -> [Int: StyledComponent] {
         guard componentRegistry != nil else { return [:] }
         let reach = MarkdownStyler.scopeBounds(of: paragraphs, documentLength: view.mdTextStorage?.length ?? 0)
@@ -33,13 +33,16 @@ extension PlatformEditorCoordinator {
             return reach.map { NSIntersectionRange($0, tokens[index].range).length > 0 } ?? true
         }
         return view.componentOverlays.resolve(
-            indices, active: active, in: view, tokens: tokens, width: MarkdownStyler.containerWidth(of: view.layoutBridge)
+            indices, active: active, in: view, tokens: tokens,
+            width: MarkdownStyler.containerWidth(of: view.layoutBridge),
         )
     }
 
     /// Takes over what SwiftUI declared with its last update. True if directives show differently now,
     /// which takes a restyle.
-    func updateComponents(in view: PlatformEditorTextView, isEditable: Bool, registry: MarkdownComponentRegistry?) -> Bool {
+    func updateComponents(in view: PlatformEditorTextView, isEditable: Bool,
+                          registry: MarkdownComponentRegistry?) -> Bool
+    {
         let isSameSet = registry?.keys == componentRegistry?.keys
         componentRegistry = registry
         return !view.componentOverlays.refresh(isEditable: isEditable, registry: registry) || !isSameSet
@@ -96,24 +99,24 @@ extension PlatformEditorTextView {
         }
         guard range.length == 0, MarkdownInputHandler.handleBlockAutoWrap(
             textView: self, affectedCharRange: range, replacementString: replacement,
-            tokens: shown.filter { $0.kind != .textDirective }
+            tokens: shown.filter { $0.kind != .textDirective },
         ) else { return true }
         #if !os(macOS)
-        // AppKit reports the edit itself.
-        mdEditTracker?.textChanged(self)
+            // AppKit reports the edit itself.
+            mdEditTracker?.textChanged(self)
         #endif
         return false
     }
 
     #if os(macOS)
-    /// Moves a caret the mouse left among hidden characters behind their component.
-    func leaveHiddenSource() {
-        let selection = mdSelectedRange
-        guard selection.length == 0, let token = shownComponents.first(where: {
-            $0.range.location < selection.location && selection.location < NSMaxRange($0.range)
-        }) else { return }
-        setSelectedRange(NSRange(location: NSMaxRange(token.range), length: 0))
-    }
+        /// Moves a caret the mouse left among hidden characters behind their component.
+        func leaveHiddenSource() {
+            let selection = mdSelectedRange
+            guard selection.length == 0, let token = shownComponents.first(where: {
+                $0.range.location < selection.location && selection.location < NSMaxRange($0.range)
+            }) else { return }
+            setSelectedRange(NSRange(location: NSMaxRange(token.range), length: 0))
+        }
     #endif
 
     /// The directives whose source is hidden behind their component right now.
@@ -141,7 +144,7 @@ extension PlatformEditorTextView {
     func componentActions(for id: Int) -> MarkdownComponentActions {
         MarkdownComponentActions(
             replaceSource: { [weak self] in self?.replaceComponent(id, with: $0) },
-            revealSource: { [weak self] in self?.editComponent(id) }
+            revealSource: { [weak self] in self?.editComponent(id) },
         )
     }
 
@@ -149,8 +152,8 @@ extension PlatformEditorTextView {
     func touchedComponent(_ id: Int) {
         guard isEditable else { return }
         #if os(macOS)
-        // A click focuses a text view, unless something in the component has the keyboard already.
-        if componentOverlays.box(id)?.viewController.view.holdsKeyboard != true { window?.makeFirstResponder(self) }
+            // A click focuses a text view, unless something in the component has the keyboard already.
+            if componentOverlays.box(id)?.viewController.view.holdsKeyboard != true { window?.makeFirstResponder(self) }
         #endif
         // Not before, since a table cell that loses the keyboard writes itself and moves what is below.
         guard let source = componentSource(id)?.range else { return }
@@ -161,7 +164,10 @@ extension PlatformEditorTextView {
     func componentSource(_ id: Int) -> MarkdownToken? {
         guard let storage = mdTextStorage else { return nil }
         var location: Int?
-        storage.enumerateAttribute(.componentID, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+        storage.enumerateAttribute(.componentID, in: NSRange(
+            location: 0,
+            length: storage.length,
+        )) { value, range, stop in
             guard value as? Int == id else { return }
             location = range.location
             stop.pointee = true
@@ -172,9 +178,9 @@ extension PlatformEditorTextView {
     private func editComponent(_ id: Int) {
         guard isEditable else { return }
         #if os(macOS)
-        window?.makeFirstResponder(self)
+            window?.makeFirstResponder(self)
         #else
-        becomeFirstResponder()
+            becomeFirstResponder()
         #endif
         guard let token = componentSource(id) else { return }
         openComponent(token.range, caret: min(token.contentRange.location, NSMaxRange(token.range) - 1))
@@ -190,17 +196,17 @@ extension PlatformEditorTextView {
         let written = NSRange(location: range.location, length: markdown.utf16.count)
         keepingScrollPosition {
             #if os(macOS)
-            breakUndoCoalescing()
+                breakUndoCoalescing()
             #endif
             guard mdReplace(range, with: markdown) else { return }
             #if os(macOS)
-            breakUndoCoalescing()
-            // A programmatic replace leaves `textDidChange` no edited range to scope to.
-            coordinator?.restyleParagraphs([written], in: self)
+                breakUndoCoalescing()
+                // A programmatic replace leaves `textDidChange` no edited range to scope to.
+                coordinator?.restyleParagraphs([written], in: self)
             #else
-            // A component writes from a button's action or a binding, where SwiftUI is in the middle of an
-            // update that still delivers the old text. Published now, that would look like a new document.
-            markdownCoordinator?.programmaticEditDidChange(defersPublication: true, in: self, range: written)
+                // A component writes from a button's action or a binding, where SwiftUI is in the middle of an
+                // update that still delivers the old text. Published now, that would look like a new document.
+                markdownCoordinator?.programmaticEditDidChange(defersPublication: true, in: self, range: written)
             #endif
         }
     }
@@ -227,15 +233,16 @@ extension PlatformEditorTextView {
     /// top back to where it was.
     func keepingTopLine(_ change: () -> Void) {
         #if os(macOS)
-        let top = CGPoint(x: textContainerOrigin.x + 1, y: visibleRect.minY + 1)
-        let character = characterIndexForInsertion(at: top)
+            let top = CGPoint(x: textContainerOrigin.x + 1, y: visibleRect.minY + 1)
+            let character = characterIndexForInsertion(at: top)
         #else
-        let top = CGPoint(x: textContainerInset.left + 1, y: contentOffset.y + adjustedContentInset.top + 1)
-        let character = closestPosition(to: top).map { offset(from: beginningOfDocument, to: $0) } ?? 0
+            let top = CGPoint(x: textContainerInset.left + 1, y: contentOffset.y + adjustedContentInset.top + 1)
+            let character = closestPosition(to: top).map { offset(from: beginningOfDocument, to: $0) } ?? 0
         #endif
         let before = layoutBridge?.paragraphTop(at: character)
         change()
-        guard let before, let after = layoutBridge?.paragraphTop(at: character), abs(after - before) > 0.5 else { return }
+        guard let before, let after = layoutBridge?.paragraphTop(at: character),
+              abs(after - before) > 0.5 else { return }
         scrollPosition.y += after - before
     }
 
@@ -249,19 +256,19 @@ extension PlatformEditorTextView {
     private var scrollPosition: CGPoint {
         get {
             #if os(macOS)
-            enclosingScrollView?.contentView.bounds.origin ?? .zero
+                enclosingScrollView?.contentView.bounds.origin ?? .zero
             #else
-            contentOffset
+                contentOffset
             #endif
         }
         set {
             #if os(macOS)
-            guard let scrollView = enclosingScrollView else { return }
-            scrollView.contentView.scroll(to: newValue)
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-            (scrollView as? ClampedScrollView)?.clampToInsets()
+                guard let scrollView = enclosingScrollView else { return }
+                scrollView.contentView.scroll(to: newValue)
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+                (scrollView as? ClampedScrollView)?.clampToInsets()
             #else
-            setContentOffset(newValue, animated: false)
+                setContentOffset(newValue, animated: false)
             #endif
         }
     }
@@ -273,53 +280,54 @@ extension PlatformEditorTextView {
 }
 
 #if os(macOS)
-/// Fails as soon as the mouse is down, so whatever is under it gets the click.
-private final class ComponentTouchRecognizer: NSGestureRecognizer {
-    private let onTouch: () -> Void
+    /// Fails as soon as the mouse is down, so whatever is under it gets the click.
+    private final class ComponentTouchRecognizer: NSGestureRecognizer {
+        private let onTouch: () -> Void
 
-    init(onTouch: @escaping () -> Void) {
-        self.onTouch = onTouch
-        super.init(target: nil, action: nil)
-        delaysPrimaryMouseButtonEvents = false
+        init(onTouch: @escaping () -> Void) {
+            self.onTouch = onTouch
+            super.init(target: nil, action: nil)
+            delaysPrimaryMouseButtonEvents = false
+        }
+
+        @available(*, unavailable)
+        required init?(coder _: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func mouseDown(with _: NSEvent) {
+            onTouch()
+            state = .failed
+        }
     }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func mouseDown(with event: NSEvent) {
-        onTouch()
-        state = .failed
-    }
-}
 #else
-/// Only ever watches and never recognizes anything, so whatever is under the finger gets the tap.
-private final class ComponentTouchRecognizer: UIGestureRecognizer {
-    private let onTouch: () -> Void
-    private var start = CGPoint.zero
+    /// Only ever watches and never recognizes anything, so whatever is under the finger gets the tap.
+    private final class ComponentTouchRecognizer: UIGestureRecognizer {
+        private let onTouch: () -> Void
+        private var start = CGPoint.zero
 
-    init(onTouch: @escaping () -> Void) {
-        self.onTouch = onTouch
-        super.init(target: nil, action: nil)
-        cancelsTouchesInView = false
-        delaysTouchesEnded = false
-    }
+        init(onTouch: @escaping () -> Void) {
+            self.onTouch = onTouch
+            super.init(target: nil, action: nil)
+            cancelsTouchesInView = false
+            delaysTouchesEnded = false
+        }
 
-    override func canBePrevented(by _: UIGestureRecognizer) -> Bool {
-        false
-    }
+        override func canBePrevented(by _: UIGestureRecognizer) -> Bool {
+            false
+        }
 
-    override func touchesBegan(_: Set<UITouch>, with _: UIEvent) {
-        start = location(in: nil)
-    }
+        override func touchesBegan(_: Set<UITouch>, with _: UIEvent) {
+            start = location(in: nil)
+        }
 
-    override func touchesEnded(_: Set<UITouch>, with _: UIEvent) {
-        onTouch()
-        state = .failed
-    }
+        override func touchesEnded(_: Set<UITouch>, with _: UIEvent) {
+            onTouch()
+            state = .failed
+        }
 
-    /// A swipe scrolls the text instead.
-    override func touchesMoved(_: Set<UITouch>, with _: UIEvent) {
-        let point = location(in: nil)
-        if hypot(point.x - start.x, point.y - start.y) > 10 { state = .failed }
+        /// A swipe scrolls the text instead.
+        override func touchesMoved(_: Set<UITouch>, with _: UIEvent) {
+            let point = location(in: nil)
+            if hypot(point.x - start.x, point.y - start.y) > 10 { state = .failed }
+        }
     }
-}
 #endif

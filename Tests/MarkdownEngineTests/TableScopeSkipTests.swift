@@ -10,21 +10,20 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("styleTables scope skip")
 struct TableScopeSkipTests {
-
     private func makeContext(text: String, scopeBounds: NSRange?) -> MarkdownStyler.StylingContext {
         #if os(macOS)
-        _ = NSApplication.shared   // styleTables reads the app appearance
+            _ = NSApplication.shared // styleTables reads the app appearance
         #endif
         let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
         let font = PlatformFont.systemFont(ofSize: 15)
@@ -38,7 +37,7 @@ struct TableScopeSkipTests {
             baseDefaultLineHeight: 18,
             codeBackgroundColor: .gray,
             latexMarkerFont: font,
-            configuration: .default
+            configuration: .default,
         )
         ctx.scopeBounds = scopeBounds
         return ctx
@@ -53,7 +52,7 @@ struct TableScopeSkipTests {
             .compactMap { $0.attributes[.scrollableBlockSourceID] as? Int }
     }
 
-    // Typing prose far from the tables renders none → every table skips.
+    /// Typing prose far from the tables renders none → every table skips.
     @Test func outOfScopeTablesEmitNothing() throws {
         let table = "| kappa | lambda |\n|---|---|\n| 5 | 6 |"
         let text = table + "\n\nmiddle\n\n" + table + "\n\ntrailing paragraph of prose"
@@ -70,7 +69,7 @@ struct TableScopeSkipTests {
         }
     }
 
-    // A table inside the restyle scope must still emit its attributes.
+    /// A table inside the restyle scope must still emit its attributes.
     @Test func inScopeTableStillEmitsItsAttributes() throws {
         let text = "| mu | nu |\n|---|---|\n| 7 | 8 |\n\nplain paragraph text here"
         let tableRange = try #require(tableRanges(in: text).first)
@@ -83,8 +82,8 @@ struct TableScopeSkipTests {
         #expect(touching.contains { $0.attributes[.spellingState] as? Int == 0 })
     }
 
-    // Identical tables: a scoped restyle of the SECOND must tag it with the same
-    // sourceID a full pass gives it, though the first is out of scope.
+    /// Identical tables: a scoped restyle of the SECOND must tag it with the same
+    /// sourceID a full pass gives it, though the first is out of scope.
     @Test func duplicateTableKeepsItsSourceIDWhenScoped() throws {
         let table = "| omicron | pi |\n|---|---|\n| 1 | 2 |"
         let text = table + "\n\nbetween\n\n" + table + "\n"
@@ -98,6 +97,6 @@ struct TableScopeSkipTests {
         let expected = sourceIDs(full, in: second)
         #expect(!expected.isEmpty)
         #expect(sourceIDs(scoped, in: second) == expected)
-        #expect(sourceIDs(full, in: ranges[0]) != expected)   // duplicates stay distinct
+        #expect(sourceIDs(full, in: ranges[0]) != expected) // duplicates stay distinct
     }
 }

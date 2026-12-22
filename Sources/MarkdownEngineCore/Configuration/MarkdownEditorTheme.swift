@@ -14,9 +14,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -29,7 +29,6 @@ import Foundation
 /// reproduce a system-native macOS look using `PlatformColor` dynamic system
 /// colors, so light/dark-mode switching keeps working without extra code.
 public struct MarkdownEditorTheme: Sendable {
-
     // MARK: Text colors
 
     /// Foreground color for plain body text and the typing caret.
@@ -143,7 +142,7 @@ public struct MarkdownEditorTheme: Sendable {
         chipBackground: PlatformColor? = nil,
         tagChip: PlatformColor? = nil,
         cardBackground: PlatformColor? = nil,
-        cardBorder: PlatformColor? = nil
+        cardBorder: PlatformColor? = nil,
     ) {
         self.bodyText = bodyText
         self.mutedText = mutedText
@@ -198,9 +197,9 @@ public enum MarkdownFontName {
     public static let rounded = "system-rounded"
 }
 
-extension MarkdownEditorTheme {
+public extension MarkdownEditorTheme {
     /// The header row fill: the theme's, or a light tint of the accent (link) color.
-    public var tableHeaderFill: PlatformColor {
+    var tableHeaderFill: PlatformColor {
         tableHeaderBackground ?? link.withAlphaComponent(0.12)
     }
 }

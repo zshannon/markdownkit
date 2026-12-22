@@ -1,7 +1,7 @@
 import EffectSwiftTesting
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 struct MarkdownEditorPipelineTests {
@@ -195,7 +195,10 @@ struct MarkdownEditorPipelineTests {
             [TableIntent.dismiss],
             [.written(location: nil, revision: 7)],
             [.written(location: 8, revision: 7), .rendered([shape], revision: 8)],
-            [.written(location: 8, revision: 7), .rendered([TableShape(columns: 2, location: 8, rows: 3)], revision: 7)],
+            [
+                .written(location: 8, revision: 7),
+                .rendered([TableShape(columns: 2, location: 8, rows: 3)], revision: 7),
+            ],
             [.written(location: 9, revision: 7), .rendered([shape], revision: 7)],
         ] {
             let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
@@ -402,7 +405,7 @@ struct MarkdownEditorPipelineTests {
         #expect(pipe.session.table == TableSessionStage(revealed: 8))
         #expect(pipe.value(\.tableStep) == nil)
         await pipe.send(\.editChange, .commit(
-            facts: select(15, table: moved).facts, fallback: TextSpan(), fences: FenceCensus()
+            facts: select(15, table: moved).facts, fallback: TextSpan(), fences: FenceCensus(),
         ))
         #expect(pipe.session.table == TableSessionStage(revealed: 11))
         #expect(pipe.session.activeTokens == [7, 8])
@@ -462,7 +465,10 @@ struct MarkdownEditorPipelineTests {
         let inside = CaretComponent(location: 8, position: .inside, token: 5)
         for (change, revealed) in [
             (select(12, component: inside), 8), (select(12, component: inside, interaction: .keyboard), 8),
-            (select(12, component: inside, interaction: .click), nil), (select(12, component: inside, interaction: .drag), nil),
+            (select(12, component: inside, interaction: .click), nil), (
+                select(12, component: inside, interaction: .drag),
+                nil,
+            ),
             (select(12, component: inside, length: 2), nil), (select(20, component: directive), nil),
             (select(8, component: CaretComponent(location: 8, position: .before, token: 5)), nil),
         ] as [(SelectionChange, Int?)] {
@@ -498,13 +504,16 @@ struct MarkdownEditorPipelineTests {
         (true, 0, false, .behind), (true, 1, false, .before), (false, 1, false, .behind), (false, 1, false, .inside),
     ])
     func onlySourceWrittenByHandOpens(
-        isTyped: Bool, length: Int, opens: Bool, position: CaretComponent.Position
+        isTyped: Bool, length: Int, opens: Bool, position: CaretComponent.Position,
     ) async {
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
         let component = CaretComponent(location: 8, position: position, token: 5)
-        await pipe.send(\.editChange, .prepare(activeTokens: isTyped ? [] : nil, span: TextSpan(length: length, location: 12)))
+        await pipe.send(
+            \.editChange,
+            .prepare(activeTokens: isTyped ? [] : nil, span: TextSpan(length: length, location: 12)),
+        )
         await pipe.send(\.editChange, .commit(
-            facts: select(12, component: component).facts, fallback: TextSpan(), fences: FenceCensus()
+            facts: select(12, component: component).facts, fallback: TextSpan(), fences: FenceCensus(),
         ))
         #expect(pipe.session.component.revealed == (opens ? 8 : nil))
         #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == (opens ? [5] : []))
@@ -572,7 +581,7 @@ struct MarkdownEditorPipelineTests {
         #expect(pipe.session.component.revealed == 8)
         #expect(pipe.value(\.componentStep) == nil)
         await pipe.send(\.editChange, .commit(
-            facts: select(15, component: moved).facts, fallback: TextSpan(), fences: FenceCensus()
+            facts: select(15, component: moved).facts, fallback: TextSpan(), fences: FenceCensus(),
         ))
         #expect(pipe.session.component.revealed == 11)
         #expect(pipe.session.activeTokens == [6])
@@ -612,7 +621,7 @@ struct MarkdownEditorPipelineTests {
         await pipe.send(\.selectionChange, select(4))
         await pipe.send(\.selectionChange, select(9, length: 3))
         #expect(pipe.value(\.caret) == CaretStage(
-            current: TextSpan(length: 3, location: 9), previous: TextSpan(location: 4)
+            current: TextSpan(length: 3, location: 9), previous: TextSpan(location: 4),
         ))
         await pipe.send(\.editChange, edited(12))
         #expect(pipe.value(\.caret)?.current == TextSpan(location: 12))
@@ -631,13 +640,13 @@ struct MarkdownEditorPipelineTests {
         ] {
             await pipe.send(\.selectionChange, select(4, interaction: interaction, length: 6))
             #expect(pipe.value(\.restyleStep)?.settling == .selection(
-                previous: TextSpan(length: 6, location: 4), revealsCaret: reveals
+                previous: TextSpan(length: 6, location: 4), revealsCaret: reveals,
             ))
         }
         await pipe.send(\.editChange, .prepare(activeTokens: nil, span: TextSpan(length: 1, location: 4)))
         await pipe.send(\.selectionChange, select(5, interaction: .keyboard))
         #expect(pipe.value(\.restyleStep)?.settling == .selection(
-            previous: TextSpan(length: 6, location: 4), revealsCaret: false
+            previous: TextSpan(length: 6, location: 4), revealsCaret: false,
         ))
     }
 
@@ -676,13 +685,13 @@ struct MarkdownEditorPipelineTests {
         await pipe.send(\.editChange, edited(5, activeTokens: [4], fences: FenceCensus(backticks: 3), generation: 9))
         #expect(pipe.value(\.restyleStep)?.plan == RestylePlan(
             activeTokens: [4], caret: 5, editedSpan: selection, previousActiveTokens: [2], previousCaret: 2,
-            scope: .document, showsCaret: true, storageGeneration: 9
+            scope: .document, showsCaret: true, storageGeneration: 9,
         ))
         #expect(pipe.value(\.pendingEdit)?.isPending == false)
         await pipe.send(\.editChange, edited(6, fences: FenceCensus(backticks: 3), generation: 10))
         #expect(pipe.value(\.restyleStep)?.plan == RestylePlan(
             activeTokens: [], caret: 6, editedSpan: TextSpan(location: 6), previousActiveTokens: [4], previousCaret: 5,
-            scope: .edit, showsCaret: true, storageGeneration: 10
+            scope: .edit, showsCaret: true, storageGeneration: 10,
         ))
     }
 
@@ -704,7 +713,7 @@ struct MarkdownEditorPipelineTests {
                 #expect(log.decisions == [.restyle(RestylePlan(
                     activeTokens: showsCaret ? [1] : [], caret: 3, keepsTopLine: keepsTopLine,
                     previousActiveTokens: previous, scope: .spans, showsCaret: showsCaret, spans: [selection],
-                    storageGeneration: 0
+                    storageGeneration: 0,
                 ))])
             }
         }
@@ -715,7 +724,10 @@ struct MarkdownEditorPipelineTests {
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
         await pipe.send(\.rebuilt, rebuilt(at: 0))
         for (directives, scope) in [
-            ([3], .document), ([3], .edit), ([3, -3], .document), ([4, -3], .document), ([4, -3], .edit), ([], .document),
+            ([3], .document), ([3], .edit), ([3, -3], .document), ([4, -3], .document), ([4, -3], .edit), (
+                [],
+                .document,
+            ),
         ] as [([Int], RestylePlan.Scope)] {
             await pipe.send(\.editChange, edited(4, fences: FenceCensus(directives: directives)))
             #expect(pipe.value(\.restyleStep)?.plan?.scope == scope)
@@ -862,10 +874,10 @@ struct MarkdownEditorPipelineTests {
         for (holdsUpdates, isUpdating) in [(false, false), (false, true), (true, false)] {
             let waits = holdsUpdates || isUpdating
             #expect(CodeBlockDeliveryStage(hasSubscriber: true).receiving(
-                .measure, holdsUpdates: holdsUpdates, isDue: false, isUpdating: isUpdating, widthChanged: false
+                .measure, holdsUpdates: holdsUpdates, isDue: false, isUpdating: isUpdating, widthChanged: false,
             ) == (
                 CodeBlockDeliveryStage(hasSubscriber: true, isPending: waits),
-                waits ? nil : .measure(ensuresLayout: true)
+                waits ? nil : .measure(ensuresLayout: true),
             ))
         }
     }
@@ -912,7 +924,7 @@ struct MarkdownEditorPipelineTests {
 
     @Test func contentResetDropsOverlayWorkButStillTellsTheController() async {
         #expect(PresentationFlushStage(pending: PresentationWork(annotations: .all, tables: true)).receiving(
-            nil, contentReset: true, isDue: false, isUpdating: true, sessionChanged: false
+            nil, contentReset: true, isDue: false, isUpdating: true, sessionChanged: false,
         ) == (PresentationFlushStage(pending: PresentationWork(controller: true)), nil))
 
         let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
@@ -949,10 +961,10 @@ struct MarkdownEditorPipelineTests {
     func aChangedSessionOvertakesPendingOverlays(isUpdating: Bool) {
         let waiting = PresentationWork(controller: true, tables: true)
         #expect(PresentationFlushStage(pending: waiting).receiving(
-            nil, contentReset: false, isDue: false, isUpdating: isUpdating, sessionChanged: true
+            nil, contentReset: false, isDue: false, isUpdating: isUpdating, sessionChanged: true,
         ) == (
             PresentationFlushStage(pending: isUpdating ? waiting : PresentationWork(tables: true)),
-            isUpdating ? nil : PresentationWork(controller: true)
+            isUpdating ? nil : PresentationWork(controller: true),
         ))
     }
 
@@ -971,12 +983,12 @@ struct MarkdownEditorPipelineTests {
     @Test func platformsScopeParagraphsDifferently() {
         let text = "one\n\nthree $x$\nfour" as NSString
         let formula = MarkdownToken(
-            kind: .inlineLatex, range: text.range(of: "$x$"), contentRange: text.range(of: "x"), markerRanges: []
+            kind: .inlineLatex, range: text.range(of: "$x$"), contentRange: text.range(of: "x"), markerRanges: [],
         )
         func paragraphs(_ caret: Int, from previous: Int, on platform: EditorPlatform) -> Set<NSRange> {
             Set(restyledParagraphs(in: text, plan: RestylePlan(
                 activeTokens: [], caret: caret, previousActiveTokens: [], previousCaret: previous,
-                scope: .selection, showsCaret: true, storageGeneration: 0
+                scope: .selection, showsCaret: true, storageGeneration: 0,
             ), platform: platform, tokens: [formula]))
         }
         let third = text.paragraphRange(for: text.range(of: "three"))
@@ -985,7 +997,8 @@ struct MarkdownEditorPipelineTests {
         // At the end of a text whose last line is empty, AppKit also restyles the line above.
         let ended = "one\n" as NSString
         let plan = RestylePlan(
-            activeTokens: [], caret: 4, previousActiveTokens: [], scope: .selection, showsCaret: true, storageGeneration: 0
+            activeTokens: [], caret: 4, previousActiveTokens: [], scope: .selection, showsCaret: true,
+            storageGeneration: 0,
         )
         let above = NSRange(location: 0, length: 4)
         #expect(restyledParagraphs(in: ended, plan: plan, platform: .macOS, tokens: []).contains(above))
@@ -996,7 +1009,7 @@ struct MarkdownEditorPipelineTests {
         let text = "a\nb\nc\nd\ne" as NSString
         var plan = RestylePlan(
             activeTokens: [], caret: 4, editedSpan: TextSpan(length: 1, location: 4), previousActiveTokens: [],
-            scope: .edit, showsCaret: true, storageGeneration: 0
+            scope: .edit, showsCaret: true, storageGeneration: 0,
         )
         let paragraphs = Set(restyledParagraphs(in: text, plan: plan, platform: .macOS, tokens: []))
         #expect(paragraphs == [2, 4, 6].reduce(into: []) { $0.insert(NSRange(location: $1, length: 2)) })
@@ -1009,10 +1022,15 @@ struct MarkdownEditorPipelineTests {
     @Test func aClosedDirectiveRestylesAllItsLines() {
         let text = "a\n:::note\nb\nc\n:::\nd\ne" as NSString
         let directive = NSRange(location: 2, length: 15)
-        let token = MarkdownToken(kind: .containerDirective, range: directive, contentRange: directive, markerRanges: [])
+        let token = MarkdownToken(
+            kind: .containerDirective,
+            range: directive,
+            contentRange: directive,
+            markerRanges: [],
+        )
         let plan = RestylePlan(
             activeTokens: [], caret: text.length, closedComponent: 2, previousActiveTokens: [], scope: .spans,
-            showsCaret: true, storageGeneration: 0
+            showsCaret: true, storageGeneration: 0,
         )
         #expect(restyledParagraphs(in: text, plan: plan, platform: .macOS, tokens: [token]) == [
             NSRange(location: 2, length: 16),
@@ -1052,10 +1070,10 @@ struct MarkdownEditorPipelineTests {
     }
 
     private func edited(
-        _ caret: Int, activeTokens: Set<Int> = [], fences: FenceCensus = FenceCensus(), generation: UInt64 = 0
+        _ caret: Int, activeTokens: Set<Int> = [], fences: FenceCensus = FenceCensus(), generation: UInt64 = 0,
     ) -> PendingEditStage.Change {
         .commit(facts: RestyleFacts(
-            activeTokens: activeTokens, caret: CaretContext(location: caret), storageGeneration: generation
+            activeTokens: activeTokens, caret: CaretContext(location: caret), storageGeneration: generation,
         ), fallback: TextSpan(location: caret), fences: fences)
     }
 
@@ -1087,11 +1105,11 @@ struct MarkdownEditorPipelineTests {
     }
 
     private func rebuilt(
-        activeTokens: Set<Int> = [], at caret: Int, fences: FenceCensus = FenceCensus()
+        activeTokens: Set<Int> = [], at caret: Int, fences: FenceCensus = FenceCensus(),
     ) -> RebuiltDocument {
         RebuiltDocument(
             activeTokens: activeTokens, caret: CaretContext(location: caret), fences: fences,
-            selection: TextSpan(location: caret)
+            selection: TextSpan(location: caret),
         )
     }
 
@@ -1104,7 +1122,7 @@ struct MarkdownEditorPipelineTests {
         length: Int = 0,
         paragraph: TextSpan = TextSpan(),
         table: CaretTable? = nil,
-        task: TextSpan? = nil
+        task: TextSpan? = nil,
     ) -> SelectionChange {
         SelectionChange(
             facts: RestyleFacts(
@@ -1112,16 +1130,16 @@ struct MarkdownEditorPipelineTests {
                 caret: CaretContext(location: caret, paragraph: paragraph, task: task),
                 component: component,
                 storageGeneration: 0,
-                table: table
+                table: table,
             ),
             followsLink: followsLink,
             interaction: interaction,
-            selection: TextSpan(length: length, location: caret)
+            selection: TextSpan(length: length, location: caret),
         )
     }
 
     private func update(
-        _ documentId: String, externalChanged: Bool = false, matchesNative: Bool = false
+        _ documentId: String, externalChanged: Bool = false, matchesNative: Bool = false,
     ) -> DocumentChange {
         .update(documentId: documentId, externalChanged: externalChanged, matchesNative: matchesNative)
     }
@@ -1135,7 +1153,7 @@ private extension EditorAction {
 /// edit made by a callback starts another.
 @MainActor
 func drainEditorCallbacks() async {
-    for _ in 0..<2 {
+    for _ in 0 ..< 2 {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }

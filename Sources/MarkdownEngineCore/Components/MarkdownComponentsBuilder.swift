@@ -12,8 +12,8 @@ import SwiftUI
 
 /// Shows `content` in place of every `:name[label]{…}` and `::name[label]{…}` directive.
 public func Component<Props: MarkdownComponent, Content: View>(
-    _ type: Props.Type,
-    @ViewBuilder content: @escaping @MainActor (Props) -> Content
+    _: Props.Type,
+    @ViewBuilder content: @escaping @MainActor (Props) -> Content,
 ) -> MarkdownComponentRegistration {
     MarkdownComponentRegistration(isContainer: false) { (input: TypedComponentHost<Props, Content>.Input, _) in
         content(input.props)
@@ -23,8 +23,8 @@ public func Component<Props: MarkdownComponent, Content: View>(
 /// Shows `content` in place of every `:name[label]{…}` and `::name[label]{…}` directive,
 /// with a context to edit the directive through.
 public func Component<Props: MarkdownComponent, Content: View>(
-    _ type: Props.Type,
-    @ViewBuilder content: @escaping @MainActor (Props, MarkdownComponentContext<Props>) -> Content
+    _: Props.Type,
+    @ViewBuilder content: @escaping @MainActor (Props, MarkdownComponentContext<Props>) -> Content,
 ) -> MarkdownComponentRegistration {
     MarkdownComponentRegistration(isContainer: false) { (input: TypedComponentHost<Props, Content>.Input, actions) in
         content(input.props, MarkdownComponentContext(actions: actions, form: input.form, isEditable: input.isEditable))
@@ -34,8 +34,8 @@ public func Component<Props: MarkdownComponent, Content: View>(
 /// Shows `content` in place of every `:::name[label]{…}` block. The Markdown between its
 /// fences arrives untouched, to show or to edit in whatever way the view likes.
 public func Component<Props: MarkdownComponent, Content: View>(
-    _ type: Props.Type,
-    @ViewBuilder content: @escaping @MainActor (Props, String, MarkdownContainerContext<Props>) -> Content
+    _: Props.Type,
+    @ViewBuilder content: @escaping @MainActor (Props, String, MarkdownContainerContext<Props>) -> Content,
 ) -> MarkdownComponentRegistration {
     MarkdownComponentRegistration(isContainer: true) { (input: TypedComponentHost<Props, Content>.Input, actions) in
         content(input.props, input.body, MarkdownContainerContext(actions: actions, isEditable: input.isEditable))
@@ -44,7 +44,7 @@ public func Component<Props: MarkdownComponent, Content: View>(
 
 // MARK: - Modifier
 
-extension NativeTextViewWrapper {
+public extension NativeTextViewWrapper {
     /// Declares the SwiftUI views this editor shows in place of `remark-directive` syntax.
     /// Directives without one stay plain text.
     ///
@@ -57,7 +57,7 @@ extension NativeTextViewWrapper {
     ///         }
     ///     }
     /// ```
-    public func components(@MarkdownComponentsBuilder _ build: () -> [MarkdownComponentRegistration]) -> Self {
+    func components(@MarkdownComponentsBuilder _ build: () -> [MarkdownComponentRegistration]) -> Self {
         var copy = self
         copy.componentRegistry = MarkdownComponentRegistry(build())
         return copy
@@ -69,18 +69,22 @@ extension NativeTextViewWrapper {
 @resultBuilder
 public struct MarkdownComponentsBuilder {
     public static func buildArray(_ components: [[MarkdownComponentRegistration]]) -> [MarkdownComponentRegistration] {
-        components.flatMap { $0 }
+        components.flatMap(\.self)
     }
 
     public static func buildBlock(_ components: [MarkdownComponentRegistration]...) -> [MarkdownComponentRegistration] {
-        components.flatMap { $0 }
+        components.flatMap(\.self)
     }
 
-    public static func buildEither(first component: [MarkdownComponentRegistration]) -> [MarkdownComponentRegistration] {
+    public static func buildEither(first component: [MarkdownComponentRegistration])
+        -> [MarkdownComponentRegistration]
+    {
         component
     }
 
-    public static func buildEither(second component: [MarkdownComponentRegistration]) -> [MarkdownComponentRegistration] {
+    public static func buildEither(second component: [MarkdownComponentRegistration])
+        -> [MarkdownComponentRegistration]
+    {
         component
     }
 
@@ -88,12 +92,14 @@ public struct MarkdownComponentsBuilder {
         [expression]
     }
 
-    public static func buildExpression(_ expression: [MarkdownComponentRegistration]) -> [MarkdownComponentRegistration] {
+    public static func buildExpression(_ expression: [MarkdownComponentRegistration])
+        -> [MarkdownComponentRegistration]
+    {
         expression
     }
 
     public static func buildLimitedAvailability(
-        _ component: [MarkdownComponentRegistration]
+        _ component: [MarkdownComponentRegistration],
     ) -> [MarkdownComponentRegistration] {
         component
     }

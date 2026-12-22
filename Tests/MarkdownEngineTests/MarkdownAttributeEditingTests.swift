@@ -6,16 +6,16 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Attribute editing")
 struct MarkdownAttributeEditingTests {
-
     /// Applies `change` to the target at `location` and returns the new text.
     private func apply(_ text: String, at location: Int,
                        kinds: Set<MarkdownAttributeTarget.Kind> = [.image, .link, .bareURL],
-                       _ change: @escaping (inout MarkdownAttributes) -> Void) -> String? {
+                       _ change: @escaping (inout MarkdownAttributes) -> Void) -> String?
+    {
         guard let target = MarkdownAttributeEditing.target(at: location, in: text, kinds: kinds),
               let edit = MarkdownAttributeEditing.edit(target, change: change) else { return nil }
         let result = (text as NSString).replacingCharacters(in: edit.range, with: edit.replacement)
@@ -44,7 +44,7 @@ struct MarkdownAttributeEditingTests {
     @Test func replacesSizeKeepingOtherItems() {
         let text = #"![](a.png){#fig .small .center width=200 title="T"}"#
         #expect(apply(text, at: 3, MarkdownAttributeEditing.setSize(.full))
-                == #"![](a.png){#fig .center title=T .full}"#)
+            == #"![](a.png){#fig .center title=T .full}"#)
     }
 
     @Test func iconSizeAndOriginalSize() {
@@ -59,15 +59,15 @@ struct MarkdownAttributeEditingTests {
 
     @Test func alignmentReplacesThePreviousOne() {
         #expect(apply("![](a.png){.small .left}", at: 0, MarkdownAttributeEditing.setAlignment(.right))
-                == "![](a.png){.small .right}")
+            == "![](a.png){.small .right}")
         #expect(apply("![](a.png){.center}", at: 0, MarkdownAttributeEditing.setAlignment(nil)) == "![](a.png)")
     }
 
     @Test func linkPreviewToggle() {
         #expect(apply("Read [Doc](https://a.com) now", at: 7, MarkdownAttributeEditing.setPreview(true))
-                == "Read [Doc](https://a.com){.preview} now")
+            == "Read [Doc](https://a.com){.preview} now")
         #expect(apply("[Doc](https://a.com){.preview .large #x}", at: 1, MarkdownAttributeEditing.setPreview(false))
-                == "[Doc](https://a.com){#x}")
+            == "[Doc](https://a.com){#x}")
         // A size already means a card.
         #expect(apply("[Doc](https://a.com){.small}", at: 1, MarkdownAttributeEditing.setPreview(true)) == nil)
     }
@@ -86,7 +86,7 @@ struct MarkdownAttributeEditingTests {
         #expect(target.kind == .bareURL)
         #expect(target.destination == "https://example.com/x")
         #expect(apply(text, at: 10, MarkdownAttributeEditing.setPreview(true))
-                == "Look [https://example.com/x](https://example.com/x){.preview} ok")
+            == "Look [https://example.com/x](https://example.com/x){.preview} ok")
         // Turning a bare URL "off" is not an edit.
         #expect(apply(text, at: 10, MarkdownAttributeEditing.setPreview(false)) == nil)
     }

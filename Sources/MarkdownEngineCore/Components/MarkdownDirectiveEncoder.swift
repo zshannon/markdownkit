@@ -11,7 +11,7 @@ import Foundation
 
 struct MarkdownDirectiveEncoder {
     func encode<Props: MarkdownComponent>(
-        _ props: Props, body: String = "", form: MarkdownDirective.Form
+        _ props: Props, body: String = "", form: MarkdownDirective.Form,
     ) throws -> MarkdownDirective {
         let encoder = DirectiveEncoder()
         try props.encode(to: encoder)
@@ -20,7 +20,7 @@ struct MarkdownDirectiveEncoder {
             body: body,
             form: form,
             label: encoder.output.label,
-            name: Props.name
+            name: Props.name,
         )
     }
 }
@@ -35,7 +35,7 @@ private struct DirectiveEncoder: Encoder {
     let output = Output()
     let userInfo: [CodingUserInfoKey: Any] = [:]
 
-    func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
+    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedEncodingContainer<Key> {
         KeyedEncodingContainer(DirectiveContainer(output: output))
     }
 
@@ -60,7 +60,10 @@ private struct DirectiveContainer<Key: CodingKey>: KeyedEncodingContainerProtoco
         }
         if attribute == "classes", let classes = value as? [String] {
             output.items += classes.map { name in
-                name.unicodeScalars.allSatisfy(MarkdownAttributes.isNameChar) ? .class(name) : .pair(key: "class", value: name)
+                name.unicodeScalars.allSatisfy(MarkdownAttributes.isNameChar) ? .class(name) : .pair(
+                    key: "class",
+                    value: name,
+                )
             }
             return
         }
@@ -83,15 +86,15 @@ private struct DirectiveContainer<Key: CodingKey>: KeyedEncodingContainerProtoco
         output.items.append(value ? .flag(key.stringValue) : .pair(key: key.stringValue, value: "false"))
     }
 
-    func encodeNil(forKey key: Key) {}
+    func encodeNil(forKey _: Key) {}
 
     func nestedContainer<NestedKey: CodingKey>(
-        keyedBy type: NestedKey.Type, forKey key: Key
+        keyedBy _: NestedKey.Type, forKey _: Key,
     ) -> KeyedEncodingContainer<NestedKey> {
         KeyedEncodingContainer(NestedContainer())
     }
 
-    func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer {
+    func nestedUnkeyedContainer(forKey _: Key) -> any UnkeyedEncodingContainer {
         NestedContainer<NoKey>()
     }
 
@@ -99,7 +102,7 @@ private struct DirectiveContainer<Key: CodingKey>: KeyedEncodingContainerProtoco
         AttributeEncoder()
     }
 
-    func superEncoder(forKey key: Key) -> any Encoder {
+    func superEncoder(forKey _: Key) -> any Encoder {
         AttributeEncoder()
     }
 }
@@ -111,11 +114,11 @@ private final class AttributeEncoder: Encoder, SingleValueEncodingContainer {
     private(set) var text: String?
     let userInfo: [CodingUserInfoKey: Any] = [:]
 
-    func container<Key: CodingKey>(keyedBy type: Key.Type) -> KeyedEncodingContainer<Key> {
+    func container<Key: CodingKey>(keyedBy _: Key.Type) -> KeyedEncodingContainer<Key> {
         KeyedEncodingContainer(NestedContainer())
     }
 
-    func encode<T: Encodable>(_ value: T) throws {
+    func encode(_ value: some Encodable) throws {
         guard let value = value as? any LosslessStringConvertible else { return try value.encode(to: self) }
         text = value.description
     }
@@ -138,17 +141,17 @@ private struct NestedContainer<Key: CodingKey>: KeyedEncodingContainerProtocol, 
     let codingPath: [any CodingKey] = []
     let count = 0
 
-    func encode<T: Encodable>(_ value: T) {}
-    func encode<T: Encodable>(_ value: T, forKey key: Key) {}
+    func encode(_: some Encodable) {}
+    func encode(_: some Encodable, forKey _: Key) {}
     func encodeNil() {}
-    func encodeNil(forKey key: Key) {}
+    func encodeNil(forKey _: Key) {}
 
-    func nestedContainer<NestedKey: CodingKey>(keyedBy type: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
+    func nestedContainer<NestedKey: CodingKey>(keyedBy _: NestedKey.Type) -> KeyedEncodingContainer<NestedKey> {
         KeyedEncodingContainer(NestedContainer<NestedKey>())
     }
 
     func nestedContainer<NestedKey: CodingKey>(
-        keyedBy type: NestedKey.Type, forKey key: Key
+        keyedBy _: NestedKey.Type, forKey _: Key,
     ) -> KeyedEncodingContainer<NestedKey> {
         KeyedEncodingContainer(NestedContainer<NestedKey>())
     }
@@ -157,7 +160,7 @@ private struct NestedContainer<Key: CodingKey>: KeyedEncodingContainerProtocol, 
         self
     }
 
-    func nestedUnkeyedContainer(forKey key: Key) -> any UnkeyedEncodingContainer {
+    func nestedUnkeyedContainer(forKey _: Key) -> any UnkeyedEncodingContainer {
         self
     }
 
@@ -165,7 +168,7 @@ private struct NestedContainer<Key: CodingKey>: KeyedEncodingContainerProtocol, 
         AttributeEncoder()
     }
 
-    func superEncoder(forKey key: Key) -> any Encoder {
+    func superEncoder(forKey _: Key) -> any Encoder {
         AttributeEncoder()
     }
 }

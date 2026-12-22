@@ -8,9 +8,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -35,7 +35,7 @@ public struct LinkPreviewStyle: Sendable {
         mediumHeight: CGFloat = 96,
         padding: CGFloat = 10,
         cornerRadius: CGFloat = 8,
-        paragraphSpacing: CGFloat = 8
+        paragraphSpacing: CGFloat = 8,
     ) {
         self.smallWidth = smallWidth
         self.mediumWidth = mediumWidth
@@ -50,15 +50,14 @@ public struct LinkPreviewStyle: Sendable {
 
     /// Card width for `attributes` in a column `maxWidth` wide.
     public func cardWidth(for attributes: MarkdownAttributes, maxWidth: CGFloat) -> CGFloat {
-        let width: CGFloat
-        if let explicit = attributes.width {
-            width = explicit
+        let width: CGFloat = if let explicit = attributes.width {
+            explicit
         } else {
             switch attributes.size {
-            case .small: width = smallWidth
-            case .large: width = largeWidth
-            case .full: width = maxWidth
-            case .medium, .icon, nil: width = mediumWidth
+            case .small: smallWidth
+            case .large: largeWidth
+            case .full: maxWidth
+            case .medium, .icon, nil: mediumWidth
             }
         }
         return max(1, min(width, maxWidth))
@@ -93,7 +92,6 @@ struct LinkCardContent {
 }
 
 extension MarkdownStyler {
-
     static func renderLinkCard(
         _ content: LinkCardContent,
         size: MarkdownAttributes.Size,
@@ -102,12 +100,13 @@ extension MarkdownStyler {
         style: LinkPreviewStyle,
         baseFont: PlatformFont,
         theme: MarkdownEditorTheme,
-        appearance: PlatformAppearance
+        appearance: PlatformAppearance,
     ) -> PlatformImage {
         let p = style.padding
         let body = theme.bodyText.mdResolved(in: appearance)
         let muted = theme.mutedText.mdResolved(in: appearance)
-        let titleFont = PlatformFont.md(descriptor: baseFont.fontDescriptor, traits: .bold, size: baseFont.pointSize) ?? baseFont
+        let titleFont = PlatformFont
+            .md(descriptor: baseFont.fontDescriptor, traits: .bold, size: baseFont.pointSize) ?? baseFont
         let summaryFont = baseFont.withSize(baseFont.pointSize * 0.9)
         let subtitleFont = baseFont.withSize(baseFont.pointSize * 0.8)
 
@@ -115,10 +114,13 @@ extension MarkdownStyler {
             let paragraph = NSMutableParagraphStyle()
             // Wrap so heights measure every line; drawing truncates the last visible one.
             paragraph.lineBreakMode = .byWordWrapping
-            return NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph])
+            return NSAttributedString(
+                string: string,
+                attributes: [.font: font, .foregroundColor: color, .paragraphStyle: paragraph],
+            )
         }
         func lineHeight(_ font: PlatformFont) -> CGFloat { ceil(font.ascender - font.descender + font.leading) }
-        /// Height of `string` wrapped to `width`, capped at `lines`.
+        // Height of `string` wrapped to `width`, capped at `lines`.
         func height(_ string: NSAttributedString, width: CGFloat, lines: Int, font: PlatformFont) -> CGFloat {
             let full = string.boundingRect(with: CGSize(width: width, height: .greatestFiniteMagnitude),
                                            options: [.usesLineFragmentOrigin], context: nil).height
@@ -154,7 +156,12 @@ extension MarkdownStyler {
                                       width: w, height: lineHeight(subtitleFont))
                 titleWidth -= w + 8
             }
-            titleRect = CGRect(x: x, y: (cardHeight - lineHeight(titleFont)) / 2, width: max(0, titleWidth), height: lineHeight(titleFont))
+            titleRect = CGRect(
+                x: x,
+                y: (cardHeight - lineHeight(titleFont)) / 2,
+                width: max(0, titleWidth),
+                height: lineHeight(titleFont),
+            )
 
         case .medium:
             cardHeight = style.mediumHeight
@@ -181,7 +188,12 @@ extension MarkdownStyler {
             y += th + 2
             if let summary, cardHeight - p - y >= lineHeight(summaryFont) {
                 let lines = Int((cardHeight - p - y) / lineHeight(summaryFont))
-                summaryRect = CGRect(x: x, y: y, width: textWidth, height: height(summary, width: textWidth, lines: lines, font: summaryFont))
+                summaryRect = CGRect(
+                    x: x,
+                    y: y,
+                    width: textWidth,
+                    height: height(summary, width: textWidth, lines: lines, font: summaryFont),
+                )
             }
 
         case .large, .full:
@@ -218,8 +230,11 @@ extension MarkdownStyler {
         let border = theme.cardBorder?.mdResolved(in: appearance) ?? muted.withAlphaComponent(0.35)
 
         return PlatformImage.mdDrawing(size: cardSize) {
-            let outline = PlatformBezierPath(roundedRect: CGRect(origin: .zero, size: cardSize).insetBy(dx: 0.5, dy: 0.5),
-                                             xRadius: radius, yRadius: radius)
+            let outline = PlatformBezierPath(
+                roundedRect: CGRect(origin: .zero, size: cardSize).insetBy(dx: 0.5, dy: 0.5),
+                xRadius: radius,
+                yRadius: radius,
+            )
             fill.setFill()
             outline.fill()
             if let imageRect, let image = content.image {
@@ -235,8 +250,16 @@ extension MarkdownStyler {
                 icon.mdDraw(aspectFitting: iconRect)
             }
             title.draw(with: titleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil)
-            if let summaryRect, let summary { summary.draw(with: summaryRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil) }
-            if let subtitleRect, let subtitle { subtitle.draw(with: subtitleRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], context: nil) }
+            if let summaryRect, let summary { summary.draw(
+                with: summaryRect,
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                context: nil,
+            ) }
+            if let subtitleRect, let subtitle { subtitle.draw(
+                with: subtitleRect,
+                options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                context: nil,
+            ) }
             border.setStroke()
             outline.lineWidth = 1
             outline.stroke()
@@ -244,7 +267,11 @@ extension MarkdownStyler {
     }
 
     /// A muted rounded "unavailable" badge, sized for the text line.
-    static func renderUnavailableBadge(baseFont: PlatformFont, theme: MarkdownEditorTheme, appearance: PlatformAppearance) -> PlatformImage {
+    static func renderUnavailableBadge(
+        baseFont: PlatformFont,
+        theme: MarkdownEditorTheme,
+        appearance: PlatformAppearance,
+    ) -> PlatformImage {
         let muted = theme.mutedText.mdResolved(in: appearance)
         let font = baseFont.withSize(baseFont.pointSize * 0.75)
         let label = NSAttributedString(string: "unavailable", attributes: [.font: font, .foregroundColor: muted])
@@ -261,26 +288,26 @@ extension MarkdownStyler {
 
     private static func mdClipped(to path: PlatformBezierPath, _ draw: () -> Void) {
         #if os(macOS)
-        NSGraphicsContext.saveGraphicsState()
-        path.addClip()
-        draw()
-        NSGraphicsContext.restoreGraphicsState()
+            NSGraphicsContext.saveGraphicsState()
+            path.addClip()
+            draw()
+            NSGraphicsContext.restoreGraphicsState()
         #else
-        UIGraphicsGetCurrentContext()?.saveGState()
-        path.addClip()
-        draw()
-        UIGraphicsGetCurrentContext()?.restoreGState()
+            UIGraphicsGetCurrentContext()?.saveGState()
+            path.addClip()
+            draw()
+            UIGraphicsGetCurrentContext()?.restoreGState()
         #endif
     }
 }
 
 #if os(iOS) || os(visionOS)
-extension UIBezierPath {
-    /// AppKit spelling, so card drawing is shared.
-    convenience init(roundedRect rect: CGRect, xRadius: CGFloat, yRadius: CGFloat) {
-        self.init(roundedRect: rect, cornerRadius: xRadius)
+    extension UIBezierPath {
+        /// AppKit spelling, so card drawing is shared.
+        convenience init(roundedRect rect: CGRect, xRadius: CGFloat, yRadius _: CGFloat) {
+            self.init(roundedRect: rect, cornerRadius: xRadius)
+        }
     }
-}
 #endif
 
 extension PlatformImage {
@@ -304,9 +331,9 @@ extension PlatformImage {
 
     private func mdDrawUpright(in rect: CGRect) {
         #if os(macOS)
-        draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+            draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         #else
-        draw(in: rect)
+            draw(in: rect)
         #endif
     }
 }

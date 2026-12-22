@@ -72,7 +72,8 @@ struct RestylePlanningStage: Equatable, Sendable {
         func activeTokens(in facts: RestyleFacts) -> Set<Int> {
             guard showsCaret else { return [] }
             var tokens = facts.activeTokens
-            if let component = facts.component, component.location == revealedComponent { tokens.insert(component.token) }
+            if let component = facts.component,
+               component.location == revealedComponent { tokens.insert(component.token) }
             if let table = facts.table, table.span.location == revealed { tokens.formUnion(table.tokens) }
             return tokens
         }
@@ -106,7 +107,7 @@ struct RestylePlanningStage: Equatable, Sendable {
             previousCaret: caret?.location,
             scope: edit.fences == fences ? .edit : .document,
             showsCaret: context.showsCaret,
-            storageGeneration: edit.facts.storageGeneration
+            storageGeneration: edit.facts.storageGeneration,
         ), settling: .edit, to: next)
     }
 
@@ -137,12 +138,12 @@ struct RestylePlanningStage: Equatable, Sendable {
         enteredGrid: Bool,
         in context: Context,
         isEditPending: Bool,
-        previousSelection: TextSpan?
+        previousSelection: TextSpan?,
     ) -> (Self, RestyleStep?) {
         let facts = change.facts
         let isDragging = change.interaction == .drag
         let settling: RestyleStep.Settling? = enteredGrid || change.followsLink ? nil : .selection(
-            previous: previousSelection, revealsCaret: change.interaction.revealsCaret && !isEditPending
+            previous: previousSelection, revealsCaret: change.interaction.revealsCaret && !isEditPending,
         )
         var next = self
         if enteredGrid || change.followsLink || isDragging || isEditPending {
@@ -170,7 +171,7 @@ struct RestylePlanningStage: Equatable, Sendable {
         facts: RestyleFacts,
         in context: Context,
         next: Self,
-        spans: [TextSpan] = []
+        spans: [TextSpan] = [],
     ) -> RestylePlan {
         RestylePlan(
             activeTokens: next.activeTokens,
@@ -182,7 +183,7 @@ struct RestylePlanningStage: Equatable, Sendable {
             scope: scope,
             showsCaret: context.showsCaret,
             spans: spans,
-            storageGeneration: facts.storageGeneration
+            storageGeneration: facts.storageGeneration,
         )
     }
 
@@ -194,14 +195,14 @@ struct RestylePlanningStage: Equatable, Sendable {
     /// An open Writing Tools session keeps the caret and the scroll position to itself,
     /// so nothing settles until it ends.
     private func step(
-        in context: Context, plan: RestylePlan? = nil, settling: RestyleStep.Settling? = nil, to next: Self
+        in context: Context, plan: RestylePlan? = nil, settling: RestyleStep.Settling? = nil, to next: Self,
     ) -> (Self, RestyleStep?) {
         let switched = [context.componentStep?.closedReveal, context.componentStep?.openedReveal].compactMap(\.self)
         let step = RestyleStep(
             plan: plan,
             refreshedComponents: plan == nil ? switched : [],
             refreshedTable: plan == nil ? context.closedReveal : nil,
-            settling: context.writingTools.isActive ? nil : settling
+            settling: context.writingTools.isActive ? nil : settling,
         )
         return (next, step == RestyleStep() ? nil : step)
     }

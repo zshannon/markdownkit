@@ -13,16 +13,16 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 private let base: [NSAttributedString.Key: Any] = [
     .font: PlatformFont.systemFont(ofSize: 13),
-    .foregroundColor: PlatformColor.black
+    .foregroundColor: PlatformColor.black,
 ]
 
 /// The loop `flattenedRuns` replaced, kept here as the oracle.
@@ -49,13 +49,12 @@ private func applyFlattened(_ ranges: [StyledRange], to text: String) -> NSMutab
 
 @Suite("flattenedRuns")
 struct FlattenedRunsTests {
-
     @Test("Disjoint ranges land identically")
     func disjoint() {
         let text = "The quick brown fox jumps over the lazy dog"
         let ranges: [StyledRange] = [
             (NSRange(location: 4, length: 5), [.foregroundColor: PlatformColor.red]),
-            (NSRange(location: 16, length: 3), [.foregroundColor: PlatformColor.blue])
+            (NSRange(location: 16, length: 3), [.foregroundColor: PlatformColor.blue]),
         ]
         #expect(applyFlattened(ranges, to: text).isEqual(to: applyNaively(ranges, to: text)))
     }
@@ -68,7 +67,7 @@ struct FlattenedRunsTests {
                                                .backgroundColor: PlatformColor.yellow]),
             // Overrides the color on 2..<8 but must leave the background from the
             // first range standing on 2..<6.
-            (NSRange(location: 2, length: 6), [.foregroundColor: PlatformColor.green])
+            (NSRange(location: 2, length: 6), [.foregroundColor: PlatformColor.green]),
         ]
         let flattened = applyFlattened(ranges, to: text)
         #expect(flattened.isEqual(to: applyNaively(ranges, to: text)))
@@ -83,7 +82,7 @@ struct FlattenedRunsTests {
             (NSRange(location: 0, length: 40), [.foregroundColor: PlatformColor.red]),
             (NSRange(location: 10, length: 20), [.backgroundColor: PlatformColor.gray]),
             (NSRange(location: 10, length: 20), [.foregroundColor: PlatformColor.blue]),
-            (NSRange(location: 15, length: 1), [.foregroundColor: PlatformColor.green])
+            (NSRange(location: 15, length: 1), [.foregroundColor: PlatformColor.green]),
         ]
         #expect(applyFlattened(ranges, to: text).isEqual(to: applyNaively(ranges, to: text)))
     }
@@ -92,7 +91,7 @@ struct FlattenedRunsTests {
     func adjacentCoalesce() {
         let text = String(repeating: "y", count: 50)
         // The shape `styleIncompleteLinkBrackets` used to emit: one range per char.
-        let ranges: [StyledRange] = (0..<50).map {
+        let ranges: [StyledRange] = (0 ..< 50).map {
             (NSRange(location: $0, length: 1), [.foregroundColor: PlatformColor.red])
         }
         #expect(applyFlattened(ranges, to: text).isEqual(to: applyNaively(ranges, to: text)))
@@ -105,7 +104,7 @@ struct FlattenedRunsTests {
         let text = String(repeating: "z", count: 10)
         let ranges: [StyledRange] = [
             (NSRange(location: 0, length: 5), [.foregroundColor: PlatformColor.red]),
-            (NSRange(location: 5, length: 5), [.foregroundColor: PlatformColor.blue])
+            (NSRange(location: 5, length: 5), [.foregroundColor: PlatformColor.blue]),
         ]
         let runs = MarkdownStyler.flattenedRuns(ranges, base: base, documentLength: 10)
         #expect(runs.count == 2)
@@ -118,8 +117,8 @@ struct FlattenedRunsTests {
         let ranges: [StyledRange] = [
             (NSRange(location: 5, length: 0), [.foregroundColor: PlatformColor.red]),
             (NSRange(location: NSNotFound, length: 3), [.foregroundColor: PlatformColor.red]),
-            (NSRange(location: 18, length: 10), [.foregroundColor: PlatformColor.red]),   // past the end
-            (NSRange(location: 2, length: 4), [.foregroundColor: PlatformColor.blue])
+            (NSRange(location: 18, length: 10), [.foregroundColor: PlatformColor.red]), // past the end
+            (NSRange(location: 2, length: 4), [.foregroundColor: PlatformColor.blue]),
         ]
         let runs = MarkdownStyler.flattenedRuns(ranges, base: base, documentLength: 20)
         #expect(runs.count == 1)
@@ -132,14 +131,14 @@ struct FlattenedRunsTests {
         let text = String(repeating: "m", count: length)
         let colors: [PlatformColor] = [.red, .green, .blue, .orange, .purple]
         // Deterministic generator: a failure must be reproducible from the seed.
-        var seed: UInt64 = 0x9E3779B97F4A7C15
+        var seed: UInt64 = 0x9E37_79B9_7F4A_7C15
         func next(_ bound: Int) -> Int {
             seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17
             return Int(seed % UInt64(bound))
         }
-        for _ in 0..<40 {
+        for _ in 0 ..< 40 {
             var ranges: [StyledRange] = []
-            for _ in 0..<120 {
+            for _ in 0 ..< 120 {
                 let location = next(length)
                 let maxLength = length - location
                 let rangeLength = maxLength == 0 ? 0 : next(min(maxLength, 25)) + 1

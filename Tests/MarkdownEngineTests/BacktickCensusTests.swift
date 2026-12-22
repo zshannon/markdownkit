@@ -8,12 +8,11 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Backtick census")
 struct BacktickCensusTests {
-
     private static let samples = [
         "", "`", "``", "```", "````", "`````", "``````",
         "a```b```c",
@@ -33,11 +32,13 @@ struct BacktickCensusTests {
     @Test func rangeLimitedCountMatchesSubstring() {
         for sample in Self.samples {
             let ns = sample as NSString
-            for end in 0...ns.length {
+            for end in 0 ... ns.length {
                 let prefix = ns.substring(to: end)
                 let expected = prefix.components(separatedBy: "```").count - 1
-                #expect(MarkdownDetection.tripleBacktickCount(in: ns, range: NSRange(location: 0, length: end)) == expected,
-                        "mismatch for \(sample.debugDescription) prefix \(end)")
+                #expect(
+                    MarkdownDetection.tripleBacktickCount(in: ns, range: NSRange(location: 0, length: end)) == expected,
+                    "mismatch for \(sample.debugDescription) prefix \(end)",
+                )
             }
         }
     }

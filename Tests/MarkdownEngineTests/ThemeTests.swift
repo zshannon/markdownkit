@@ -7,32 +7,37 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Themes")
 struct ThemeTests {
-
-    private func styled(_ text: String, caret: Int = 0, fontName: String = "Helvetica", configure: (inout MarkdownEditorConfiguration) -> Void) -> [StyledRange] {
+    private func styled(
+        _ text: String,
+        caret: Int = 0,
+        fontName: String = "Helvetica",
+        configure: (inout MarkdownEditorConfiguration) -> Void,
+    ) -> [StyledRange] {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         var configuration = MarkdownEditorConfiguration.default
         configure(&configuration)
         let ns = text as NSString
         let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
         let active = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: NSRange(location: caret, length: 0), tokens: tokens, in: ns)
+            selectionRange: NSRange(location: caret, length: 0), tokens: tokens, in: ns,
+        )
         return MarkdownStyler.styleAttributes(
             text: text, fontName: fontName, fontSize: 14,
             caretLocation: caret, activeTokenIndices: active,
-            precomputedTokens: tokens, configuration: configuration
+            precomputedTokens: tokens, configuration: configuration,
         )
     }
 
@@ -69,7 +74,8 @@ struct ThemeTests {
         }
         let ns = text as NSString
         #expect(value(.foregroundColor, at: ns.range(of: "code").location, in: attrs) as? PlatformColor == .systemGreen)
-        #expect(value(.foregroundColor, at: ns.range(of: "quoted").location, in: attrs) as? PlatformColor == .systemBrown)
+        #expect(value(.foregroundColor, at: ns.range(of: "quoted").location, in: attrs) as? PlatformColor ==
+            .systemBrown)
     }
 
     @Test func sourceModeColors() {
@@ -85,9 +91,11 @@ struct ThemeTests {
         let ns = text as NSString
         #expect(value(.foregroundColor, at: 0, in: attrs) as? PlatformColor == .systemTeal)
         #expect(value(.foregroundColor, at: ns.range(of: "**").location, in: attrs) as? PlatformColor == .systemGray)
-        #expect(value(.foregroundColor, at: ns.range(of: "bold").location, in: attrs) as? PlatformColor == .systemIndigo)
+        #expect(value(.foregroundColor, at: ns.range(of: "bold").location, in: attrs) as? PlatformColor ==
+            .systemIndigo)
         #expect(value(.foregroundColor, at: ns.range(of: "link").location, in: attrs) as? PlatformColor == .systemMint)
-        #expect(value(.foregroundColor, at: ns.range(of: "https").location, in: attrs) as? PlatformColor == .systemYellow)
+        #expect(value(.foregroundColor, at: ns.range(of: "https").location, in: attrs) as? PlatformColor ==
+            .systemYellow)
     }
 
     @Test func fontTokensResolveToSystemDesigns() {

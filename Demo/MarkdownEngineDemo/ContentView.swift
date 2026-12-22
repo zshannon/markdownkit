@@ -5,18 +5,18 @@
 //  Created by Nicolas von Mallinckrodt on 29.04.26.
 //
 
-import SwiftUI
 import MarkdownEngine
+import SwiftUI
 
 // Optional bridge products. Each is independent — drop either of these
 // `#if` blocks (or remove the matching Swift Package product dependency
 // from the Xcode project) and the demo still compiles. Code blocks fall
 // back to plain monospace; LaTeX falls back to its raw `$…$` source.
 #if canImport(MarkdownEngineCodeBlocks)
-import MarkdownEngineCodeBlocks
+    import MarkdownEngineCodeBlocks
 #endif
 #if canImport(MarkdownEngineLatex)
-import MarkdownEngineLatex
+    import MarkdownEngineLatex
 #endif
 
 struct ContentView: View {
@@ -30,7 +30,7 @@ struct ContentView: View {
             configuration: configuration,
             header: showHeader ? AnyView(demoHeader) : nil,
             headerCollapsedHeight: 40,
-            headerExpanded: headerExpanded
+            headerExpanded: headerExpanded,
         )
         .toolbar {
             ToolbarItemGroup {
@@ -53,7 +53,7 @@ struct ContentView: View {
                 Text("Scroll-away header").font(.headline)
                 Spacer()
             }
-            .frame(height: 40)   // == headerCollapsedHeight: the always-visible row
+            .frame(height: 40) // == headerCollapsedHeight: the always-visible row
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("These rows clip away when the header collapses.")
@@ -79,15 +79,15 @@ struct ContentView: View {
         var config = MarkdownEditorConfiguration.default
 
         #if canImport(MarkdownEngineCodeBlocks)
-        // Syntax highlighting for fenced code blocks. Auto-switches between
-        // `atom-one-light` and `atom-one-dark` with system appearance.
-        config.services.syntaxHighlighter = HighlighterSwiftBridge()
+            // Syntax highlighting for fenced code blocks. Auto-switches between
+            // `atom-one-light` and `atom-one-dark` with system appearance.
+            config.services.syntaxHighlighter = HighlighterSwiftBridge()
         #endif
 
         #if canImport(MarkdownEngineLatex)
-        // LaTeX rendering for `$inline$` and `$$block$$` math. Uses the
-        // Latin Modern math font and tints formulas to match the theme.
-        config.services.latex = SwiftMathBridge()
+            // LaTeX rendering for `$inline$` and `$$block$$` math. Uses the
+            // Latin Modern math font and tints formulas to match the theme.
+            config.services.latex = SwiftMathBridge()
         #endif
 
         return config
@@ -127,17 +127,17 @@ Edit this text live. Formatting updates as you type.
 /// the LaTeX bridge isn't linked, so the reader doesn't see raw `$…$`.
 private var inlineFormattingSection: String {
     #if canImport(MarkdownEngineLatex)
-    return #"""
-    ## Inline formatting
+        #"""
+        ## Inline formatting
 
-    Mix **bold**, *italic*, and ***both at once***. Reach for `inline code` when a short snippet helps. Inline math fits naturally in prose — the Pythagorean identity says $a^2 + b^2 = c^2$, and Euler's identity famously claims $e^{i\pi} + 1 = 0$.
-    """#
+        Mix **bold**, *italic*, and ***both at once***. Reach for `inline code` when a short snippet helps. Inline math fits naturally in prose — the Pythagorean identity says $a^2 + b^2 = c^2$, and Euler's identity famously claims $e^{i\pi} + 1 = 0$.
+        """#
     #else
-    return """
-    ## Inline formatting
+        """
+        ## Inline formatting
 
-    Mix **bold**, *italic*, and ***both at once***. Reach for `inline code` when a short snippet helps.
-    """
+        Mix **bold**, *italic*, and ***both at once***. Reach for `inline code` when a short snippet helps.
+        """
     #endif
 }
 
@@ -146,23 +146,23 @@ private var inlineFormattingSection: String {
 /// how to enable LaTeX rendering.
 private var latexSection: String {
     #if canImport(MarkdownEngineLatex)
-    return #"""
-    ## Block math
+        #"""
+        ## Block math
 
-    $$
-    \int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
-    $$
+        $$
+        \int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}
+        $$
 
-    $$
-    \frac{\partial}{\partial t}\Psi(\mathbf{r}, t) = -\frac{i}{\hbar}\hat{H}\,\Psi(\mathbf{r}, t)
-    $$
-    """#
+        $$
+        \frac{\partial}{\partial t}\Psi(\mathbf{r}, t) = -\frac{i}{\hbar}\hat{H}\,\Psi(\mathbf{r}, t)
+        $$
+        """#
     #else
-    return """
-    ## LaTeX
+        """
+        ## LaTeX
 
-    LaTeX (`$inline$` and `$$block$$`) is parsed but not rendered without the optional `MarkdownEngineLatex` product. See [LaTeX Rendering](https://github.com/nodes-app/swift-markdown-engine#latex-rendering) in the README to wire it up.
-    """
+        LaTeX (`$inline$` and `$$block$$`) is parsed but not rendered without the optional `MarkdownEngineLatex` product. See [LaTeX Rendering](https://github.com/nodes-app/swift-markdown-engine#latex-rendering) in the README to wire it up.
+        """
     #endif
 }
 
@@ -171,45 +171,45 @@ private var latexSection: String {
 /// README's Code Blocks section.
 private var codeSection: String {
     #if canImport(MarkdownEngineCodeBlocks)
-    return #"""
-    ## Code
+        #"""
+        ## Code
 
-    Swift, with syntax highlighting:
+        Swift, with syntax highlighting:
 
-    ```swift
-    import SwiftUI
-    import MarkdownEngine
+        ```swift
+        import SwiftUI
+        import MarkdownEngine
 
-    struct Editor: View {
-        @State private var text = "# Hello"
+        struct Editor: View {
+            @State private var text = "# Hello"
 
-        var body: some View {
-            NativeTextViewWrapper(text: $text)
-                .frame(minWidth: 640, minHeight: 480)
+            var body: some View {
+                NativeTextViewWrapper(text: $text)
+                    .frame(minWidth: 640, minHeight: 480)
+            }
         }
-    }
-    ```
+        ```
 
-    And a little JSON:
+        And a little JSON:
 
-    ```json
-    {
-      "engine": "MarkdownEngine",
-      "features": ["latex", "code", "tables"],
-      "version": 1.0
-    }
-    ```
-    """#
+        ```json
+        {
+          "engine": "MarkdownEngine",
+          "features": ["latex", "code", "tables"],
+          "version": 1.0
+        }
+        ```
+        """#
     #else
-    return #"""
-    ## Code
+        #"""
+        ## Code
 
-    Fenced code blocks render as plain monospace without the optional `MarkdownEngineCodeBlocks` product. See [Code Blocks](https://github.com/nodes-app/swift-markdown-engine#code-blocks) in the README for syntax-highlighted output:
+        Fenced code blocks render as plain monospace without the optional `MarkdownEngineCodeBlocks` product. See [Code Blocks](https://github.com/nodes-app/swift-markdown-engine#code-blocks) in the README for syntax-highlighted output:
 
-    ```swift
-    let greeting = "Hello, world!"
-    ```
-    """#
+        ```swift
+        let greeting = "Hello, world!"
+        ```
+        """#
     #endif
 }
 

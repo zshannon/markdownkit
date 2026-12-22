@@ -8,14 +8,13 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Phase A — list parsing")
 struct ListParsingTests {
-
     private func items(_ text: String) -> [ListItem]? {
-        for b in DocumentAST.parse(text) { if case .list(_, let items) = b { return items } }
+        for b in DocumentAST.parse(text) { if case let .list(_, items) = b { return items } }
         return nil
     }
 
@@ -42,7 +41,7 @@ struct ListParsingTests {
         let it = items("3. third\n")
         #expect(it?.first?.ordered == true)
         #expect(it?.first?.number == 3)
-        #expect(it?.first?.marker.length == 2)   // "3."
+        #expect(it?.first?.marker.length == 2) // "3."
     }
 
     @Test func taskCheckboxParsed() {

@@ -7,12 +7,11 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Phase 1 — block parser")
 struct BlockParserTests {
-
     private func b(_ kind: BlockKind, _ location: Int, _ length: Int) -> Block {
         Block(kind: kind, range: NSRange(location: location, length: length))
     }

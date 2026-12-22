@@ -40,14 +40,13 @@ public struct MarkdownAttributeEdit: Equatable, Sendable {
 }
 
 public enum MarkdownAttributeEditing {
-
     /// The innermost image or link whose source contains `location` (its end
     /// counts, so a caret right after `)` or `}` finds it); a bare URL when
     /// there's neither. `kinds` limits what's looked for.
     public static func target(
         at location: Int,
         in text: String,
-        kinds: Set<MarkdownAttributeTarget.Kind> = [.image, .link, .bareURL]
+        kinds: Set<MarkdownAttributeTarget.Kind> = [.image, .link, .bareURL],
     ) -> MarkdownAttributeTarget? {
         let ns = text as NSString
         guard location >= 0, location <= ns.length else { return nil }
@@ -59,14 +58,18 @@ public enum MarkdownAttributeEditing {
         func visit(_ nodes: [InlineNode]) {
             for node in nodes {
                 switch node {
-                case .image(let range, _, let url, let markers):
+                case let .image(range, _, url, markers):
                     guard kinds.contains(.image), contains(range, location) else { continue }
                     best = make(.image, range: range, url: url, markers: markers, ns: ns)
-                case .link(let range, _, let url, let markers, let children):
+                case let .link(range, _, url, markers, children):
                     guard contains(range, location) else { continue }
                     if kinds.contains(.link) { best = make(.link, range: range, url: url, markers: markers, ns: ns) }
                     visit(children)
-                case .emphasis(_, let range, _, let children), .strikethrough(let range, _, let children), .mark(let range, _, let children):
+                case let .emphasis(_, range, _, children), let .strikethrough(range, _, children), let .mark(
+                    range,
+                    _,
+                    children,
+                ):
                     if contains(range, location) { visit(children) }
                 default:
                     continue
@@ -85,7 +88,7 @@ public enum MarkdownAttributeEditing {
     /// nothing would change.
     public static func edit(
         _ target: MarkdownAttributeTarget,
-        change: (inout MarkdownAttributes) -> Void
+        change: (inout MarkdownAttributes) -> Void,
     ) -> MarkdownAttributeEdit? {
         var attributes = target.attributes
         change(&attributes)
@@ -102,7 +105,10 @@ public enum MarkdownAttributeEditing {
             guard !block.isEmpty else { return nil }
             let link = "[\(target.destination)](\(target.destination))" + block
             return MarkdownAttributeEdit(range: target.range, replacement: link,
-                                         resultRange: NSRange(location: target.range.location, length: (link as NSString).length))
+                                         resultRange: NSRange(
+                                             location: target.range.location,
+                                             length: (link as NSString).length,
+                                         ))
         }
     }
 
@@ -123,29 +129,35 @@ public enum MarkdownAttributeEditing {
     // MARK: - Helpers
 
     private static func make(_ kind: MarkdownAttributeTarget.Kind, range: NSRange, url: NSRange,
-                             markers: [NSRange], ns: NSString) -> MarkdownAttributeTarget? {
+                             markers: [NSRange], ns: NSString) -> MarkdownAttributeTarget?
+    {
         guard markers.count >= 4 else { return nil }
         let base = NSRange(location: range.location, length: NSMaxRange(markers[3]) - range.location)
         let attributesRange = markers.count > 4 ? markers[4] : nil
-        let attributes = attributesRange.flatMap { MarkdownAttributes(source: ns.substring(with: $0)) } ?? MarkdownAttributes()
+        let attributes = attributesRange
+            .flatMap { MarkdownAttributes(source: ns.substring(with: $0)) } ?? MarkdownAttributes()
         return MarkdownAttributeTarget(kind: kind, range: base, attributesRange: attributesRange,
                                        attributes: attributes, destination: ns.substring(with: url))
     }
 
-    private static func bareURL(at location: Int, in ns: NSString, line: NSRange, nodes: [InlineNode]) -> MarkdownAttributeTarget? {
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+    private static func bareURL(at location: Int, in ns: NSString, line: NSRange,
+                                nodes: [InlineNode]) -> MarkdownAttributeTarget?
+    {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+        else { return nil }
         let claimed = nodes.compactMap { node -> NSRange? in
             switch node {
-            case .code(let r, _), .link(let r, _, _, _, _), .image(let r, _, _, _), .inlineLatex(let r, _, _),
-                 .textDirective(_, let r): return r
-            default: return nil
+            case let .code(r, _), let .link(r, _, _, _, _), let .image(r, _, _, _), let .inlineLatex(r, _, _),
+                 let .textDirective(_, r): r
+            default: nil
             }
         }
         for match in detector.matches(in: ns as String, range: line) where contains(match.range, location) {
             guard !claimed.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) else { continue }
             let source = ns.substring(with: match.range)
             // Only what's written as a web address, not "foo.com" inside prose or emails.
-            guard source.hasPrefix("http://") || source.hasPrefix("https://") || source.hasPrefix("www.") else { continue }
+            guard source.hasPrefix("http://") || source.hasPrefix("https://") || source.hasPrefix("www.")
+            else { continue }
             return MarkdownAttributeTarget(kind: .bareURL, range: match.range, attributesRange: nil,
                                            attributes: MarkdownAttributes(), destination: source)
         }
@@ -167,17 +179,16 @@ public enum MarkdownAttributeEditing {
     }
 }
 
-extension MarkdownAttributes {
-
+public extension MarkdownAttributes {
     /// Replaces any alignment keyword with `alignment` (nil clears it).
-    public mutating func setAlignment(_ alignment: Alignment?) {
-        items.removeAll { if case .class(let c) = $0 { return Alignment(rawValue: c) != nil } else { return false } }
+    mutating func setAlignment(_ alignment: Alignment?) {
+        items.removeAll { if case let .class(c) = $0 { Alignment(rawValue: c) != nil } else { false } }
         if let alignment { items.append(.class(alignment.rawValue)) }
     }
 
     /// Turns a link's preview card on (`.preview`) or off (also drops sizes,
     /// which imply a card). Other entries are kept.
-    public mutating func setPreview(_ on: Bool) {
+    mutating func setPreview(_ on: Bool) {
         if on {
             if !wantsPreview { items.append(.class("preview")) }
         } else {

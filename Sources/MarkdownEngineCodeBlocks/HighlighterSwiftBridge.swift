@@ -6,17 +6,18 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 import Highlighter
 import MarkdownEngineCore
 
-extension Notification.Name {
-    /// Posted by ``HighlighterSwiftBridge`` after the macOS appearance flips and themes are re-applied; the engine subscribes via ``SyntaxHighlighter/appearanceDidChangeNotification`` to invalidate cached attributes.
-    public static let markdownEngineHighlighterDidChangeAppearance =
+public extension Notification.Name {
+    /// Posted by ``HighlighterSwiftBridge`` after the macOS appearance flips and themes are re-applied; the engine
+    /// subscribes via ``SyntaxHighlighter/appearanceDidChangeNotification`` to invalidate cached attributes.
+    static let markdownEngineHighlighterDidChangeAppearance =
         Notification.Name("MarkdownEngineHighlighterDidChangeAppearance")
 }
 
@@ -64,9 +65,9 @@ public final class HighlighterSwiftBridge: SyntaxHighlighter, @unchecked Sendabl
         autoSwitchAppearance: Bool = true,
         lightBackground: PlatformColor? = PlatformColor(white: 0.95, alpha: 1.0),
         darkBackground: PlatformColor? = PlatformColor(white: 0.13, alpha: 1.0),
-        preferredFontNames: [String] = ["SF Mono", "Menlo"]
+        preferredFontNames: [String] = ["SF Mono", "Menlo"],
     ) {
-        self.highlighter = Highlighter()
+        highlighter = Highlighter()
         self.lightTheme = lightTheme
         self.darkTheme = darkTheme
         self.autoSwitchAppearance = autoSwitchAppearance
@@ -80,21 +81,21 @@ public final class HighlighterSwiftBridge: SyntaxHighlighter, @unchecked Sendabl
         applyAppearanceTheme()
 
         #if os(macOS)
-        // On UIKit the editor view posts appearanceDidChangeNotification from traitCollectionDidChange.
-        if autoSwitchAppearance {
-            DistributedNotificationCenter.default.addObserver(
-                forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                guard let self else { return }
-                self.applyAppearanceTheme()
-                NotificationCenter.default.post(
-                    name: .markdownEngineHighlighterDidChangeAppearance,
-                    object: nil
-                )
+            // On UIKit the editor view posts appearanceDidChangeNotification from traitCollectionDidChange.
+            if autoSwitchAppearance {
+                DistributedNotificationCenter.default.addObserver(
+                    forName: NSNotification.Name("AppleInterfaceThemeChangedNotification"),
+                    object: nil,
+                    queue: .main,
+                ) { [weak self] _ in
+                    guard let self else { return }
+                    applyAppearanceTheme()
+                    NotificationCenter.default.post(
+                        name: .markdownEngineHighlighterDidChangeAppearance,
+                        object: nil,
+                    )
+                }
             }
-        }
         #endif
     }
 

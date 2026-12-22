@@ -7,38 +7,37 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Phase 2.5b — AST styler font composition")
 struct MarkdownASTStylerTests {
-
     private let base: CGFloat = 14
     private var fontName: String { PlatformFont.systemFont(ofSize: 14).fontName }
 
-    // Ported from swift-markdown-engine #149.
+    /// Ported from swift-markdown-engine #149.
     @MainActor
     @Test("scoped styling of a continuous list emits only intersecting ranges")
     func scopedContinuousListEmitsOnlyIntersectingRanges() {
-                let text = String(
+        let text = String(
             repeating: "- [x] **fast** `native` [link](relative.md)\n",
-            count: 2_000
+            count: 2000,
         )
         let ns = text as NSString
         let target = ns.lineRange(
-            for: ns.range(of: "- [x] **fast**", options: .backwards)
+            for: ns.range(of: "- [x] **fast**", options: .backwards),
         )
 
         let attrs = MarkdownASTStyler.styleAttributes(
             text: text,
             fontName: fontName,
             fontSize: base,
-            scopedRanges: [target]
+            scopedRanges: [target],
         )
 
         #expect(!attrs.isEmpty)
@@ -50,7 +49,7 @@ struct MarkdownASTStylerTests {
     @MainActor
     @Test("scoped list styling matches full effective attribute values")
     func scopedListMatchesFullEffectiveAttributeValues() {
-                let text = "- plain *one*\n- [x] **done** `code`\n- [ ] [link](a.md)\n- final _four_\n"
+        let text = "- plain *one*\n- [x] **done** `code`\n- [ ] [link](a.md)\n- final _four_\n"
         let ns = text as NSString
         let second = ns.lineRange(for: ns.range(of: "- [x]"))
         let fourth = ns.lineRange(for: ns.range(of: "- final"))
@@ -60,14 +59,14 @@ struct MarkdownASTStylerTests {
             text: text,
             fontName: fontName,
             fontSize: base,
-            caretLocation: caret
+            caretLocation: caret,
         )
         let scoped = MarkdownASTStyler.styleAttributes(
             text: text,
             fontName: fontName,
             fontSize: base,
             caretLocation: caret,
-            scopedRanges: scope
+            scopedRanges: scope,
         )
         let fullStorage = NSMutableAttributedString(string: text)
         let scopedStorage = NSMutableAttributedString(string: text)
@@ -75,20 +74,20 @@ struct MarkdownASTStylerTests {
             full,
             paragraphs: scope,
             baseAttributes: [:],
-            to: fullStorage
+            to: fullStorage,
         )
         TextStylingService.applyStyledRanges(
             scoped,
             paragraphs: scope,
             baseAttributes: [:],
-            to: scopedStorage
+            to: scopedStorage,
         )
 
         for range in scope {
             #expect(
                 fullStorage.attributedSubstring(from: range).isEqual(
-                    to: scopedStorage.attributedSubstring(from: range)
-                )
+                    to: scopedStorage.attributedSubstring(from: range),
+                ),
             )
         }
     }
@@ -110,14 +109,14 @@ struct MarkdownASTStylerTests {
     @Test("scoped styling == full styling, clipped to the edited paragraph")
     func scopedMatchesFullForEditedParagraph() {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         let text = "plain one\n\n**bold** in two `code`\n\n- item *x*\n\nhttps://example.com"
         let ns = text as NSString
-        let para = ns.paragraphRange(for: NSRange(location: 13, length: 0))   // the `**bold**…` line
+        let para = ns.paragraphRange(for: NSRange(location: 13, length: 0)) // the `**bold**…` line
         func keys(_ scoped: [NSRange]?) -> String {
             let r = MarkdownASTStyler.styleAttributes(
-                text: text, fontName: fontName, fontSize: base, scopedRanges: scoped
+                text: text, fontName: fontName, fontSize: base, scopedRanges: scoped,
             ).filter { NSIntersectionRange($0.range, para).length > 0 }
             return styleKeySnapshot(r)
         }
@@ -135,7 +134,7 @@ struct MarkdownASTStylerTests {
         // The fix: every emphasized char is the SAME (heading) size — not "o" big, "n/des" small.
         #expect(n?.pointSize == o?.pointSize)
         #expect(n?.pointSize == d?.pointSize)
-        #expect((n?.pointSize ?? 0) > base)   // heading-size, not base
+        #expect((n?.pointSize ?? 0) > base) // heading-size, not base
 
         // Correct composed traits.
         #expect(n?.fontDescriptor.symbolicTraits.contains(.bold) == true)

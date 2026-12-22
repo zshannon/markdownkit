@@ -14,9 +14,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 
 final class TextStorageEditCounter: NSObject {

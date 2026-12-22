@@ -9,9 +9,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -48,19 +48,19 @@ struct TableGridLayout {
     /// `widths` (one per column, missing = auto) fixes column boxes;
     /// percentages are of `availableWidth`.
     init(cells: [[NSAttributedString]], columnCount: Int, baseFont: PlatformFont,
-         widths: [MarkdownTable.ColumnWidth] = [], availableWidth: CGFloat = 0) {
+         widths: [MarkdownTable.ColumnWidth] = [], availableWidth: CGFloat = 0)
+    {
         let b = Self.borderWidth, h = Self.cellHPadding, v = Self.cellVPadding
         let baseLineHeight = ceil(baseFont.ascender - baseFont.descender + baseFont.leading)
 
         // Column content widths: fixed ones from the attribute, the rest fit their widest cell.
         var contentWidths = [CGFloat](repeating: Self.minColumnContentWidth, count: columnCount)
         var fixed = [Bool](repeating: false, count: columnCount)
-        for i in 0..<columnCount {
-            let box: CGFloat?
-            switch i < widths.count ? widths[i] : .auto {
-            case .auto: box = nil
-            case .points(let p): box = p
-            case .percent(let p): box = availableWidth > 0 ? availableWidth * p / 100 : nil
+        for i in 0 ..< columnCount {
+            let box: CGFloat? = switch i < widths.count ? widths[i] : .auto {
+            case .auto: nil
+            case let .points(p): p
+            case let .percent(p): availableWidth > 0 ? availableWidth * p / 100 : nil
             }
             if let box {
                 contentWidths[i] = max(Self.minColumnContentWidth, floor(box - 2 * h - b))
@@ -84,7 +84,7 @@ struct TableGridLayout {
             for (i, cell) in row.enumerated() where i < columnCount && fixed[i] && cell.length > 0 {
                 let wrapped = Self.wrapping(cell).boundingRect(
                     with: CGSize(width: contentWidths[i], height: .greatestFiniteMagnitude),
-                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil
+                    options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil,
                 )
                 height = max(height, ceil(wrapped.height))
             }
@@ -116,7 +116,7 @@ struct TableGridLayout {
         CGRect(
             x: columnLeft[column], y: rowTop[row],
             width: columnLeft[column + 1] - Self.borderWidth - columnLeft[column],
-            height: rowHeight(row)
+            height: rowHeight(row),
         )
     }
 
@@ -139,7 +139,12 @@ struct TableGridLayout {
         case .center: frame.origin.x -= extra / 2; frame.size.width += extra
         }
         let inner = tableRect.insetBy(dx: Self.borderWidth, dy: 0)
-        if frame.width > inner.width { return CGRect(x: inner.minX, y: frame.minY, width: inner.width, height: frame.height) }
+        if frame.width > inner.width { return CGRect(
+            x: inner.minX,
+            y: frame.minY,
+            width: inner.width,
+            height: frame.height,
+        ) }
         if frame.minX < inner.minX { frame.origin.x = inner.minX }
         if frame.maxX > inner.maxX { frame.origin.x = inner.maxX - frame.width }
         return frame
@@ -161,7 +166,7 @@ struct TableGridLayout {
     /// `tolerance` of `x`, for resizing; only over the table's rows.
     func columnBorder(near point: CGPoint, tolerance: CGFloat = 4) -> Int? {
         guard point.y >= tableRect.minY, point.y <= tableRect.maxY else { return nil }
-        for i in 1...columnCount where abs(columnLeft[i] - Self.borderWidth / 2 - point.x) <= tolerance { return i }
+        for i in 1 ... columnCount where abs(columnLeft[i] - Self.borderWidth / 2 - point.x) <= tolerance { return i }
         return nil
     }
 }
@@ -179,8 +184,14 @@ final class TableRenderInfo: NSObject {
     /// Each cell's formula (row 0 = header) when it shows a computed value.
     let formulas: [[String?]]
 
-    init(table: MarkdownTable, sourceRange: NSRange, layout: TableGridLayout, image: PlatformImage, availableWidth: CGFloat = 0,
-         formulas: [[String?]] = []) {
+    init(
+        table: MarkdownTable,
+        sourceRange: NSRange,
+        layout: TableGridLayout,
+        image: PlatformImage,
+        availableWidth: CGFloat = 0,
+        formulas: [[String?]] = [],
+    ) {
         self.table = table
         self.sourceRange = sourceRange
         self.layout = layout
@@ -200,14 +211,13 @@ extension NSAttributedString.Key {
 }
 
 extension MarkdownStyler {
-
     /// Draws `cells` (row 0 = header) into an image laid out by `layout`.
     static func renderTable(
         cells: [[NSAttributedString]],
         alignments: [MarkdownTable.Alignment],
         layout: TableGridLayout,
         theme: MarkdownEditorTheme,
-        appearance: PlatformAppearance
+        appearance: PlatformAppearance,
     ) -> PlatformImage {
         let b = TableGridLayout.borderWidth
         let table = layout.tableRect
@@ -218,7 +228,12 @@ extension MarkdownStyler {
 
         return PlatformImage.mdDrawing(size: layout.size) {
             headerFill.setFill()
-            PlatformBezierPath(rect: CGRect(x: table.minX + b, y: table.minY + b, width: table.width - 2 * b, height: layout.rowHeight(0))).fill()
+            PlatformBezierPath(rect: CGRect(
+                x: table.minX + b,
+                y: table.minY + b,
+                width: table.width - 2 * b,
+                height: layout.rowHeight(0),
+            )).fill()
 
             borderColor.setStroke()
             let outer = PlatformBezierPath(rect: table.insetBy(dx: b / 2, dy: b / 2))
@@ -227,12 +242,12 @@ extension MarkdownStyler {
 
             let separators = PlatformBezierPath()
             separators.lineWidth = b
-            for i in 1..<layout.columnCount {
+            for i in 1 ..< layout.columnCount {
                 let x = layout.columnLeft[i] - b / 2
                 separators.move(to: CGPoint(x: x, y: table.minY))
                 separators.line(to: CGPoint(x: x, y: table.maxY))
             }
-            for i in 1..<layout.rowCount {
+            for i in 1 ..< layout.rowCount {
                 let y = layout.rowTop[i] - b / 2
                 separators.move(to: CGPoint(x: table.minX, y: y))
                 separators.line(to: CGPoint(x: table.maxX, y: y))
@@ -245,11 +260,11 @@ extension MarkdownStyler {
                     aligned.addAttribute(
                         .paragraphStyle,
                         value: tableCellParagraphStyle(alignments[col], wraps: true),
-                        range: NSRange(location: 0, length: aligned.length)
+                        range: NSRange(location: 0, length: aligned.length),
                     )
                     aligned.draw(
                         with: layout.contentRect(row: row, column: col),
-                        options: [.usesLineFragmentOrigin], context: nil
+                        options: [.usesLineFragmentOrigin], context: nil,
                     )
                 }
             }
@@ -265,9 +280,9 @@ extension MarkdownStyler {
 
     static func tableTextAlignment(_ alignment: MarkdownTable.Alignment) -> NSTextAlignment {
         switch alignment {
-        case .none, .left: return .left
-        case .center: return .center
-        case .right: return .right
+        case .none, .left: .left
+        case .center: .center
+        case .right: .right
         }
     }
 }

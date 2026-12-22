@@ -10,8 +10,10 @@ import Foundation
 
 /// The props of a SwiftUI view that stands in for a directive named ``name``.
 ///
-/// Follows [`remark-directive` 4.0.0](https://github.com/remarkjs/remark-directive/tree/23b8f416da165b6ddaa4c5e7e82addaf6dcb96a9)
-/// / [`micromark-extension-directive` 4.0.0](https://github.com/micromark/micromark-extension-directive/tree/d56ea8df2d3308f4f302ac2b260a2b700172f63b)
+/// Follows [`remark-directive`
+/// 4.0.0](https://github.com/remarkjs/remark-directive/tree/23b8f416da165b6ddaa4c5e7e82addaf6dcb96a9)
+/// / [`micromark-extension-directive`
+/// 4.0.0](https://github.com/micromark/micromark-extension-directive/tree/d56ea8df2d3308f4f302ac2b260a2b700172f63b)
 /// syntax. Properties are read from the directive's attributes by their coding keys: `label` is the
 /// `[label]`, `id` also comes from `#id`, and `classes` (`[String]`) or `class` from `.class`.
 /// A `Bool` is a bare name, off when it isn't there. Anything else that may be left out has
@@ -83,7 +85,7 @@ struct MarkdownComponentActions {
 
     fileprivate func rewrite(_ props: some MarkdownComponent, body: String = "", form: MarkdownDirective.Form) {
         do {
-            replaceSource(try MarkdownDirectiveEncoder().encode(props, body: body, form: form).markdown())
+            try replaceSource(MarkdownDirectiveEncoder().encode(props, body: body, form: form).markdown())
         } catch {
             assertionFailure("\(type(of: props)) can't be written as a directive. \(error.localizedDescription)")
         }

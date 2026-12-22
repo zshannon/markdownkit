@@ -1,18 +1,18 @@
 import Foundation
 
 #if os(macOS)
-typealias PlatformEditorCoordinator = NativeTextViewCoordinator
-typealias PlatformEditorTextView = NativeTextView
+    typealias PlatformEditorCoordinator = NativeTextViewCoordinator
+    typealias PlatformEditorTextView = NativeTextView
 #else
-typealias PlatformEditorCoordinator = MarkdownUICoordinator
-typealias PlatformEditorTextView = MarkdownUITextView
+    typealias PlatformEditorCoordinator = MarkdownUICoordinator
+    typealias PlatformEditorTextView = MarkdownUITextView
 #endif
 
 extension EditorPlatform {
     #if os(macOS)
-    static let current = Self.macOS
+        static let current = Self.macOS
     #else
-    static let current = Self.iOS
+        static let current = Self.iOS
     #endif
 }
 

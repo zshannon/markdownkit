@@ -7,14 +7,13 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 extension MarkdownStyler {
-
     static func styleDiagrams(_ ctx: StylingContext) -> [StyledRange] {
         var attrs: [StyledRange] = []
         let renderer = ctx.services.diagrams
@@ -34,7 +33,7 @@ extension MarkdownStyler {
             let maxWidth: CGFloat = {
                 if let tc = ctx.layoutBridge?.firstTextContainer {
                     let w = tc.size.width - tc.lineFragmentPadding * 2
-                    if w > 0 && w < imageConfig.unreasonableMaxWidth { return w }
+                    if w > 0, w < imageConfig.unreasonableMaxWidth { return w }
                 }
                 return imageConfig.fallbackMaxWidth
             }()
@@ -61,7 +60,7 @@ extension MarkdownStyler {
                 leadingIndent: (max(0, maxWidth - size.width) / 2).rounded(.down),
                 mode: .collapsedSource(markerTexts: [before, after]),
                 ctx: ctx,
-                attrs: &attrs
+                attrs: &attrs,
             )
         }
         return attrs

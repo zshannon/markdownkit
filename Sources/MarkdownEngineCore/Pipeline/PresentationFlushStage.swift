@@ -29,7 +29,7 @@ struct PresentationWork: Equatable, Sendable {
             annotations: annotations.merging(other.annotations),
             components: components || other.components,
             controller: controller || other.controller,
-            tables: tables || other.tables
+            tables: tables || other.tables,
         )
     }
 }
@@ -44,7 +44,7 @@ struct PresentationFlushStage: Equatable, Sendable {
         contentReset: Bool,
         isDue: Bool,
         isUpdating: Bool,
-        sessionChanged: Bool
+        sessionChanged: Bool,
     ) -> (Self, PresentationWork?) {
         // The incoming document invalidates its own overlays. The controller has to
         // hear that the outgoing one took its session with it.

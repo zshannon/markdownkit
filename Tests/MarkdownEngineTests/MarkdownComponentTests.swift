@@ -11,9 +11,9 @@
 //
 
 import Foundation
+@testable import MarkdownEngineCore
 import SwiftUI
 import Testing
-@testable import MarkdownEngineCore
 
 private struct Badge: MarkdownComponent {
     enum Tone: String, Codable { case info, warning }
@@ -81,7 +81,7 @@ struct DirectiveSyntaxTests {
         #expect(token.markerRanges.map(ns.substring) == [":badge[", "]{tone=info}"])
         #expect(directives(text) == [MarkdownDirective(
             attributes: MarkdownDirectiveAttributes(items: [.pair(key: "tone", value: "info")]), form: .text,
-            label: "**Beta** `x`", name: "badge"
+            label: "**Beta** `x`", name: "badge",
         )])
     }
 
@@ -123,7 +123,7 @@ struct DirectiveSyntaxTests {
         #expect(sources(text).isEmpty)
     }
 
-    @Test func leafDirectiveIsALineOfItsOwn() throws {
+    @Test func leafDirectiveIsALineOfItsOwn() {
         let text = "before\n::youtube[Demo]{id=abc start=42 autoplay}  \nafter"
         #expect(blocks(text) == [
             "paragraph: before\n", "leafDirective: ::youtube[Demo]{id=abc start=42 autoplay}  \n", "paragraph: after",
@@ -134,7 +134,7 @@ struct DirectiveSyntaxTests {
             ]),
             form: .leaf,
             label: "Demo",
-            name: "youtube"
+            name: "youtube",
         )])
         #expect(blocks("::rule") == ["leafDirective: ::rule"])
         for text in ["::youtube[Demo] and more", "::youtube[Demo", "::youtube{a,b}", " ::youtube", "::", "::[x]"] {
@@ -155,8 +155,9 @@ struct DirectiveSyntaxTests {
         #expect(ns.substring(with: token.contentRange) == body)
         #expect(token.markerRanges.map(ns.substring) == [":::callout[Heads up]{tone=warning}\(newline)", ":::"])
         #expect(directives(text) == [MarkdownDirective(
-            attributes: MarkdownDirectiveAttributes(items: [.pair(key: "tone", value: "warning")]), body: body, form: .container,
-            label: "Heads up", name: "callout"
+            attributes: MarkdownDirectiveAttributes(items: [.pair(key: "tone", value: "warning")]), body: body,
+            form: .container,
+            label: "Heads up", name: "callout",
         )])
     }
 
@@ -193,7 +194,7 @@ struct DirectiveSyntaxTests {
         let marker = surroundings.range(of: "<>")
         let head = "# Top\n\nIntro *a*\n\n" + surroundings[..<(marker?.lowerBound ?? surroundings.startIndex)]
         let tail = surroundings[(marker?.upperBound ?? surroundings.startIndex)...]
-        let typed = (0...snippet.count).map { head + snippet.prefix($0) + tail }
+        let typed = (0 ... snippet.count).map { head + snippet.prefix($0) + tail }
         let steps = typed + typed.reversed()
         func parse(_ text: String) -> ([Block], [NSRange]) {
             (BlockParser.parse(text), MarkdownTokenizer.parseTokensViaAST(in: text).map(\.range))
@@ -263,7 +264,7 @@ struct DirectiveCodecTests {
     }
 
     private func encode(
-        _ props: some MarkdownComponent, body: String = "", form: MarkdownDirective.Form = .leaf
+        _ props: some MarkdownComponent, body: String = "", form: MarkdownDirective.Form = .leaf,
     ) throws -> String {
         try MarkdownDirectiveEncoder().encode(props, body: body, form: form).markdown()
     }
@@ -285,10 +286,11 @@ struct DirectiveCodecTests {
     /// The property's type decides how the text is read.
     @Test func typesDecideWhatAnAttributeMeans() throws {
         let sampler = try decode(
-            Sampler.self, #"::sampler{code=0123 count=0123 ratio=2 level=2 isOn=true isOpen=false id="a b" unknown=x other}"#
+            Sampler.self,
+            #"::sampler{code=0123 count=0123 ratio=2 level=2 isOn=true isOpen=false id="a b" unknown=x other}"#,
         )
         #expect(sampler == Sampler(
-            code: "0123", count: 123, id: "a b", isOn: true, isOpen: false, level: .high, ratio: 2
+            code: "0123", count: 123, id: "a b", isOn: true, isOpen: false, level: .high, ratio: 2,
         ))
     }
 
@@ -363,9 +365,18 @@ struct DirectiveCodecTests {
 
     @Test(arguments: [
         ("plain", "plain"), ("", #""""#), ("a b", #""a b""#), (#"say "hi""#, #""say &quot;hi&quot;""#),
-        ("a=1", #""a=1""#), ("{x}", #""{x}""#), ("it's", #""it's""#), ("<b>", #""<b>""#), ("a?b=1&c=2", #""a?b=1&c=2""#),
-        ("&quot;", #""&amp;quot;""#), ("a&copy", #""a&amp;copy""#), ("&copy; &amp;", #""&amp;copy; &amp;amp;""#), (#"C:\dir\"#, #"C:\dir\"#),
-        (#"\d+ \"#, #""\d+ &#92;""#), (#"\" x"#, #""\&quot; x""#), ("a\r\nb", #""a&#13;&#10;b""#), ("a\u{2028}b", #""a&#8232;b""#),
+        ("a=1", #""a=1""#), ("{x}", #""{x}""#), ("it's", #""it's""#), ("<b>", #""<b>""#), (
+            "a?b=1&c=2",
+            #""a?b=1&c=2""#,
+        ),
+        ("&quot;", #""&amp;quot;""#), ("a&copy", #""a&amp;copy""#), ("&copy; &amp;", #""&amp;copy; &amp;amp;""#), (
+            #"C:\dir\"#,
+            #"C:\dir\"#,
+        ),
+        (#"\d+ \"#, #""\d+ &#92;""#), (#"\" x"#, #""\&quot; x""#), ("a\r\nb", #""a&#13;&#10;b""#), (
+            "a\u{2028}b",
+            #""a&#8232;b""#,
+        ),
         ("héllo 🎉", #""héllo 🎉""#),
     ])
     func valuesSurviveQuoting(value: String, written: String) throws {
@@ -380,7 +391,10 @@ struct DirectiveCodecTests {
     }
 
     @Test(arguments: [
-        ("Beta", "[Beta]"), ("a ] b", #"[a \] b]"#), ("[x](y)", #"[\[x\](y)]"#), (#"\"#, #"[\\]"#), (#"\[ \* \\ "#, #"[\\\[ \* \\\ ]"#),
+        ("Beta", "[Beta]"), ("a ] b", #"[a \] b]"#), ("[x](y)", #"[\[x\](y)]"#), (#"\"#, #"[\\]"#), (
+            #"\[ \* \\ "#,
+            #"[\\\[ \* \\\ ]"#,
+        ),
         ("*a* `b", "[*a* `b]"),
     ])
     func labelsSurviveEscaping(label: String, written: String) throws {
@@ -405,7 +419,7 @@ struct DirectiveCodecTests {
             Sampler(),
             Sampler(
                 classes: ["wide", "md:w-1/2", "dark"], code: "0123", count: -7, id: "x", isOn: true, isOpen: false,
-                label: "L", level: .high, ratio: 1.5e-9
+                label: "L", level: .high, ratio: 1.5e-9,
             ),
             Sampler(count: 1, isOpen: true, ratio: 1),
         ] {
@@ -416,10 +430,13 @@ struct DirectiveCodecTests {
 
     @Test(arguments: [
         (MarkdownDirectiveError(attribute: "id", reason: .missing), "::youtube{start=1}"),
-        (MarkdownDirectiveError(attribute: "start", reason: .invalid(type: "Int", value: "abc")), "::youtube{id=a start=abc}"),
+        (
+            MarkdownDirectiveError(attribute: "start", reason: .invalid(type: "Int", value: "abc")),
+            "::youtube{id=a start=abc}",
+        ),
         (MarkdownDirectiveError(attribute: "start", reason: .invalid(type: "Int", value: "")), "::youtube{id=a start}"),
         (MarkdownDirectiveError(
-            attribute: "autoplay", reason: .invalid(type: "Bool", value: "yes")
+            attribute: "autoplay", reason: .invalid(type: "Bool", value: "yes"),
         ), "::youtube{id=a autoplay=yes}"),
     ])
     func errorsNameTheirAttribute(error: MarkdownDirectiveError, source: String) {
@@ -466,9 +483,11 @@ struct ComponentRegistryTests {
     private final class Probe {
         var actions: MarkdownComponentActions {
             MarkdownComponentActions(
-                replaceSource: { [weak self] in self?.sources.append($0) }, revealSource: { [weak self] in self?.reveals += 1 }
+                replaceSource: { [weak self] in self?.sources.append($0) },
+                revealSource: { [weak self] in self?.reveals += 1 },
             )
         }
+
         var component: MarkdownComponentContext<Badge>?
         var container: MarkdownContainerContext<Callout>?
         var renders: [String] = []
@@ -496,11 +515,11 @@ struct ComponentRegistryTests {
 
     private func layOut(_ host: any HostedComponentBox) {
         #if os(macOS)
-        host.viewController.view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
-        host.viewController.view.layoutSubtreeIfNeeded()
+            host.viewController.view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+            host.viewController.view.layoutSubtreeIfNeeded()
         #else
-        host.viewController.view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
-        host.viewController.view.layoutIfNeeded()
+            host.viewController.view.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+            host.viewController.view.layoutIfNeeded()
         #endif
     }
 
@@ -519,7 +538,7 @@ struct ComponentRegistryTests {
                 Text(callout.label ?? "")
                 Button(body) { context.update(callout, body: "") }
             }
-            for _ in 0..<1 { Component(Sampler.self) { Text($0.code) } }
+            for _ in 0 ..< 1 { Component(Sampler.self) { Text($0.code) } }
         }
         let registry = try #require(editor.componentRegistry)
         #expect(try registry[directive(":badge[x]")]?.isContainer == false)
@@ -587,20 +606,20 @@ struct ComponentRegistryTests {
 
     @Test func aNestedEditorOutlivesUpdatesOfItsContainer() throws {
         #if os(macOS)
-        _ = NSApplication.shared
-        func editor(in view: NSView) -> PlatformEditorTextView? {
-            view as? PlatformEditorTextView ?? view.subviews.lazy.compactMap(editor).first
-        }
+            _ = NSApplication.shared
+            func editor(in view: NSView) -> PlatformEditorTextView? {
+                view as? PlatformEditorTextView ?? view.subviews.lazy.compactMap(editor).first
+            }
         #else
-        func editor(in view: UIView) -> PlatformEditorTextView? {
-            view as? PlatformEditorTextView ?? view.subviews.lazy.compactMap(editor).first
-        }
+            func editor(in view: UIView) -> PlatformEditorTextView? {
+                view as? PlatformEditorTextView ?? view.subviews.lazy.compactMap(editor).first
+            }
         #endif
         func registration(fontSize: CGFloat) -> MarkdownComponentRegistration {
             Component(Callout.self) { callout, body, context in
                 Text(callout.label ?? "")
                 NativeTextViewWrapper(
-                    text: Binding(get: { body }, set: { context.update(callout, body: $0) }), fontSize: fontSize
+                    text: Binding(get: { body }, set: { context.update(callout, body: $0) }), fontSize: fontSize,
                 )
                 .components { Component(Badge.self) { Text($0.label) } }
             }
@@ -667,47 +686,47 @@ struct ComponentRegistryTests {
 // MARK: - Mounted editor
 
 #if os(macOS)
-@MainActor
-@Suite("Revealed directive in an editor")
-struct RevealedDirectiveTests {
-    @Test func revealFollowsItsSourceUntilTheCaretLeaves() throws {
-        _ = NSApplication.shared
-        let text = "Intro\n\n::youtube[Demo]{id=abc}\n\nOutro"
-        let coordinator = NativeTextViewCoordinator(
-            text: .constant(text), fontName: "Helvetica", fontSize: 14, onLinkClick: nil
-        )
-        coordinator.componentRegistry = MarkdownComponentRegistry([Component(YouTube.self) { Text($0.id) }])
-        let view = NativeTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        view.isEditable = true
-        view.delegate = coordinator
-        coordinator.textView = view
-        coordinator.rebuildTextStorageAndStyle(view, from: text)
-        func source() -> Int { (view.string as NSString).range(of: "::youtube").location }
+    @MainActor
+    @Suite("Revealed directive in an editor")
+    struct RevealedDirectiveTests {
+        @Test func revealFollowsItsSourceUntilTheCaretLeaves() {
+            _ = NSApplication.shared
+            let text = "Intro\n\n::youtube[Demo]{id=abc}\n\nOutro"
+            let coordinator = NativeTextViewCoordinator(
+                text: .constant(text), fontName: "Helvetica", fontSize: 14, onLinkClick: nil,
+            )
+            coordinator.componentRegistry = MarkdownComponentRegistry([Component(YouTube.self) { Text($0.id) }])
+            let view = NativeTextView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+            view.isEditable = true
+            view.delegate = coordinator
+            coordinator.textView = view
+            coordinator.rebuildTextStorageAndStyle(view, from: text)
+            func source() -> Int { (view.string as NSString).range(of: "::youtube").location }
 
-        #expect(coordinator.session.component.revealed == nil)
-        #expect(coordinator.session.activeTokens.isEmpty)
-        view.setSelectedRange(NSRange(location: source() + 12, length: 0))
-        #expect(coordinator.session.component.revealed == source())
-        #expect(coordinator.session.activeTokens == [0])
+            #expect(coordinator.session.component.revealed == nil)
+            #expect(coordinator.session.activeTokens.isEmpty)
+            view.setSelectedRange(NSRange(location: source() + 12, length: 0))
+            #expect(coordinator.session.component.revealed == source())
+            #expect(coordinator.session.activeTokens == [0])
 
-        // The first edit moves the directive, the second is inside it.
-        insertAwayFromCaret("**New** ", at: 0, in: view)
-        #expect(coordinator.session.component.revealed == source())
-        view.insertText("!", replacementRange: view.selectedRange())
-        #expect(view.string.contains("::youtube[De!mo]"))
-        #expect(coordinator.session.component.revealed == source())
-        #expect(coordinator.session.activeTokens.count == 1)
+            // The first edit moves the directive, the second is inside it.
+            insertAwayFromCaret("**New** ", at: 0, in: view)
+            #expect(coordinator.session.component.revealed == source())
+            view.insertText("!", replacementRange: view.selectedRange())
+            #expect(view.string.contains("::youtube[De!mo]"))
+            #expect(coordinator.session.component.revealed == source())
+            #expect(coordinator.session.activeTokens.count == 1)
 
-        view.setSelectedRange(NSRange(location: 0, length: 0))
-        #expect(coordinator.session.component.revealed == nil)
+            view.setSelectedRange(NSRange(location: 0, length: 0))
+            #expect(coordinator.session.component.revealed == nil)
+        }
+
+        /// Leaves the caret in the text it was in, as AppKit does.
+        private func insertAwayFromCaret(_ string: String, at location: Int, in view: NativeTextView) {
+            let range = NSRange(location: location, length: 0)
+            guard view.shouldChangeText(in: range, replacementString: string) else { return }
+            view.textStorage?.replaceCharacters(in: range, with: string)
+            view.didChangeText()
+        }
     }
-
-    /// Leaves the caret in the text it was in, as AppKit does.
-    private func insertAwayFromCaret(_ string: String, at location: Int, in view: NativeTextView) {
-        let range = NSRange(location: location, length: 0)
-        guard view.shouldChangeText(in: range, replacementString: string) else { return }
-        view.textStorage?.replaceCharacters(in: range, with: string)
-        view.didChangeText()
-    }
-}
 #endif

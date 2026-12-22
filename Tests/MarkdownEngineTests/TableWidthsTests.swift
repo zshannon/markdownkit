@@ -7,17 +7,16 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Table widths and markers")
 struct TableWidthsTests {
-
     private let source = "| a | b | c |\n|---|:-:|---|\n| 1 | 2 | 3 |\n{cols=\"30%,auto,120\" .wide}"
 
     // MARK: Attribute line
@@ -83,9 +82,17 @@ struct TableWidthsTests {
 
     private let font = PlatformFont.systemFont(ofSize: 14)
 
-    private func layout(_ rows: [[String]], widths: [MarkdownTable.ColumnWidth] = [], available: CGFloat = 0) -> TableGridLayout {
+    private func layout(_ rows: [[String]], widths: [MarkdownTable.ColumnWidth] = [],
+                        available: CGFloat = 0) -> TableGridLayout
+    {
         let cells = rows.map { $0.map { NSAttributedString(string: $0, attributes: [.font: font]) } }
-        return TableGridLayout(cells: cells, columnCount: rows[0].count, baseFont: font, widths: widths, availableWidth: available)
+        return TableGridLayout(
+            cells: cells,
+            columnCount: rows[0].count,
+            baseFont: font,
+            widths: widths,
+            availableWidth: available,
+        )
     }
 
     @Test func layoutHonorsPointAndPercentWidths() {
@@ -119,7 +126,7 @@ struct TableWidthsTests {
         #expect(l.columnBorder(near: CGPoint(x: l.columnLeft[1] - 0.5, y: y)) == 1)
         #expect(l.columnBorder(near: CGPoint(x: l.tableRect.maxX - 1, y: y)) == 2)
         #expect(l.columnBorder(near: CGPoint(x: l.cellRect(row: 0, column: 0).midX, y: y)) == nil)
-        #expect(l.columnBorder(near: CGPoint(x: l.columnLeft[1], y: 2)) == nil)   // in the gutter
+        #expect(l.columnBorder(near: CGPoint(x: l.columnLeft[1], y: 2)) == nil) // in the gutter
     }
 
     // MARK: Markers
@@ -141,7 +148,12 @@ struct TableWidthsTests {
         #expect(l.marker(at: edge, among: l.visibleMarkers(pointer: edge, editing: nil)) == .insertRow(2))
 
         #expect(l.visibleMarkers(pointer: nil, editing: nil).isEmpty)
-        #expect(Set(l.visibleMarkers(pointer: nil, editing: (2, 0))) == [.columnHandle(0), .rowHandle(2), .addRow, .addColumn])
+        #expect(Set(l.visibleMarkers(pointer: nil, editing: (2, 0))) == [
+            .columnHandle(0),
+            .rowHandle(2),
+            .addRow,
+            .addColumn,
+        ])
     }
 
     @Test func plusMarkersInsertAndFocusTheNewCell() throws {
@@ -162,7 +174,7 @@ struct TableWidthsTests {
 
     private func run(_ groups: [[TableGridCommand]], _ title: String, on table: MarkdownTable) -> MarkdownTable? {
         guard let command = groups.joined().first(where: { $0.title == title }), command.isEnabled,
-              case .edit(let edit) = command.action else { return nil }
+              case let .edit(edit) = command.action else { return nil }
         var t = table
         _ = edit(&t)
         return t
@@ -171,7 +183,7 @@ struct TableWidthsTests {
     @Test func columnHandleCommands() throws {
         let table = try #require(MarkdownTable(source: source))
         let menu = table.columnCommands(0)
-        #expect(run(menu, "Move Column Left", on: table) == nil)   // disabled
+        #expect(run(menu, "Move Column Left", on: table) == nil) // disabled
         #expect(run(menu, "Move Column Right", on: table)?.header == ["b", "a", "c"])
         let right = run(menu, "Align Right", on: table)
         #expect(right?.alignments.first == .right)
@@ -184,7 +196,7 @@ struct TableWidthsTests {
 
     @Test func rowHandleCommands() throws {
         let table = try #require(MarkdownTable(source: "| h |\n|---|\n| 1 |\n| 2 |"))
-        #expect(run(table.rowCommands(0), "Delete Row", on: table) == nil)    // the header stays
+        #expect(run(table.rowCommands(0), "Delete Row", on: table) == nil) // the header stays
         #expect(run(table.rowCommands(0), "Insert Row Below", on: table)?.rows == [[""], ["1"], ["2"]])
         #expect(run(table.rowCommands(1), "Move Row Down", on: table)?.rows == [["2"], ["1"]])
         #expect(run(table.rowCommands(1), "Move Row Up", on: table) == nil)

@@ -11,20 +11,22 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Scoped image-pass equivalence")
 struct ScopedImagePassEquivalenceTests {
-
     private static let corpus: [(name: String, text: String)] = [
         ("formulas", "Intro $a+b$ text.\n\nMiddle $x^2$ and $y$.\n\n$$\nE = mc^2\n$$\n\nTail $z$.\n"),
-        ("tables", "| a | b |\n|---|---|\n| 1 | 2 |\n\nprose\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |\n"),
+        (
+            "tables",
+            "| a | b |\n|---|---|\n| 1 | 2 |\n\nprose\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |\n",
+        ),
         ("images", "![alt](img.png)\n\ntext ![i](x.png){.icon} more\n\n[site](https://e.com){preview}\n\nend\n"),
         ("frontmatter", "---\ntitle: T\ntags: [a, b]\n---\n\n# H\n\nbody $q$\n"),
         ("mixed", "# T\n\n- item $m$\n- item\n\n| a |\n|---|\n| $k$ |\n\n```\n$notlatex$\n```\n\nlast $w$\n"),
@@ -48,11 +50,11 @@ struct ScopedImagePassEquivalenceTests {
         TextStylingService.applyStyledRanges(
             MarkdownStyler.styleAttributes(
                 text: text, fontName: font.fontName, fontSize: 14, caretLocation: -1,
-                activeTokenIndices: [], scopedRanges: scoped ? paragraphs : nil
+                activeTokenIndices: [], scopedRanges: scoped ? paragraphs : nil,
             ),
             paragraphs: paragraphs,
             baseAttributes: [.font: font],
-            to: storage
+            to: storage,
         )
         return storage
     }
@@ -62,11 +64,10 @@ struct ScopedImagePassEquivalenceTests {
         var out: [String] = []
         s.enumerateAttributes(in: range, options: []) { attrs, r, _ in
             let parts = attrs.map { key, value -> String in
-                let shown: String
-                switch value {
-                case is PlatformImage, is TableRenderInfo: shown = String(describing: type(of: value))
-                case let object as NSObject: shown = object.description
-                default: shown = String(describing: type(of: value))
+                let shown: String = switch value {
+                case is PlatformImage, is TableRenderInfo: String(describing: type(of: value))
+                case let object as NSObject: object.description
+                default: String(describing: type(of: value))
                 }
                 return "\(key.rawValue)=\(shown)"
             }.sorted()
@@ -78,7 +79,7 @@ struct ScopedImagePassEquivalenceTests {
     @Test("every paragraph scope matches the full pass inside it")
     func singleParagraphScopes() {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         for entry in Self.corpus {
             for p in lines(entry.text) {
@@ -92,7 +93,7 @@ struct ScopedImagePassEquivalenceTests {
     @Test("two-paragraph scopes match the full pass inside both")
     func twoParagraphScopes() {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         for entry in Self.corpus {
             let all = lines(entry.text)

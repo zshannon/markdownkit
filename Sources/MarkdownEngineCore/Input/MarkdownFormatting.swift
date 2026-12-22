@@ -19,7 +19,6 @@ public struct MarkdownFormattingEdit: Equatable, Sendable {
 }
 
 public enum MarkdownFormatting {
-
     /// Inline styles that wrap text in a marker.
     public enum InlineStyle: String, CaseIterable, Sendable {
         case bold, italic, strikethrough, code, mark
@@ -64,12 +63,20 @@ public enum MarkdownFormatting {
     /// Inline styles active at `selection` within a single-line inline string (e.g. a table cell).
     static func inlineStyles(for selection: NSRange, inInlineText text: String) -> Set<InlineStyle> {
         let ns = text as NSString
-        guard let clamped = clampedSelection(selection, length: ns.length) else { return [] }
-        guard hasInlineMarkerCandidate(in: ns, range: NSRange(location: 0, length: ns.length)) else { return [] }
+        guard let clamped = clampedSelection(selection, length: ns.length), hasInlineMarkerCandidate(
+            in: ns,
+            range: NSRange(location: 0, length: ns.length),
+        ) else { return [] }
 
         var styles: Set<InlineStyle> = []
         var insideOpaqueLeaf = false
-        collectInlineStyles(from: InlineParser.parse(text), selection: clamped, in: ns, styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
+        collectInlineStyles(
+            from: InlineParser.parse(text),
+            selection: clamped,
+            in: ns,
+            styles: &styles,
+            insideOpaqueLeaf: &insideOpaqueLeaf,
+        )
         if clamped.length == 0, !insideOpaqueLeaf {
             styles.formUnion(emptyPairStyles(at: clamped.location, in: ns))
         }
@@ -85,7 +92,7 @@ public enum MarkdownFormatting {
     static func inlineStyles(
         for selection: NSRange,
         in text: String,
-        tokensProvider: () -> [MarkdownToken]?
+        tokensProvider: () -> [MarkdownToken]?,
     ) -> Set<InlineStyle> {
         let ns = text as NSString
         guard let clamped = clampedSelection(selection, length: ns.length) else { return [] }
@@ -128,7 +135,8 @@ public enum MarkdownFormatting {
             case .inlineCode:
                 if isListParagraph,
                    NSIntersectionRange(tokenRange, paragraphRange).length > 0,
-                   ns.range(of: "\n", options: [], range: tokenRange).location != NSNotFound {
+                   ns.range(of: "\n", options: [], range: tokenRange).location != NSNotFound
+                {
                     return inlineStylesViaAST(selection: clamped, text: text, ns: ns, scopeRange: scopeRange)
                 }
                 let inner = codeInnerRange(outer: tokenRange, in: ns)
@@ -145,7 +153,8 @@ public enum MarkdownFormatting {
             case .link:
                 if clamped.length == 0,
                    clamped.location > NSMaxRange(token.contentRange),
-                   clamped.location < NSMaxRange(tokenRange) {
+                   clamped.location < NSMaxRange(tokenRange)
+                {
                     insideOpaqueLeaf = true
                 }
             case .heading, .blockquote:
@@ -157,7 +166,8 @@ public enum MarkdownFormatting {
             if !empty.isEmpty {
                 let blocks = DocumentAST.parse(text, scopedRanges: [paragraphRange])
                 if let block = coveringBlock(for: clamped, in: blocks, documentLength: ns.length),
-                   inlineNodes(in: block, for: clamped, documentLength: ns.length) != nil {
+                   inlineNodes(in: block, for: clamped, documentLength: ns.length) != nil
+                {
                     styles.formUnion(empty)
                 }
             }
@@ -169,16 +179,23 @@ public enum MarkdownFormatting {
         selection clamped: NSRange,
         text: String,
         ns: NSString,
-        scopeRange: NSRange
+        scopeRange: NSRange,
     ) -> Set<InlineStyle> {
         let blocks = DocumentAST.parse(text, scopedRanges: [scopeRange])
         guard let block = coveringBlock(for: clamped, in: blocks, documentLength: ns.length),
-              let inlines = inlineNodes(in: block, for: clamped, documentLength: ns.length) else {
+              let inlines = inlineNodes(in: block, for: clamped, documentLength: ns.length)
+        else {
             return []
         }
         var styles: Set<InlineStyle> = []
         var insideOpaqueLeaf = false
-        collectInlineStyles(from: inlines, selection: clamped, in: ns, styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
+        collectInlineStyles(
+            from: inlines,
+            selection: clamped,
+            in: ns,
+            styles: &styles,
+            insideOpaqueLeaf: &insideOpaqueLeaf,
+        )
         if clamped.length == 0, !insideOpaqueLeaf {
             styles.formUnion(emptyPairStyles(at: clamped.location, in: ns))
         }
@@ -220,7 +237,7 @@ public enum MarkdownFormatting {
             var rest = Substring(trimmed)
             var hashes = 0
             while rest.first == "#" { hashes += 1; rest = rest.dropFirst() }
-            if (1...6).contains(hashes), rest.first == " " { return false }
+            if (1 ... 6).contains(hashes), rest.first == " " { return false }
             if trimmed.count >= 3, let first = trimmed.first,
                first == "-" || first == "*" || first == "_",
                trimmed.allSatisfy({ $0 == first }) { return false }
@@ -273,22 +290,26 @@ public enum MarkdownFormatting {
             && (loc < NSMaxRange(range) || (loc == documentLength && NSMaxRange(range) == documentLength))
     }
 
-    private static func coveringBlock(for selection: NSRange, in blocks: [BlockNode], documentLength: Int) -> BlockNode? {
+    private static func coveringBlock(for selection: NSRange, in blocks: [BlockNode],
+                                      documentLength: Int) -> BlockNode?
+    {
         blocks.first { rangeContains($0.range, selection: selection, documentLength: documentLength) }
     }
 
     private static func inlineNodes(in block: BlockNode, for selection: NSRange, documentLength: Int) -> [InlineNode]? {
         switch block {
-        case .paragraph(_, let inlines), .heading(_, _, _, let inlines), .blockquote(_, let inlines):
-            return inlines
-        case .list(_, let items):
-            return items.first { rangeContains($0.range, selection: selection, documentLength: documentLength) }?.inlines
+        case let .paragraph(_, inlines), let .heading(_, _, _, inlines), let .blockquote(_, inlines):
+            inlines
+        case let .list(_, items):
+            items.first { rangeContains($0.range, selection: selection, documentLength: documentLength) }?.inlines
         case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontmatter, .containerDirective, .leafDirective:
-            return nil
+            nil
         }
     }
 
-    private static func selectionTouchesOpaqueBlock(_ selection: NSRange, blockRange: NSRange, documentLength: Int) -> Bool {
+    private static func selectionTouchesOpaqueBlock(_ selection: NSRange, blockRange: NSRange,
+                                                    documentLength: Int) -> Bool
+    {
         if selection.length == 0 {
             return rangeContains(blockRange, selection: selection, documentLength: documentLength)
         }
@@ -317,7 +338,7 @@ public enum MarkdownFormatting {
         outer: NSRange,
         inner: NSRange,
         styles: inout Set<InlineStyle>,
-        insideOpaqueLeaf: inout Bool
+        insideOpaqueLeaf: inout Bool,
     ) {
         if matchesInlineSpan(selection, outer: outer, inner: inner) {
             styles.formUnion(matchedStyles)
@@ -343,43 +364,60 @@ public enum MarkdownFormatting {
         selection: NSRange,
         in ns: NSString,
         styles: inout Set<InlineStyle>,
-        insideOpaqueLeaf: inout Bool
+        insideOpaqueLeaf: inout Bool,
     ) {
         for node in nodes {
             switch node {
             case .text:
                 break
-            case .emphasis(let kind, let range, let markers, let children):
+            case let .emphasis(kind, range, markers, children):
                 if markers.count >= 2 {
                     let innerStart = NSMaxRange(markers[0])
                     let inner = NSRange(location: innerStart, length: max(0, markers[1].location - innerStart))
-                    let matched: [InlineStyle]
-                    switch kind {
-                    case .bold: matched = [.bold]
-                    case .italic: matched = [.italic]
-                    case .boldItalic: matched = [.bold, .italic]
+                    let matched: [InlineStyle] = switch kind {
+                    case .bold: [.bold]
+                    case .italic: [.italic]
+                    case .boldItalic: [.bold, .italic]
                     }
                     recordStyledSpan(matched, selection: selection, outer: range, inner: inner,
                                      styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
                 }
-                collectInlineStyles(from: children, selection: selection, in: ns, styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
-            case .strikethrough(let range, let markers, let children):
+                collectInlineStyles(
+                    from: children,
+                    selection: selection,
+                    in: ns,
+                    styles: &styles,
+                    insideOpaqueLeaf: &insideOpaqueLeaf,
+                )
+            case let .strikethrough(range, markers, children):
                 if markers.count >= 2 {
                     let innerStart = NSMaxRange(markers[0])
                     let inner = NSRange(location: innerStart, length: max(0, markers[1].location - innerStart))
                     recordStyledSpan([.strikethrough], selection: selection, outer: range, inner: inner,
                                      styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
                 }
-                collectInlineStyles(from: children, selection: selection, in: ns, styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
-            case .mark(let range, let markers, let children):
+                collectInlineStyles(
+                    from: children,
+                    selection: selection,
+                    in: ns,
+                    styles: &styles,
+                    insideOpaqueLeaf: &insideOpaqueLeaf,
+                )
+            case let .mark(range, markers, children):
                 if markers.count >= 2 {
                     let innerStart = NSMaxRange(markers[0])
                     let inner = NSRange(location: innerStart, length: max(0, markers[1].location - innerStart))
                     recordStyledSpan([.mark], selection: selection, outer: range, inner: inner,
                                      styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
                 }
-                collectInlineStyles(from: children, selection: selection, in: ns, styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
-            case .code(let range, _):
+                collectInlineStyles(
+                    from: children,
+                    selection: selection,
+                    in: ns,
+                    styles: &styles,
+                    insideOpaqueLeaf: &insideOpaqueLeaf,
+                )
+            case let .code(range, _):
                 let inner = codeInnerRange(outer: range, in: ns)
                 if matchesInlineSpan(selection, outer: range, inner: inner) {
                     styles.insert(.code)
@@ -387,21 +425,33 @@ public enum MarkdownFormatting {
                 if selection.length == 0, touchesOpaqueLeaf(selection.location, range: range) {
                     insideOpaqueLeaf = true
                 }
-            case .inlineLatex(let range, _, _), .image(let range, _, _, _), .escape(let range, _, _),
-                 .textDirective(_, let range):
+            case let .inlineLatex(range, _, _), let .image(range, _, _, _), let .escape(range, _, _),
+                 let .textDirective(_, range):
                 if selection.length == 0, touchesOpaqueLeaf(selection.location, range: range) {
                     insideOpaqueLeaf = true
                 }
-            case .link(let range, let textRange, _, _, let children):
+            case let .link(range, textRange, _, _, children):
                 if selection.length == 0 {
                     if selection.location > NSMaxRange(textRange), selection.location < NSMaxRange(range) {
                         insideOpaqueLeaf = true
                     }
-                    if selection.location >= range.location && selection.location <= NSMaxRange(range) {
-                        collectInlineStyles(from: children, selection: selection, in: ns, styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
+                    if selection.location >= range.location, selection.location <= NSMaxRange(range) {
+                        collectInlineStyles(
+                            from: children,
+                            selection: selection,
+                            in: ns,
+                            styles: &styles,
+                            insideOpaqueLeaf: &insideOpaqueLeaf,
+                        )
                     }
                 } else {
-                    collectInlineStyles(from: children, selection: selection, in: ns, styles: &styles, insideOpaqueLeaf: &insideOpaqueLeaf)
+                    collectInlineStyles(
+                        from: children,
+                        selection: selection,
+                        in: ns,
+                        styles: &styles,
+                        insideOpaqueLeaf: &insideOpaqueLeaf,
+                    )
                 }
             }
         }
@@ -470,7 +520,8 @@ public enum MarkdownFormatting {
         if range.location >= m, NSMaxRange(range) + m <= ns.length,
            ns.substring(with: NSRange(location: range.location - m, length: m)) == marker,
            ns.substring(with: NSRange(location: NSMaxRange(range), length: m)) == marker,
-           !isPartOfLongerMarker(style, ns: ns, before: range.location - m, after: NSMaxRange(range) + m) {
+           !isPartOfLongerMarker(style, ns: ns, before: range.location - m, after: NSMaxRange(range) + m)
+        {
             let outer = NSRange(location: range.location - m, length: range.length + 2 * m)
             let inner = ns.substring(with: range)
             return MarkdownFormattingEdit(range: outer, replacement: inner,
@@ -479,10 +530,14 @@ public enum MarkdownFormatting {
         // Markers inside the selection: |**text**|
         let selected = ns.substring(with: range)
         if range.length >= 2 * m, selected.hasPrefix(marker), selected.hasSuffix(marker),
-           !(style == .italic && selected.hasPrefix("**") && !selected.hasPrefix("***")) {
+           !(style == .italic && selected.hasPrefix("**") && !selected.hasPrefix("***"))
+        {
             let inner = String(selected.dropFirst(marker.count).dropLast(marker.count))
             return MarkdownFormattingEdit(range: range, replacement: inner,
-                                          selection: NSRange(location: range.location, length: (inner as NSString).length))
+                                          selection: NSRange(
+                                              location: range.location,
+                                              length: (inner as NSString).length,
+                                          ))
         }
         // Wrap.
         let replacement = marker + selected + marker
@@ -521,8 +576,9 @@ public enum MarkdownFormatting {
 
     // MARK: Blocks
 
-    private static let blockPrefix = try! NSRegularExpression(
-        pattern: #"^([ \t]*)(#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+\[[ xX]\][ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)?"#)
+    private static let blockPrefix = try? NSRegularExpression(
+        pattern: #"^([ \t]*)(#{1,6}[ \t]+|>[ \t]?|[-*+][ \t]+\[[ xX]\][ \t]+|[-*+][ \t]+|\d{1,9}[.)][ \t]+)?"#,
+    )
 
     /// The style of the line containing `location`.
     public static func blockStyle(at location: Int, in text: String) -> BlockStyle {
@@ -533,28 +589,27 @@ public enum MarkdownFormatting {
 
     private static func parseLine(_ line: String) -> (indent: String, prefixLength: Int, style: BlockStyle) {
         let ns = line as NSString
-        guard let match = blockPrefix.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else {
+        guard let match = blockPrefix?.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else {
             return ("", 0, .body)
         }
         let indent = ns.substring(with: match.range(at: 1))
         let prefixRange = match.range(at: 2)
         guard prefixRange.location != NSNotFound else { return (indent, 0, .body) }
         let prefix = ns.substring(with: prefixRange).trimmingCharacters(in: .whitespaces)
-        let style: BlockStyle
-        if prefix.hasPrefix("#") {
+        let style: BlockStyle = if prefix.hasPrefix("#") {
             switch prefix.count {
-            case 1: style = .title
-            case 2: style = .heading
-            default: style = .subheading
+            case 1: .title
+            case 2: .heading
+            default: .subheading
             }
         } else if prefix.hasPrefix(">") {
-            style = .quote
+            .quote
         } else if prefix.contains("[") {
-            style = .task
+            .task
         } else if prefix.first?.isNumber == true {
-            style = .numbered
+            .numbered
         } else {
-            style = .bullet
+            .bullet
         }
         return (indent, prefixRange.length, style)
     }
@@ -572,7 +627,7 @@ public enum MarkdownFormatting {
         if lines.isEmpty { lines = [""] }
 
         let parsed = lines.map(parseLine)
-        let target: BlockStyle = parsed.allSatisfy({ $0.style == style }) && style != .body ? .body : style
+        let target: BlockStyle = parsed.allSatisfy { $0.style == style } && style != .body ? .body : style
 
         var newLines: [String] = []
         var caretShift = 0
@@ -587,12 +642,11 @@ public enum MarkdownFormatting {
             newLines.append(newLine)
         }
         let replacement = newLines.joined(separator: "\n") + (trailingNewline ? "\n" : "")
-        let newSelection: NSRange
-        if selection.length == 0 {
-            newSelection = NSRange(location: max(linesRange.location, selection.location + caretShift), length: 0)
+        let newSelection = if selection.length == 0 {
+            NSRange(location: max(linesRange.location, selection.location + caretShift), length: 0)
         } else {
-            newSelection = NSRange(location: linesRange.location,
-                                   length: (replacement as NSString).length - (trailingNewline ? 1 : 0))
+            NSRange(location: linesRange.location,
+                    length: (replacement as NSString).length - (trailingNewline ? 1 : 0))
         }
         return MarkdownFormattingEdit(range: linesRange, replacement: replacement, selection: newSelection)
     }
@@ -622,18 +676,23 @@ public enum MarkdownFormatting {
         let replacement = newLines.joined(separator: "\n") + (trailingNewline ? "\n" : "")
         let newSelection = selection.length == 0
             ? NSRange(location: max(linesRange.location, selection.location + firstShift), length: 0)
-            : NSRange(location: linesRange.location, length: (replacement as NSString).length - (trailingNewline ? 1 : 0))
+            : NSRange(
+                location: linesRange.location,
+                length: (replacement as NSString).length - (trailingNewline ? 1 : 0),
+            )
         return MarkdownFormattingEdit(range: linesRange, replacement: replacement, selection: newSelection)
     }
 
     /// An empty table with a header row, on lines of its own, with the caret in the first header cell.
-    public static func insertTable(columns: Int = 2, rows: Int = 2, in text: String, selection: NSRange) -> MarkdownFormattingEdit {
+    public static func insertTable(columns: Int = 2, rows: Int = 2, in text: String,
+                                   selection: NSRange) -> MarkdownFormattingEdit
+    {
         let ns = text as NSString
         let columns = max(1, columns), rows = max(1, rows)
         func row(_ cells: [String]) -> String { "| " + cells.joined(separator: " | ") + " |" }
-        let header = row((1...columns).map { _ in "   " })
+        let header = row((1 ... columns).map { _ in "   " })
         let delimiter = "|" + Array(repeating: "-----", count: columns).joined(separator: "|") + "|"
-        let body = (0..<rows).map { _ in row((1...columns).map { _ in "   " }) }
+        let body = (0 ..< rows).map { _ in row((1 ... columns).map { _ in "   " }) }
         var table = ([header, delimiter] + body).joined(separator: "\n")
 
         // Blank line before and after unless already at a block boundary.
@@ -648,14 +707,17 @@ public enum MarkdownFormatting {
         let trail = after.hasPrefix("\n\n") ? "" : (after.hasPrefix("\n") ? "\n" : "\n\n")
         table = lead + table + trail
         let caret = selection.location + (lead as NSString).length + 2
-        return MarkdownFormattingEdit(range: selection, replacement: table, selection: NSRange(location: caret, length: 0))
+        return MarkdownFormattingEdit(
+            range: selection,
+            replacement: table,
+            selection: NSRange(location: caret, length: 0),
+        )
     }
 }
 
 // MARK: - Checklists
 
 extension MarkdownFormatting {
-
     /// What to do with a checklist.
     public enum ChecklistAction: Sendable {
         /// Checks the selected items (unchecks them when they're all checked);
@@ -666,12 +728,12 @@ extension MarkdownFormatting {
         case deleteChecked
     }
 
-    private static let taskLine = try! NSRegularExpression(pattern: #"^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)\[([ xX])\]"#)
+    private static let taskLine = try? NSRegularExpression(pattern: #"^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+)\[([ xX])\]"#)
 
     /// `(indent width, checked)` when `line` is a task item.
     static func taskInfo(_ line: String) -> (indent: Int, checked: Bool, box: NSRange)? {
         let ns = line as NSString
-        guard let m = taskLine.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
+        guard let m = taskLine?.firstMatch(in: line, range: NSRange(location: 0, length: ns.length)) else { return nil }
         let indent = ns.substring(with: m.range(at: 1)).reduce(0) { $0 + ($1 == "\t" ? 4 : 1) }
         let mark = ns.substring(with: m.range(at: 4))
         let box = NSRange(location: m.range(at: 4).location - 1, length: 3)
@@ -680,7 +742,9 @@ extension MarkdownFormatting {
 
     /// Applies `action` to the checklist at the selection (the consecutive
     /// task lines around it, nested items included).
-    public static func checklist(_ action: ChecklistAction, in text: String, selection: NSRange) -> MarkdownFormattingEdit? {
+    public static func checklist(_ action: ChecklistAction, in text: String,
+                                 selection: NSRange) -> MarkdownFormattingEdit?
+    {
         let ns = text as NSString
         if case .toggleChecked = action {
             return toggleChecked(in: text, selection: selection)
@@ -702,12 +766,18 @@ extension MarkdownFormatting {
         }
         let replacement = lines.joined(separator: "\n") + (trailingNewline && !lines.isEmpty ? "\n" : "")
         let caret = min(selection.location, block.location + (replacement as NSString).length)
-        return MarkdownFormattingEdit(range: block, replacement: replacement, selection: NSRange(location: caret, length: 0))
+        return MarkdownFormattingEdit(
+            range: block,
+            replacement: replacement,
+            selection: NSRange(location: caret, length: 0),
+        )
     }
 
     /// The checkbox at `boxLocation` toggled; with `moveCheckedToBottom`, a
     /// newly checked item also moves below its unchecked siblings. One edit.
-    public static func toggleCheckbox(at boxLocation: Int, in text: String, moveCheckedToBottom: Bool) -> MarkdownFormattingEdit? {
+    public static func toggleCheckbox(at boxLocation: Int, in text: String,
+                                      moveCheckedToBottom: Bool) -> MarkdownFormattingEdit?
+    {
         let ns = text as NSString
         let lineRange = ns.lineRange(for: NSRange(location: boxLocation, length: 0))
         let line = ns.substring(with: lineRange).trimmingCharacters(in: .newlines)
@@ -715,7 +785,11 @@ extension MarkdownFormatting {
         let toggled = setChecked(!info.checked, line: line)
         guard moveCheckedToBottom, !info.checked, let block = checklistBlock(in: ns, at: boxLocation) else {
             let range = NSRange(location: lineRange.location, length: (line as NSString).length)
-            return MarkdownFormattingEdit(range: range, replacement: toggled, selection: NSRange(location: lineRange.location, length: 0))
+            return MarkdownFormattingEdit(
+                range: range,
+                replacement: toggled,
+                selection: NSRange(location: lineRange.location, length: 0),
+            )
         }
         var lines = ns.substring(with: block).components(separatedBy: "\n")
         let trailingNewline = lines.last == ""
@@ -726,7 +800,11 @@ extension MarkdownFormatting {
         lines[index] = toggled
         let sorted = sortedCheckedLast(lines)
         let replacement = sorted.joined(separator: "\n") + (trailingNewline ? "\n" : "")
-        return MarkdownFormattingEdit(range: block, replacement: replacement, selection: NSRange(location: block.location, length: 0))
+        return MarkdownFormattingEdit(
+            range: block,
+            replacement: replacement,
+            selection: NSRange(location: block.location, length: 0),
+        )
     }
 
     private static func toggleChecked(in text: String, selection: NSRange) -> MarkdownFormattingEdit {
@@ -760,7 +838,8 @@ extension MarkdownFormatting {
             // A continuation nested under an item (indented, not blank).
             return !line.trimmingCharacters(in: .whitespaces).isEmpty && (line.hasPrefix("  ") || line.hasPrefix("\t"))
         }
-        guard taskInfo(ns.substring(with: here).trimmingCharacters(in: .newlines)) != nil || isPart(here) else { return nil }
+        guard taskInfo(ns.substring(with: here).trimmingCharacters(in: .newlines)) != nil || isPart(here)
+        else { return nil }
         var start = here.location
         while start > 0 {
             let prev = ns.lineRange(for: NSRange(location: start - 1, length: 0))

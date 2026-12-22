@@ -13,14 +13,13 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 public enum MarkdownHTML {
-
     /// What a `{.preview}` card shows.
     public struct LinkCard: Sendable {
         public var title: String
@@ -31,7 +30,8 @@ public enum MarkdownHTML {
         public var imageSource: String?
 
         public init(title: String, summary: String? = nil, subtitle: String? = nil,
-                    iconSource: String? = nil, imageSource: String? = nil) {
+                    iconSource: String? = nil, imageSource: String? = nil)
+        {
             self.title = title
             self.summary = summary
             self.subtitle = subtitle
@@ -62,7 +62,7 @@ public enum MarkdownHTML {
             theme: MarkdownEditorTheme = .default,
             bodyFontSize: CGFloat = 14,
             images: ImageStyle = .default,
-            showsProperties: Bool = true
+            showsProperties: Bool = true,
         ) {
             self.resolveImage = resolveImage
             self.preview = preview
@@ -108,11 +108,11 @@ struct Renderer {
 
     init(_ text: String, options: MarkdownHTML.Options, formulas: [NSRange: MarkdownFormulas.FormulaResult]? = nil) {
         self.text = text
-        self.ns = text as NSString
+        ns = text as NSString
         self.options = options
         self.formulas = formulas ?? Dictionary(
             MarkdownFormulas.evaluate(document: text).map { ($0.range, $0) },
-            uniquingKeysWith: { a, _ in a }
+            uniquingKeysWith: { a, _ in a },
         )
     }
 
@@ -135,17 +135,17 @@ struct Renderer {
 
     private func render(_ block: BlockNode) -> String {
         switch block {
-        case .frontmatter(let range):
+        case let .frontmatter(range):
             return options.showsProperties ? properties(source(range)) : ""
-        case .paragraph(let range, let inlines):
+        case let .paragraph(range, inlines):
             let raw = source(range).trimmingCharacters(in: .whitespacesAndNewlines)
             if raw.hasPrefix("<!--"), raw.hasSuffix("-->") { return "" }
             if let figure = blockFigure(inlines) { return figure }
             return "<p>\(Self.trimmingBreaks(inline(inlines)))</p>\n"
-        case .heading(let level, _, _, let inlines):
+        case let .heading(level, _, _, inlines):
             let l = min(max(level, 1), 6)
             return "<h\(l)>\(Self.trimmingBreaks(inline(inlines)))</h\(l)>\n"
-        case .blockquote(let range, _):
+        case let .blockquote(range, _):
             // Strip one `>` level and render the inside as a document of its own.
             let inner = source(range).components(separatedBy: "\n").map { line -> String in
                 var s = Substring(line)
@@ -154,20 +154,20 @@ struct Renderer {
                 return String(s)
             }.joined(separator: "\n")
             return "<blockquote>\(Renderer(inner, options: options, formulas: [:]).render())</blockquote>\n"
-        case .list(_, let items):
+        case let .list(_, items):
             return list(items)
-        case .codeBlock(let range):
+        case let .codeBlock(range):
             return codeBlock(source(range))
-        case .blockLatex(let range):
+        case let .blockLatex(range):
             var body = source(range).trimmingCharacters(in: .whitespacesAndNewlines)
             if body.hasPrefix("$$") { body.removeFirst(2) }
             if body.hasSuffix("$$") { body.removeLast(2) }
             return "<div class=\"nmw-math\">\(latex(body.trimmingCharacters(in: .whitespacesAndNewlines), block: true))</div>\n"
-        case .table(let range):
+        case let .table(range):
             return table(range)
         case .thematicBreak:
             return "<hr>\n"
-        case .containerDirective(let range), .leafDirective(let range):
+        case let .containerDirective(range), let .leafDirective(range):
             let raw = source(range).trimmingCharacters(in: .newlines)
             return "<p>\(MarkdownHTML.escape(raw).replacingOccurrences(of: "\n", with: "<br>"))</p>\n"
         case .blank:
@@ -179,7 +179,10 @@ struct Renderer {
 
     private func properties(_ block: String) -> String {
         var lines = block.components(separatedBy: .newlines)
-        lines = lines.filter { $0.trimmingCharacters(in: .whitespaces) != "---" && $0.trimmingCharacters(in: .whitespaces) != "..." }
+        lines = lines
+            .filter {
+                $0.trimmingCharacters(in: .whitespaces) != "---" && $0.trimmingCharacters(in: .whitespaces) != "..."
+            }
         var chips: [String] = []
         var currentKey: String?
         for line in lines {
@@ -203,18 +206,23 @@ struct Renderer {
                 continue
             }
             guard !value.isEmpty else { continue }
-            chips.append("<span class=\"nmw-chip\"><b>\(MarkdownHTML.escape(key))</b> \(MarkdownHTML.escape(unquoted(value)))</span>")
+            chips
+                .append(
+                    "<span class=\"nmw-chip\"><b>\(MarkdownHTML.escape(key))</b> \(MarkdownHTML.escape(unquoted(value)))</span>",
+                )
         }
         return chips.isEmpty ? "" : "<div class=\"nmw-properties\">\(chips.joined(separator: " "))</div>\n"
     }
 
     private func tagChip(_ raw: String) -> String {
-        let tag = unquoted(raw.trimmingCharacters(in: .whitespaces)).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        let tag = unquoted(raw.trimmingCharacters(in: .whitespaces))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         return tag.isEmpty ? "" : "<span class=\"nmw-chip nmw-tag\">#\(MarkdownHTML.escape(tag))</span>"
     }
 
     private func unquoted(_ s: String) -> String {
-        if s.count >= 2, let f = s.first, let l = s.last, f == l, f == "\"" || f == "'" { return String(s.dropFirst().dropLast()) }
+        if s.count >= 2, let f = s.first, let l = s.last, f == l,
+           f == "\"" || f == "'" { return String(s.dropFirst().dropLast()) }
         return s
     }
 
@@ -224,7 +232,7 @@ struct Renderer {
         // Nest by indentation: a deeper item opens a list inside the previous item.
         var html = ""
         var stack: [(indent: Int, ordered: Bool)] = []
-        var openItem = [Bool]()   // per level: an <li> is open
+        var openItem = [Bool]() // per level: an <li> is open
         func open(_ item: ListItem) {
             let tag = item.ordered ? "ol" : "ul"
             let start = item.ordered && (item.number ?? 1) != 1 ? " start=\"\(item.number ?? 1)\"" : ""
@@ -262,19 +270,21 @@ struct Renderer {
     private func codeBlock(_ raw: String) -> String {
         var lines = raw.components(separatedBy: "\n")
         var language: String?
-        if let first = lines.first?.trimmingCharacters(in: .whitespaces), first.hasPrefix("```") || first.hasPrefix("~~~") {
+        if let first = lines.first?.trimmingCharacters(in: .whitespaces),
+           first.hasPrefix("```") || first.hasPrefix("~~~")
+        {
             let info = first.dropFirst(3).trimmingCharacters(in: .whitespaces)
             language = info.isEmpty ? nil : String(info.split(separator: " ").first ?? "")
             lines.removeFirst()
         }
         while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
-        if let last = lines.last?.trimmingCharacters(in: .whitespaces), last.hasPrefix("```") || last.hasPrefix("~~~") { lines.removeLast() }
+        if let last = lines.last?.trimmingCharacters(in: .whitespaces),
+           last.hasPrefix("```") || last.hasPrefix("~~~") { lines.removeLast() }
         let code = lines.joined(separator: "\n")
-        let body: String
-        if let highlighted = options.highlighter?.highlight(code: code, language: language) {
-            body = Self.spans(highlighted)
+        let body: String = if let highlighted = options.highlighter?.highlight(code: code, language: language) {
+            Self.spans(highlighted)
         } else {
-            body = MarkdownHTML.escape(code)
+            MarkdownHTML.escape(code)
         }
         let lang = language.map { " data-lang=\"\(MarkdownHTML.escape($0))\"" } ?? ""
         return "<pre class=\"nmw-code\"\(lang)><code>\(body)</code></pre>\n"
@@ -283,7 +293,10 @@ struct Renderer {
     /// Foreground-colored runs as `<span style="color:…">`.
     static func spans(_ attributed: NSAttributedString) -> String {
         var html = ""
-        attributed.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: attributed.length)) { value, range, _ in
+        attributed.enumerateAttribute(.foregroundColor, in: NSRange(
+            location: 0,
+            length: attributed.length,
+        )) { value, range, _ in
             let text = MarkdownHTML.escape((attributed.string as NSString).substring(with: range))
             if let color = value as? PlatformColor, let css = cssColor(color) {
                 html += "<span style=\"color:\(css)\">\(text)</span>"
@@ -296,11 +309,11 @@ struct Renderer {
 
     static func cssColor(_ color: PlatformColor) -> String? {
         #if os(macOS)
-        guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
-        let (r, g, b, a) = (rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent)
+            guard let rgb = color.usingColorSpace(.sRGB) else { return nil }
+            let (r, g, b, a) = (rgb.redComponent, rgb.greenComponent, rgb.blueComponent, rgb.alphaComponent)
         #else
-        var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
-        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+            var (r, g, b, a) = (CGFloat(0), CGFloat(0), CGFloat(0), CGFloat(0))
+            guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
         #endif
         return String(format: "rgba(%d,%d,%d,%.3f)", Int(r * 255), Int(g * 255), Int(b * 255), a)
     }
@@ -314,7 +327,10 @@ struct Renderer {
         }
         // Formula values for this table, by (row, column); row 0 is the header.
         var values: [Int: [Int: MarkdownFormulas.FormulaResult]] = [:]
-        for (r, result) in formulas where NSIntersectionRange(r, range).length > 0 || NSLocationInRange(r.location, range) {
+        for (r, result) in formulas where NSIntersectionRange(r, range).length > 0 || NSLocationInRange(
+            r.location,
+            range,
+        ) {
             if let (row, column) = Self.cellPosition(result.cell) {
                 values[row, default: [:]][column] = result
             }
@@ -322,18 +338,18 @@ struct Renderer {
         var html = "<table class=\"nmw-table\">"
         if table.columnWidths.contains(where: { $0 != .auto }) {
             html += "<colgroup>"
-            for c in 0..<table.columnCount {
+            for c in 0 ..< table.columnCount {
                 let width = c < table.columnWidths.count ? table.columnWidths[c] : .auto
                 switch width {
                 case .auto: html += "<col>"
-                case .points(let p): html += "<col style=\"width:\(Int(p))px\">"
-                case .percent(let p): html += "<col style=\"width:\(Self.number(Double(p)))%\">"
+                case let .points(p): html += "<col style=\"width:\(Int(p))px\">"
+                case let .percent(p): html += "<col style=\"width:\(Self.number(Double(p)))%\">"
                 }
             }
             html += "</colgroup>"
         }
         func cell(_ tag: String, _ row: Int, _ column: Int) -> String {
-            let align: String = switch table.alignments[column] {
+            let align = switch table.alignments[column] {
             case .left: " style=\"text-align:left\""
             case .center: " style=\"text-align:center\""
             case .right: " style=\"text-align:right\""
@@ -348,9 +364,9 @@ struct Renderer {
             }
             return "<\(tag)\(align)>\(content)</\(tag)>"
         }
-        html += "<thead><tr>" + (0..<table.columnCount).map { cell("th", 0, $0) }.joined() + "</tr></thead><tbody>"
-        for row in 1..<table.rowCount {
-            html += "<tr>" + (0..<table.columnCount).map { cell("td", row, $0) }.joined() + "</tr>"
+        html += "<thead><tr>" + (0 ..< table.columnCount).map { cell("th", 0, $0) }.joined() + "</tr></thead><tbody>"
+        for row in 1 ..< table.rowCount {
+            html += "<tr>" + (0 ..< table.columnCount).map { cell("td", row, $0) }.joined() + "</tr>"
         }
         return html + "</tbody></table>\n"
     }
@@ -383,18 +399,18 @@ struct Renderer {
     /// A paragraph that is only an image or a `{.preview}` link: a figure / card of its own.
     private func blockFigure(_ inlines: [InlineNode]) -> String? {
         let meaningful = inlines.filter { node in
-            if case .text(let r) = node { return !source(r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            if case let .text(r) = node { return !source(r).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             return true
         }
         guard meaningful.count == 1 else { return nil }
         switch meaningful[0] {
-        case .image(_, let alt, let url, let markers):
-            let attributes = self.attributes(markers)
+        case let .image(_, alt, url, markers):
+            let attributes = attributes(markers)
             let img = image(alt: alt, url: url, attributes: attributes, inline: false)
             let align = attributes.alignment.map { " nmw-\($0.rawValue)" } ?? ""
             return "<figure class=\"nmw-figure\(align)\">\(img)</figure>\n"
-        case .link(_, _, let url, let markers, let children):
-            let attributes = self.attributes(markers)
+        case let .link(_, _, url, markers, children):
+            let attributes = attributes(markers)
             guard attributes.classes.contains("preview") else { return nil }
             let destination = source(url)
             let label = plain(children)
@@ -405,7 +421,9 @@ struct Renderer {
         }
     }
 
-    private func card(_ card: MarkdownHTML.LinkCard, destination: String, label: String, attributes: MarkdownAttributes) -> String {
+    private func card(_ card: MarkdownHTML.LinkCard, destination: String, label: String,
+                      attributes: MarkdownAttributes) -> String
+    {
         let align = attributes.alignment.map { " nmw-\($0.rawValue)" } ?? ""
         let size = attributes.size.map { " nmw-card-\($0.rawValue)" } ?? ""
         var html = "<div class=\"nmw-card\(size)\(align)\">"
@@ -454,8 +472,13 @@ struct Renderer {
 
     private func latex(_ formula: String, block: Bool) -> String {
         if let renderer = options.latex,
-           let result = renderer.render(latex: formula, fontSize: options.bodyFontSize * (block ? 1.2 : 1), theme: options.theme),
-           let data = Self.pngData(result.image) {
+           let result = renderer.render(
+               latex: formula,
+               fontSize: options.bodyFontSize * (block ? 1.2 : 1),
+               theme: options.theme,
+           ),
+           let data = Self.pngData(result.image)
+        {
             let w = Int(result.size.width.rounded(.up)), h = Int(result.size.height.rounded(.up))
             let valign = block ? "" : String(format: ";vertical-align:-%.1fpx", result.baselineOffset)
             return "<img class=\"nmw-latex\" src=\"data:image/png;base64,\(data.base64EncodedString())\" style=\"width:\(w)px;height:\(h)px\(valign)\" alt=\"\(MarkdownHTML.escape(formula))\">"
@@ -465,10 +488,10 @@ struct Renderer {
 
     static func pngData(_ image: PlatformImage) -> Data? {
         #if os(macOS)
-        guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
-        return rep.representation(using: .png, properties: [:])
+            guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+            return rep.representation(using: .png, properties: [:])
         #else
-        return image.pngData()
+            return image.pngData()
         #endif
     }
 
@@ -481,14 +504,21 @@ struct Renderer {
     private func plain(_ nodes: [InlineNode]) -> String {
         nodes.map { node -> String in
             switch node {
-            case .text(let r): return source(r)
-            case .code(_, let c): return source(c)
-            case .emphasis(_, _, _, let children), .strikethrough(_, _, let children), .mark(_, _, let children), .link(_, _, _, _, let children):
-                return plain(children)
-            case .image(_, let alt, _, _): return source(alt)
-            case .inlineLatex(_, let c, _): return source(c)
-            case .escape(_, let c, _): return source(c)
-            case .textDirective(_, let r): return source(r)
+            case let .text(r): source(r)
+            case let .code(_, c): source(c)
+            case let .emphasis(_, _, _, children), let .strikethrough(_, _, children), let .mark(_, _, children),
+                 let .link(
+                     _,
+                     _,
+                     _,
+                     _,
+                     children,
+                 ):
+                plain(children)
+            case let .image(_, alt, _, _): source(alt)
+            case let .inlineLatex(_, c, _): source(c)
+            case let .escape(_, c, _): source(c)
+            case let .textDirective(_, r): source(r)
             }
         }.joined()
     }
@@ -497,30 +527,30 @@ struct Renderer {
         var html = ""
         for node in nodes {
             switch node {
-            case .text(let r):
+            case let .text(r):
                 html += text(source(r))
-            case .code(_, let content):
+            case let .code(_, content):
                 html += "<code>\(MarkdownHTML.escape(source(content)))</code>"
-            case .emphasis(let kind, _, _, let children):
+            case let .emphasis(kind, _, _, children):
                 let inner = inline(children)
                 switch kind {
                 case .italic: html += "<em>\(inner)</em>"
                 case .bold: html += "<strong>\(inner)</strong>"
                 case .boldItalic: html += "<strong><em>\(inner)</em></strong>"
                 }
-            case .strikethrough(_, _, let children):
+            case let .strikethrough(_, _, children):
                 html += "<del>\(inline(children))</del>"
-            case .mark(_, _, let children):
+            case let .mark(_, _, children):
                 html += "<mark>\(inline(children))</mark>"
-            case .link(let range, _, let url, let markers, let children):
+            case let .link(range, _, url, markers, children):
                 html += link(range: range, url: url, markers: markers, children: children)
-            case .image(_, let alt, let url, let markers):
+            case let .image(_, alt, url, markers):
                 html += image(alt: alt, url: url, attributes: attributes(markers), inline: true)
-            case .inlineLatex(_, let content, _):
+            case let .inlineLatex(_, content, _):
                 html += latex(source(content), block: false)
-            case .escape(_, let character, _):
+            case let .escape(_, character, _):
                 html += MarkdownHTML.escape(source(character))
-            case .textDirective(_, let range):
+            case let .textDirective(_, range):
                 html += MarkdownHTML.escape(source(range))
             }
         }
@@ -534,7 +564,7 @@ struct Renderer {
             let cls = result.isError ? "nmw-formula nmw-error" : "nmw-formula"
             return "<span class=\"\(cls)\">\(MarkdownHTML.escape(result.value))</span>"
         }
-        let attributes = self.attributes(markers)
+        let attributes = attributes(markers)
         if attributes.classes.contains("preview"), let card = options.preview(destination) {
             // Inline: the card's title as the link text.
             return "<a class=\"nmw-link\" href=\"\(MarkdownHTML.escape(Self.href(destination)))\">\(MarkdownHTML.escape(card.title.isEmpty ? plain(children) : card.title))</a>"
@@ -553,15 +583,15 @@ struct Renderer {
         return lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("mailto:")
     }
 
-    private static let bareURL = try! NSRegularExpression(pattern: #"\b(?:https?://|www\.)[^\s<>()]+[^\s<>().,;:!?'"]"#)
-    private static let inlineTag = try! NSRegularExpression(pattern: #"(?<![\w/#])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)"#)
+    private static let bareURL = try? NSRegularExpression(pattern: #"\b(?:https?://|www\.)[^\s<>()]+[^\s<>().,;:!?'"]"#)
+    private static let inlineTag = try? NSRegularExpression(pattern: #"(?<![\w/#])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)"#)
 
     /// Plain text: escaped, line breaks kept (the editor shows them), bare URLs and `#tags` styled.
     private func text(_ raw: String) -> String {
         let ns = raw as NSString
         var html = ""
         var cursor = 0
-        let matches = Self.bareURL.matches(in: raw, range: NSRange(location: 0, length: ns.length))
+        let matches = Self.bareURL?.matches(in: raw, range: NSRange(location: 0, length: ns.length)) ?? []
         for m in matches {
             html += tagged(ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor)))
             let url = ns.substring(with: m.range)
@@ -576,10 +606,13 @@ struct Renderer {
         let ns = raw as NSString
         var html = ""
         var cursor = 0
-        for m in Self.inlineTag.matches(in: raw, range: NSRange(location: 0, length: ns.length)) {
+        for m in Self.inlineTag?.matches(in: raw, range: NSRange(location: 0, length: ns.length)) ?? [] {
             let tag = ns.substring(with: m.range(at: 1))
             guard !tag.allSatisfy(\.isNumber) else { continue }
-            html += MarkdownHTML.escape(ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor)))
+            html += MarkdownHTML.escape(ns.substring(with: NSRange(
+                location: cursor,
+                length: m.range.location - cursor,
+            )))
             html += "<span class=\"nmw-tag\">#\(MarkdownHTML.escape(tag))</span>"
             cursor = NSMaxRange(m.range)
         }

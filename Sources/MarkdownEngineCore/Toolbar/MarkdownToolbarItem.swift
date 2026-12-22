@@ -20,7 +20,7 @@ public struct MarkdownActiveAnnotation: Equatable {
     public init(
         highlight: Color,
         id: AnyHashable? = nil,
-        range: Range<Int>
+        range: Range<Int>,
     ) {
         self.highlight = highlight
         self.id = id
@@ -37,10 +37,6 @@ public struct MarkdownActiveAnnotation: Equatable {
 @MainActor
 public struct MarkdownToolbarContext {
     let controller: MarkdownEditorController
-
-    init(controller: MarkdownEditorController) {
-        self.controller = controller
-    }
 
     public var activeAnnotations: [MarkdownActiveAnnotation] {
         controller.activeAnnotations
@@ -67,7 +63,7 @@ public struct MarkdownToolbarContext {
     }
 
     public var selection: Range<Int> {
-        Range(controller.selection) ?? 0..<0
+        Range(controller.selection) ?? 0 ..< 0
     }
 
     public func dismissKeyboard() {
@@ -169,7 +165,8 @@ public enum MarkdownToolbarFormat: Hashable, Sendable {
 
     var requiresProse: Bool {
         switch self {
-        case .body, .bullet, .heading, .indent, .insertDivider, .insertTable, .numbered, .outdent, .quote, .subheading, .task, .title, .toggleChecklistChecked:
+        case .body, .bullet, .heading, .indent, .insertDivider, .insertTable, .numbered, .outdent, .quote, .subheading,
+             .task, .title, .toggleChecklistChecked:
             true
         case .bold, .code, .dismissKeyboard, .find, .italic, .mark, .strikethrough:
             false
@@ -316,6 +313,7 @@ public struct MarkdownToolbarItem {
         var isTextOnly: Bool {
             displayText != nil || (customLabel == nil && systemImage == nil)
         }
+
         let systemImage: String?
         let title: String
     }
@@ -402,7 +400,7 @@ public struct MarkdownToolbarItem {
         displayText: String,
         id: AnyHashable? = nil,
         isActive: Bool = false,
-        _ action: @escaping @MainActor () -> Void
+        _ action: @escaping @MainActor () -> Void,
     ) -> MarkdownToolbarItem {
         MarkdownToolbarItem(kind: .button(.init(
             action: action,
@@ -411,7 +409,7 @@ public struct MarkdownToolbarItem {
             id: id,
             isActive: isActive,
             systemImage: nil,
-            title: title
+            title: title,
         )))
     }
 
@@ -444,7 +442,7 @@ public func ToolbarButton(
     id: AnyHashable? = nil,
     isActive: Bool = false,
     systemImage: String,
-    _ action: @escaping @MainActor () -> Void
+    _ action: @escaping @MainActor () -> Void,
 ) -> MarkdownToolbarItem {
     MarkdownToolbarItem(kind: .button(.init(
         action: action,
@@ -453,7 +451,7 @@ public func ToolbarButton(
         id: id,
         isActive: isActive,
         systemImage: systemImage,
-        title: title
+        title: title,
     )))
 }
 
@@ -462,7 +460,7 @@ public func ToolbarButton(
     _ title: String,
     id: AnyHashable? = nil,
     isActive: Bool = false,
-    _ action: @escaping @MainActor () -> Void
+    _ action: @escaping @MainActor () -> Void,
 ) -> MarkdownToolbarItem {
     MarkdownToolbarItem(kind: .button(.init(
         action: action,
@@ -471,17 +469,17 @@ public func ToolbarButton(
         id: id,
         isActive: isActive,
         systemImage: nil,
-        title: title
+        title: title,
     )))
 }
 
 /// Inserts a custom toolbar button with an arbitrary SwiftUI label view.
-public func ToolbarButton<Label: View>(
+public func ToolbarButton(
     _ title: String,
     id: AnyHashable? = nil,
     isActive: Bool = false,
     _ action: @escaping @MainActor () -> Void,
-    @ViewBuilder label: () -> Label
+    @ViewBuilder label: () -> some View,
 ) -> MarkdownToolbarItem {
     MarkdownToolbarItem(kind: .button(.init(
         action: action,
@@ -490,7 +488,7 @@ public func ToolbarButton<Label: View>(
         id: id,
         isActive: isActive,
         systemImage: nil,
-        title: title
+        title: title,
     )))
 }
 
@@ -499,11 +497,11 @@ public func ToolbarButton<Label: View>(
 @resultBuilder
 public struct MarkdownToolbarBuilder {
     public static func buildArray(_ components: [[MarkdownToolbarItem]]) -> [MarkdownToolbarItem] {
-        components.flatMap { $0 }
+        components.flatMap(\.self)
     }
 
     public static func buildBlock(_ components: [MarkdownToolbarItem]...) -> [MarkdownToolbarItem] {
-        components.flatMap { $0 }
+        components.flatMap(\.self)
     }
 
     public static func buildEither(first component: [MarkdownToolbarItem]) -> [MarkdownToolbarItem] {
@@ -514,7 +512,7 @@ public struct MarkdownToolbarBuilder {
         component
     }
 
-    public static func buildExpression(_ expression: Divider) -> [MarkdownToolbarItem] {
+    public static func buildExpression(_: Divider) -> [MarkdownToolbarItem] {
         [MarkdownToolbarItem(kind: .divider)]
     }
 

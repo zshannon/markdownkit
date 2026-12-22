@@ -25,18 +25,18 @@ import Foundation
 
 /// The block-level classification of a run of lines.
 enum BlockKind: Equatable {
-    case blank               // blank / whitespace-only line(s) — separator
-    case blockLatex          // $$…$$ — opaque
-    case blockquote          // consecutive `>` lines, inline-bearing per line
-    case containerDirective  // `:::name[label]{…}` … `:::` — opaque, its body belongs to the component
-    case fencedCode          // ```…``` — opaque (no inline parsing inside)
-    case frontmatter         // YAML `---` … `---` at the very start of the document — opaque
-    case heading             // single ATX line (`# …`), inline-bearing content
-    case leafDirective       // `::name[label]{…}`, a line of its own — opaque
-    case list                // consecutive list-item lines (`-`/`*`/`+` or `1.`/`1)`)
-    case paragraph           // inline-bearing
-    case table               // GFM table — opaque (rendered as a unit)
-    case thematicBreak       // `---` / `***` / `___` — produces no token today
+    case blank // blank / whitespace-only line(s) — separator
+    case blockLatex // $$…$$ — opaque
+    case blockquote // consecutive `>` lines, inline-bearing per line
+    case containerDirective // `:::name[label]{…}` … `:::` — opaque, its body belongs to the component
+    case fencedCode // ```…``` — opaque (no inline parsing inside)
+    case frontmatter // YAML `---` … `---` at the very start of the document — opaque
+    case heading // single ATX line (`# …`), inline-bearing content
+    case leafDirective // `::name[label]{…}`, a line of its own — opaque
+    case list // consecutive list-item lines (`-`/`*`/`+` or `1.`/`1)`)
+    case paragraph // inline-bearing
+    case table // GFM table — opaque (rendered as a unit)
+    case thematicBreak // `---` / `***` / `___` — produces no token today
 }
 
 /// One block; `range` is the absolute UTF-16 span of its lines, tiling with no gaps.
@@ -46,12 +46,12 @@ struct Block: Equatable {
 }
 
 enum BlockParser {
-
     private static let cacheLock = NSLock()
-    private static var cachedChars: [unichar]?     // UTF-16 buffer of the last parse
+    private static var cachedChars: [unichar]? // UTF-16 buffer of the last parse
     private static var cachedBlocks: [Block]?
 
-    /// Splits `text` into gap-free tiling blocks; memoizes the last parse so both per-keystroke callers share one line-scan.
+    /// Splits `text` into gap-free tiling blocks; memoizes the last parse so both per-keystroke callers share one
+    /// line-scan.
     static func parse(_ text: String) -> [Block] {
         let textNS = text as NSString
         let newLen = textNS.length
@@ -70,7 +70,13 @@ enum BlockParser {
 
         // Incremental: reparse only the affected block window, else fall back to a full reparse.
         if let prevChars, let prevBlocks,
-           let (incr, _) = incrementalParse(oldChars: prevChars, oldBlocks: prevBlocks, newChars: newChars, newNS: textNS) {
+           let (incr, _) = incrementalParse(
+               oldChars: prevChars,
+               oldBlocks: prevBlocks,
+               newChars: newChars,
+               newNS: textNS,
+           )
+        {
             cacheLock.lock(); cachedChars = newChars; cachedBlocks = incr; cacheLock.unlock()
             return incr
         }
@@ -94,10 +100,10 @@ enum BlockParser {
         var i = max(0, lo - 3)
         let end = min(buf.count, hi + 3)
         while i < end {
-            if buf[i] == 0x24 {                                          // $
-                if i + 1 < end, buf[i + 1] == 0x24 { return true }       // $$
+            if buf[i] == 0x24 { // $
+                if i + 1 < end, buf[i + 1] == 0x24 { return true } // $$
             } else if buf[i] == 0x60 || buf[i] == 0x3A, i + 2 < end, buf[i + 1] == buf[i], buf[i + 2] == buf[i] {
-                return true                                              // ``` or :::
+                return true // ``` or :::
             }
             i += 1
         }
@@ -116,7 +122,12 @@ enum BlockParser {
     }
 
     /// Diff old→new, reparse the affected window, splice between untouched prefix/suffix; nil to fall back to full.
-    private static func incrementalParse(oldChars o: [unichar], oldBlocks: [Block], newChars n: [unichar], newNS: NSString) -> (blocks: [Block], window: Int)? {
+    private static func incrementalParse(
+        oldChars o: [unichar],
+        oldBlocks: [Block],
+        newChars n: [unichar],
+        newNS: NSString,
+    ) -> (blocks: [Block], window: Int)? {
         guard !oldBlocks.isEmpty else { return nil }
         let oldLen = o.count, newLen = n.count
         guard oldLen > 0, newLen > 0 else { return nil }
@@ -130,7 +141,7 @@ enum BlockParser {
         while s < maxSuf, o[oldLen - 1 - s] == n[newLen - 1 - s] { s += 1 }
         let delta = newLen - oldLen
         let changeStart = p
-        let changeEnd = oldLen - s              // [changeStart, changeEnd) in old
+        let changeEnd = oldLen - s // [changeStart, changeEnd) in old
 
         // A fence/block-LaTeX delimiter in the edit can pair with a distant partner → full reparse.
         if hasBlockDelimiter(o, changeStart, changeEnd) || hasBlockDelimiter(n, changeStart, newLen - s) {
@@ -152,7 +163,7 @@ enum BlockParser {
         let winLast = min(oldBlocks.count - 1, max(firstIdx, lastIdx) + 1)
 
         // 3. Bail on opaque multi-line blocks — fences / block LaTeX / containers can ripple.
-        for b in oldBlocks[winFirst...winLast] where isOpaqueRun(b.kind) {
+        for b in oldBlocks[winFirst ... winLast] where isOpaqueRun(b.kind) {
             return nil
         }
 
@@ -171,7 +182,7 @@ enum BlockParser {
 
         // 6. Splice: prefix (unchanged) + reparsed window + suffix (shifted).
         var result: [Block] = []
-        result.append(contentsOf: oldBlocks[0..<winFirst])
+        result.append(contentsOf: oldBlocks[0 ..< winFirst])
         result.append(contentsOf: reparsed)
         if winLast + 1 < oldBlocks.count {
             result.append(contentsOf: oldBlocks[(winLast + 1)...].map { $0.shifted(by: delta) })
@@ -203,7 +214,7 @@ enum BlockParser {
 
         func lineText(_ i: Int) -> String { nsText.substring(with: lines[i]) }
 
-        /// Line index of the `$$` closing a block-LaTeX run opened at `start`; nil if none.
+        // Line index of the `$$` closing a block-LaTeX run opened at `start`; nil if none.
         func blockLatexCloseIndex(from start: Int) -> Int? {
             let open = lineText(start).trimmingCharacters(in: .whitespacesAndNewlines)
             if open.dropFirst(2).contains("$$") { return start }
@@ -216,7 +227,7 @@ enum BlockParser {
         var blocks: [Block] = []
         var i = 0
         if atDocumentStart, let end = frontmatterCloseIndex(lineCount: lines.count, line: lineText) {
-            blocks.append(Block(kind: .frontmatter, range: union(lines[0...end])))
+            blocks.append(Block(kind: .frontmatter, range: union(lines[0 ... end])))
             i = end + 1
         }
         while i < lines.count {
@@ -225,7 +236,7 @@ enum BlockParser {
             if isBlank(line) {
                 var end = i
                 while end + 1 < lines.count, isBlank(lineText(end + 1)) { end += 1 }
-                blocks.append(Block(kind: .blank, range: union(lines[i...end])))
+                blocks.append(Block(kind: .blank, range: union(lines[i ... end])))
                 i = end + 1
 
             } else if isFence(line) {
@@ -236,17 +247,23 @@ enum BlockParser {
                     if isFence(lineText(scan)) { end = scan; break }
                     scan += 1
                 }
-                blocks.append(Block(kind: .fencedCode, range: union(lines[i...end])))
+                blocks.append(Block(kind: .fencedCode, range: union(lines[i ... end])))
                 i = end + 1
 
             } else if let directive = MarkdownDirective.line(line) {
                 // A container is opaque through the fence that closes it (or to EOF if none).
                 let isContainer = directive.colons > 2
                 let end = isContainer
-                    ? (i + 1..<lines.count).first { MarkdownDirective.closesContainer(lineText($0), colons: directive.colons) }
-                        ?? lines.count - 1
+                    ? (i + 1 ..< lines.count).first { MarkdownDirective.closesContainer(
+                        lineText($0),
+                        colons: directive.colons,
+                    ) }
+                    ?? lines.count - 1
                     : i
-                blocks.append(Block(kind: isContainer ? .containerDirective : .leafDirective, range: union(lines[i...end])))
+                blocks.append(Block(
+                    kind: isContainer ? .containerDirective : .leafDirective,
+                    range: union(lines[i ... end]),
+                ))
                 i = end + 1
 
             } else if isThematicBreak(line) {
@@ -260,14 +277,14 @@ enum BlockParser {
             } else if isBlockquote(line) {
                 var end = i
                 while end + 1 < lines.count, isBlockquote(lineText(end + 1)) { end += 1 }
-                blocks.append(Block(kind: .blockquote, range: union(lines[i...end])))
+                blocks.append(Block(kind: .blockquote, range: union(lines[i ... end])))
                 i = end + 1
 
             } else if isListItem(line) {
                 // Consecutive list-item lines form one list block; per-item detail is parsed in DocumentAST.
                 var end = i
                 while end + 1 < lines.count, isListItem(lineText(end + 1)) { end += 1 }
-                blocks.append(Block(kind: .list, range: union(lines[i...end])))
+                blocks.append(Block(kind: .list, range: union(lines[i ... end])))
                 i = end + 1
 
             } else if isTableRow(line), i + 1 < lines.count, isTableSeparator(lineText(i + 1)) {
@@ -276,12 +293,12 @@ enum BlockParser {
                 while end + 1 < lines.count, isTableRow(lineText(end + 1)) { end += 1 }
                 // `{cols="…"}` directly below belongs to the table.
                 if end + 1 < lines.count, MarkdownTable.attributeLine(lineText(end + 1)) != nil { end += 1 }
-                blocks.append(Block(kind: .table, range: union(lines[i...end])))
+                blocks.append(Block(kind: .table, range: union(lines[i ... end])))
                 i = end + 1
 
             } else if isBlockLatexOpen(line), let end = blockLatexCloseIndex(from: i) {
                 // Block LaTeX `$$…$$` — a single line or a `$$`-delimited run.
-                blocks.append(Block(kind: .blockLatex, range: union(lines[i...end])))
+                blocks.append(Block(kind: .blockLatex, range: union(lines[i ... end])))
                 i = end + 1
 
             } else {
@@ -297,7 +314,7 @@ enum BlockParser {
                     if isBlockLatexOpen(next), blockLatexCloseIndex(from: end + 1) != nil { break }
                     end += 1
                 }
-                blocks.append(Block(kind: .paragraph, range: union(lines[i...end])))
+                blocks.append(Block(kind: .paragraph, range: union(lines[i ... end])))
                 i = end + 1
             }
         }
@@ -313,7 +330,7 @@ enum BlockParser {
     static func frontmatterCloseIndex(lineCount: Int, line lineText: (Int) -> String) -> Int? {
         guard lineCount > 1, lineText(0).trimmingCharacters(in: .whitespacesAndNewlines) == "---" else { return nil }
         var checkedFirst = false
-        for j in 1..<lineCount {
+        for j in 1 ..< lineCount {
             let line = lineText(j).trimmingCharacters(in: .whitespacesAndNewlines)
             if line == "---" || line == "..." { return j }
             if !checkedFirst, !line.isEmpty {
@@ -346,7 +363,7 @@ enum BlockParser {
         var rest = Substring(line).drop { $0 == " " || $0 == "\t" }
         var hashes = 0
         while let c = rest.first, c == "#" { hashes += 1; rest = rest.dropFirst() }
-        guard (1...6).contains(hashes) else { return false }
+        guard (1 ... 6).contains(hashes) else { return false }
         return rest.first == " "
     }
 

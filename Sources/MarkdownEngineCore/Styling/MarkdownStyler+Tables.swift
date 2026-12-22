@@ -11,14 +11,13 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 extension MarkdownStyler {
-
     /// Whether this platform overlays an editable grid on rendered tables.
     static var tableGridSupported: Bool { true }
 
@@ -37,7 +36,7 @@ extension MarkdownStyler {
         let renderingLengths: Set<Int> = ctx.scopeBounds == nil ? [] : Set(
             tableTokens
                 .filter { ctx.inScope($0.element.range) && !ctx.activeTokenIndices.contains($0.offset) }
-                .map { $0.element.range.length }
+                .map(\.element.range.length),
         )
         for (idx, token) in tableTokens {
             guard ctx.inScope(token.range) else {
@@ -69,13 +68,16 @@ extension MarkdownStyler {
                 let end = NSMaxRange(token.range)
                 var i = token.range.location
                 while i < end {
-                    if ctx.nsText.character(at: i) == 0x7C {   // '|'
+                    if ctx.nsText.character(at: i) == 0x7C { // '|'
                         attrs.append((NSRange(location: i, length: 1), [.foregroundColor: muted]))
                     }
                     i += 1
                 }
                 // The trailing `{cols="…"}` line is syntax too.
-                let lastLine = ctx.nsText.lineRange(for: NSRange(location: max(token.range.location, end - 1), length: 0))
+                let lastLine = ctx.nsText.lineRange(for: NSRange(
+                    location: max(token.range.location, end - 1),
+                    length: 0,
+                ))
                 let lastText = ctx.nsText.substring(with: NSIntersectionRange(lastLine, token.range))
                 if MarkdownTable.attributeLine(lastText) != nil {
                     attrs.append((NSIntersectionRange(lastLine, token.range), [.foregroundColor: muted]))
@@ -90,11 +92,12 @@ extension MarkdownStyler {
                 rowCells.enumerated().map { column, raw in
                     if let result = formulas[row][column] {
                         return formulaCellString(raw, result: result, baseFont: ctx.baseFont, theme: theme,
-                                                 codeBackgroundColor: ctx.codeBackgroundColor, latex: ctx.services.latex)
+                                                 codeBackgroundColor: ctx.codeBackgroundColor,
+                                                 latex: ctx.services.latex)
                     }
                     return formattedCellString(
                         raw, baseFont: ctx.baseFont, header: row == 0, theme: theme,
-                        codeBackgroundColor: ctx.codeBackgroundColor, latex: ctx.services.latex
+                        codeBackgroundColor: ctx.codeBackgroundColor, latex: ctx.services.latex,
                     )
                 }
             }
@@ -102,12 +105,12 @@ extension MarkdownStyler {
             let availableWidth = containerWidth - TableGridLayout.gutter.right
             let layout = TableGridLayout(
                 cells: cells, columnCount: table.columnCount, baseFont: ctx.baseFont,
-                widths: table.columnWidths, availableWidth: availableWidth
+                widths: table.columnWidths, availableWidth: availableWidth,
             )
             // Resolve table colors under the text view's real appearance.
             let image = renderTable(
                 cells: cells, alignments: table.alignments, layout: layout,
-                theme: theme, appearance: Self.tableRenderAppearance(ctx)
+                theme: theme, appearance: Self.tableRenderAppearance(ctx),
             )
             let imageBounds = CGRect(origin: .zero, size: image.size)
             // The table itself decides; its marker gutter may overhang.
@@ -119,7 +122,7 @@ extension MarkdownStyler {
                     markerTexts: [],
                     displayWidth: containerWidth,
                     sourceID: sourceID,
-                    reservesScroller: isWide
+                    reservesScroller: isWide,
                 )
                 : .collapsedSource(markerTexts: [])
             let rendered = appendRenderedStandaloneBlock(
@@ -133,11 +136,17 @@ extension MarkdownStyler {
                 alignment: .left,
                 mode: mode,
                 ctx: ctx,
-                attrs: &attrs
+                attrs: &attrs,
             )
             if rendered {
-                let info = TableRenderInfo(table: table, sourceRange: token.range, layout: layout, image: image, availableWidth: availableWidth,
-                                           formulas: formulas.map { $0.map { $0?.formula } })
+                let info = TableRenderInfo(
+                    table: table,
+                    sourceRange: token.range,
+                    layout: layout,
+                    image: image,
+                    availableWidth: availableWidth,
+                    formulas: formulas.map { $0.map { $0?.formula } },
+                )
                 attrs.append((token.range, [.tableRenderInfo: info]))
             }
         }
@@ -148,8 +157,13 @@ extension MarkdownStyler {
 
     /// The evaluated formula of each cell (row 0 = header), matched to the
     /// table's source lines: body row i is the table's line i + 2.
-    static func formulaResults(for table: MarkdownTable, at range: NSRange, ctx: StylingContext) -> [[MarkdownFormulas.FormulaResult?]] {
-        var grid = Array(repeating: Array(repeating: MarkdownFormulas.FormulaResult?.none, count: table.columnCount), count: table.rowCount)
+    static func formulaResults(for table: MarkdownTable, at range: NSRange,
+                               ctx: StylingContext) -> [[MarkdownFormulas.FormulaResult?]]
+    {
+        var grid = Array(
+            repeating: Array(repeating: MarkdownFormulas.FormulaResult?.none, count: table.columnCount),
+            count: table.rowCount,
+        )
         let source = ctx.nsText.substring(with: range)
         guard source.contains("](#") else { return grid }
         let evaluation = MarkdownFormulas.cachedEvaluation(for: ctx.nsText as String)
@@ -161,10 +175,11 @@ extension MarkdownStyler {
             guard NSMaxRange(line) > location else { break }
             location = NSMaxRange(line)
         }
-        for row in 0..<table.rowCount {
+        for row in 0 ..< table.rowCount {
             // Header (line 0), delimiter (1), body rows from line 2.
             let lineIndex = row == 0 ? 0 : row + 1
-            guard lineIndex < lineStarts.count, let cells = evaluation.cellsByLine[lineStarts[lineIndex]] else { continue }
+            guard lineIndex < lineStarts.count,
+                  let cells = evaluation.cellsByLine[lineStarts[lineIndex]] else { continue }
             for (column, result) in cells where column < table.columnCount {
                 grid[row][column] = result
             }
@@ -180,22 +195,43 @@ extension MarkdownStyler {
         baseFont: PlatformFont,
         theme: MarkdownEditorTheme,
         codeBackgroundColor: PlatformColor,
-        latex: any LatexRenderer
+        latex: any LatexRenderer,
     ) -> NSAttributedString {
         let out = NSMutableAttributedString()
         guard let match = MarkdownFormulas.linkMatch(in: raw) else {
-            return formattedCellString(raw, baseFont: baseFont, header: false, theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex)
+            return formattedCellString(
+                raw,
+                baseFont: baseFont,
+                header: false,
+                theme: theme,
+                codeBackgroundColor: codeBackgroundColor,
+                latex: latex,
+            )
         }
         let ns = raw as NSString
         let before = ns.substring(to: match.range.location)
         let after = ns.substring(from: NSMaxRange(match.range))
         if !before.isEmpty {
-            out.append(formattedCellString(before, baseFont: baseFont, header: false, theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex))
+            out.append(formattedCellString(
+                before,
+                baseFont: baseFont,
+                header: false,
+                theme: theme,
+                codeBackgroundColor: codeBackgroundColor,
+                latex: latex,
+            ))
         }
         let color: PlatformColor = result.isError ? PlatformColor.systemRed.withAlphaComponent(0.85) : theme.link
         out.append(NSAttributedString(string: result.value, attributes: [.font: baseFont, .foregroundColor: color]))
         if !after.isEmpty {
-            out.append(formattedCellString(after, baseFont: baseFont, header: false, theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex))
+            out.append(formattedCellString(
+                after,
+                baseFont: baseFont,
+                header: false,
+                theme: theme,
+                codeBackgroundColor: codeBackgroundColor,
+                latex: latex,
+            ))
         }
         return out
     }
@@ -209,7 +245,7 @@ extension MarkdownStyler {
         header: Bool,
         theme: MarkdownEditorTheme,
         codeBackgroundColor: PlatformColor,
-        latex: any LatexRenderer
+        latex: any LatexRenderer,
     ) -> NSAttributedString {
         let descriptor = baseFont.fontDescriptor
         let pointSize = baseFont.pointSize
@@ -221,7 +257,7 @@ extension MarkdownStyler {
         appendInlineCell(
             InlineParser.parse(raw), in: raw as NSString, into: out,
             font: startFont, baseDescriptor: descriptor, pointSize: pointSize,
-            codeFont: codeFont, theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex
+            codeFont: codeFont, theme: theme, codeBackgroundColor: codeBackgroundColor, latex: latex,
         )
         return out
     }
@@ -229,7 +265,7 @@ extension MarkdownStyler {
     /// Compose `current`'s bold/italic traits with `kind` so nested emphasis stacks (italic+bold).
     private static func composeEmphasis(
         _ current: PlatformFont, _ kind: EmphasisKind,
-        baseDescriptor: PlatformFontDescriptor, pointSize: CGFloat
+        baseDescriptor: PlatformFontDescriptor, pointSize: CGFloat,
     ) -> PlatformFont {
         var traits = current.fontDescriptor.symbolicTraits.intersection([.bold, .italic])
         switch kind {
@@ -251,7 +287,7 @@ extension MarkdownStyler {
         codeFont: PlatformFont,
         theme: MarkdownEditorTheme,
         codeBackgroundColor: PlatformColor,
-        latex: any LatexRenderer
+        latex: any LatexRenderer,
     ) {
         func recurse(_ children: [InlineNode], _ f: PlatformFont) {
             appendInlineCell(children, in: ns, into: out, font: f, baseDescriptor: baseDescriptor,
@@ -264,33 +300,33 @@ extension MarkdownStyler {
         }
         for node in nodes {
             switch node {
-            case .text(let r):
+            case let .text(r):
                 appendPlain(r, font)
-            case .escape(_, let character, _):
+            case let .escape(_, character, _):
                 appendPlain(character, font)
-            case .emphasis(let kind, _, _, let children):
+            case let .emphasis(kind, _, _, children):
                 recurse(children, composeEmphasis(font, kind, baseDescriptor: baseDescriptor, pointSize: pointSize))
-            case .strikethrough(_, _, let children):
+            case let .strikethrough(_, _, children):
                 let start = out.length
                 recurse(children, font)
                 if out.length > start {
                     out.addAttributes([
                         .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-                        .strikethroughColor: theme.bodyText
+                        .strikethroughColor: theme.bodyText,
                     ], range: NSRange(location: start, length: out.length - start))
                 }
-            case .mark(_, _, let children):
+            case let .mark(_, _, children):
                 let start = out.length
                 recurse(children, font)
                 if out.length > start {
                     out.addAttribute(.backgroundColor, value: theme.markBackground,
                                      range: NSRange(location: start, length: out.length - start))
                 }
-            case .code(_, let content):
+            case let .code(_, content):
                 out.append(NSAttributedString(string: ns.substring(with: content), attributes: [
-                    .font: codeFont, .backgroundColor: codeBackgroundColor, .foregroundColor: theme.bodyText
+                    .font: codeFont, .backgroundColor: codeBackgroundColor, .foregroundColor: theme.bodyText,
                 ]))
-            case .inlineLatex(let range, let content, _):
+            case let .inlineLatex(range, content, _):
                 if let entry = latex.render(latex: ns.substring(with: content), fontSize: pointSize, theme: theme) {
                     let attachment = NSTextAttachment()
                     attachment.image = entry.image
@@ -298,11 +334,11 @@ extension MarkdownStyler {
                                                width: entry.size.width, height: entry.size.height)
                     out.append(NSAttributedString(attachment: attachment))
                 } else {
-                    appendPlain(range, font)   // renderer unavailable → keep raw `$…$`
+                    appendPlain(range, font) // renderer unavailable → keep raw `$…$`
                 }
-            case .link(let range, _, _, _, _),
-                 .image(let range, _, _, _),
-                 .textDirective(_, let range):
+            case let .link(range, _, _, _, _),
+                 let .image(range, _, _, _),
+                 let .textDirective(_, range):
                 appendPlain(range, font)
             }
         }
@@ -350,9 +386,9 @@ extension MarkdownStyler {
     /// Appearance to resolve table colors under: the text view's own, else the app's.
     static func tableRenderAppearance(_ ctx: StylingContext) -> PlatformAppearance {
         #if os(macOS)
-        return ctx.layoutBridge?.firstTextContainer?.textView?.effectiveAppearance ?? .mdCurrent
+            ctx.layoutBridge?.firstTextContainer?.textView?.effectiveAppearance ?? .mdCurrent
         #else
-        return ctx.layoutBridge?.textView?.traitCollection ?? .mdCurrent
+            ctx.layoutBridge?.textView?.traitCollection ?? .mdCurrent
         #endif
     }
 }
@@ -360,18 +396,18 @@ extension MarkdownStyler {
 extension MarkdownStyler {
     static func hostTextView(_ container: NSTextContainer) -> PlatformTextView? {
         #if os(macOS)
-        return container.textView
+            container.textView
         #else
-        return container.textLayoutManager?.mdHost as? PlatformTextView
+            container.textLayoutManager?.mdHost as? PlatformTextView
         #endif
     }
 
     /// Total left + right text-container inset.
     static func horizontalInset(_ textView: PlatformTextView) -> CGFloat {
         #if os(macOS)
-        return textView.textContainerInset.width * 2
+            textView.textContainerInset.width * 2
         #else
-        return textView.textContainerInset.left + textView.textContainerInset.right
+            textView.textContainerInset.left + textView.textContainerInset.right
         #endif
     }
 }

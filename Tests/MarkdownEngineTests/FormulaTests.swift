@@ -6,8 +6,8 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 private let table1 = """
 <!-- table1 -->
@@ -22,7 +22,10 @@ private let table1 = """
 """
 
 private func values(_ doc: String, _ options: MarkdownFormulas.Options = .init()) -> [String: String] {
-    Dictionary(MarkdownFormulas.evaluate(document: doc, options: options).map { ($0.formula, $0.value) }, uniquingKeysWith: { a, _ in a })
+    Dictionary(
+        MarkdownFormulas.evaluate(document: doc, options: options).map { ($0.formula, $0.value) },
+        uniquingKeysWith: { a, _ in a },
+    )
 }
 
 /// The value of a single formula in a one-table document.
@@ -33,7 +36,6 @@ private func eval(_ formula: String, rows: String = "| 1 | 2 | 3 |\n| 4 | x |   
 
 @Suite("Formulas: plugin compatibility")
 struct FormulaPluginCompatibilityTests {
-
     @Test func evaluatesTheBasicExample() {
         let v = values(table1)
         #expect(v["SUM(C1:C2)"] == "11")
@@ -90,7 +92,7 @@ struct FormulaPluginCompatibilityTests {
 
     @Test func headerCanCountAsRowOne() {
         let doc = "| 10 | b |\n| - | - |\n| 1 | [?](#A1+A2) |\n"
-        #expect(values(doc)["A1+A2"] == "1")    // A1 is the first body row; A2 is past the table (blank)
+        #expect(values(doc)["A1+A2"] == "1") // A1 is the first body row; A2 is past the table (blank)
         #expect(values(doc, .init(includeHeaderInCellEnumeration: true))["A1+A2"] == "11")
     }
 
@@ -99,13 +101,12 @@ struct FormulaPluginCompatibilityTests {
         #expect(eval("2/3") == "0.66667")
         #expect(eval("100/3") == "33.333")
         #expect(eval("0.1+0.2") == "0.3")
-        #expect(FormulaEvaluator.round(123456.789, precision: 4) == 123460)
+        #expect(FormulaEvaluator.round(123_456.789, precision: 4) == 123_460)
     }
 }
 
 @Suite("Formulas: evaluator")
 struct FormulaEvaluatorTests {
-
     @Test func arithmeticAndPrecedence() {
         #expect(eval("1+2*3") == "7")
         #expect(eval("(1+2)*3") == "9")
@@ -182,7 +183,7 @@ struct FormulaEvaluatorTests {
         #expect(eval("IFERROR(1/0,\"none\")") == "none")
         #expect(eval("IFERROR(5,0)") == "5")
         #expect(eval("A1:B2") == "#VALUE!")
-        #expect(eval("Z99") == "0")     // outside the table: empty, as in a spreadsheet
+        #expect(eval("Z99") == "0") // outside the table: empty, as in a spreadsheet
     }
 
     @Test func formulaCellsReferenceEachOtherAndCyclesAreCaught() {
@@ -228,25 +229,25 @@ struct FormulaEvaluatorTests {
 }
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #endif
 
 @Suite("Formulas: rendering")
 struct FormulaRenderingTests {
-
     private func styled(_ text: String, caret: Int, mode: RenderingMode = .formatted) -> [StyledRange] {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         var configuration = MarkdownEditorConfiguration.default
         configuration.renderingMode = mode
         let tokens = MarkdownTokenizer.parseTokensViaAST(in: text)
         let active = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: NSRange(location: caret, length: 0), tokens: tokens, in: text as NSString)
+            selectionRange: NSRange(location: caret, length: 0), tokens: tokens, in: text as NSString,
+        )
         return MarkdownStyler.styleAttributes(
             text: text, fontName: "Helvetica", fontSize: 14,
             caretLocation: caret, activeTokenIndices: active,
-            precomputedTokens: tokens, configuration: configuration
+            precomputedTokens: tokens, configuration: configuration,
         )
     }
 
@@ -266,15 +267,31 @@ struct FormulaRenderingTests {
     }
 
     @Test func cellStringReplacesOnlyTheLink() {
-        let result = MarkdownFormulas.FormulaResult(range: NSRange(), formula: "1+1", value: "2", isError: false, sheet: "Sheet0", cell: "A1")
+        let result = MarkdownFormulas.FormulaResult(
+            range: NSRange(),
+            formula: "1+1",
+            value: "2",
+            isError: false,
+            sheet: "Sheet0",
+            cell: "A1",
+        )
         let string = MarkdownStyler.formulaCellString(
             "Total: [?](#1+1) €", result: result, baseFont: .systemFont(ofSize: 14),
-            theme: .default, codeBackgroundColor: .clear, latex: MarkdownEditorConfiguration.default.services.latex)
+            theme: .default, codeBackgroundColor: .clear, latex: MarkdownEditorConfiguration.default.services.latex,
+        )
         #expect(string.string == "Total: 2 €")
-        let error = MarkdownFormulas.FormulaResult(range: NSRange(), formula: "1/0", value: "#DIV/0!", isError: true, sheet: "Sheet0", cell: "A1")
+        let error = MarkdownFormulas.FormulaResult(
+            range: NSRange(),
+            formula: "1/0",
+            value: "#DIV/0!",
+            isError: true,
+            sheet: "Sheet0",
+            cell: "A1",
+        )
         let errorString = MarkdownStyler.formulaCellString(
             "[?](#1/0)", result: error, baseFont: .systemFont(ofSize: 14),
-            theme: .default, codeBackgroundColor: .clear, latex: MarkdownEditorConfiguration.default.services.latex)
+            theme: .default, codeBackgroundColor: .clear, latex: MarkdownEditorConfiguration.default.services.latex,
+        )
         #expect(errorString.string == "#DIV/0!")
     }
 
@@ -282,19 +299,23 @@ struct FormulaRenderingTests {
         let doc = table1 + "\n<!-- table2 -->\n| n | v |\n| - | - |\n| s | [?](#table1!C3) |\n\n| plain |\n| - |\n| 1 |\n"
         let ns = doc as NSString
         let first = ns.range(of: "| name")
-        let dependents = MarkdownFormulas.dependentTableParagraphs(in: doc, excluding: NSRange(location: first.location, length: 10))
+        let dependents = MarkdownFormulas.dependentTableParagraphs(
+            in: doc,
+            excluding: NSRange(location: first.location, length: 10),
+        )
         #expect(dependents.count == 1)
         #expect(ns.substring(with: dependents[0]).contains("table1!C3"))
     }
 
-    @Test func sourceModeColorsFormulaDestinations() throws {
+    @Test func sourceModeColorsFormulaDestinations() {
         let doc = "| a |\n| - |\n| [?](#SUM(A1:A2)) |\n| [x](#intro) |\n"
         let attrs = styled(doc, caret: 0, mode: .source)
         let ns = doc as NSString
         let formula = ns.range(of: "SUM(A1:A2)")
         let anchor = ns.range(of: "intro")
         let color = { (location: Int) in
-            attrs.last { NSLocationInRange(location, $0.range) && $0.attributes[.foregroundColor] != nil }?.attributes[.foregroundColor] as? PlatformColor
+            attrs.last { NSLocationInRange(location, $0.range) && $0.attributes[.foregroundColor] != nil }?
+                .attributes[.foregroundColor] as? PlatformColor
         }
         #expect(color(formula.location) == SourceModeStyle.default.codeColor)
         #expect(color(anchor.location) != SourceModeStyle.default.codeColor)

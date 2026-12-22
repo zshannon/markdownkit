@@ -117,7 +117,12 @@ extension MarkdownDirective {
         }
         // The line break before the closing fence belongs to the fence.
         var contentsEnd = 0
-        ns.getLineStart(nil, end: nil, contentsEnd: &contentsEnd, for: NSRange(location: closing.location - 1, length: 0))
+        ns.getLineStart(
+            nil,
+            end: nil,
+            contentsEnd: &contentsEnd,
+            for: NSRange(location: closing.location - 1, length: 0),
+        )
         let start = NSMaxRange(opening)
         return NSRange(location: start, length: max(0, contentsEnd - start))
     }
@@ -161,7 +166,8 @@ extension MarkdownDirective {
 
         init?(at start: Int, in ns: NSString) {
             var cursor = start
-            while cursor < ns.length, Self.isNameCharacter(ns.character(at: cursor), first: cursor == start) { cursor += 1 }
+            while cursor < ns.length,
+                  Self.isNameCharacter(ns.character(at: cursor), first: cursor == start) { cursor += 1 }
             guard cursor > start else { return nil }
             name = NSRange(location: start, length: cursor - start)
             label = Self.label(at: cursor, in: ns)
@@ -184,16 +190,16 @@ extension MarkdownDirective {
 
         /// The text up to the bracket that balances the one at `open`, on the same line.
         private static func label(at open: Int, in ns: NSString) -> NSRange? {
-            guard open < ns.length, ns.character(at: open) == 0x5B else { return nil }          // [
+            guard open < ns.length, ns.character(at: open) == 0x5B else { return nil } // [
             var depth = 0
             var cursor = open
             while cursor < ns.length {
                 switch ns.character(at: cursor) {
                 case 0x0A, 0x0D: return nil
                 case 0x5B: depth += 1
-                case 0x5C where cursor + 1 < ns.length && (0x5B...0x5D).contains(ns.character(at: cursor + 1)):
-                    cursor += 1                                                                 // \[ \\ \]
-                case 0x5D:                                                                      // ]
+                case 0x5C where cursor + 1 < ns.length && (0x5B ... 0x5D).contains(ns.character(at: cursor + 1)):
+                    cursor += 1 // \[ \\ \]
+                case 0x5D: // ]
                     depth -= 1
                     if depth == 0 { return NSRange(location: open + 1, length: cursor - open - 1) }
                 default: break
@@ -205,18 +211,18 @@ extension MarkdownDirective {
 
         /// The valid `{…}` block at `open`, on the same line. A quoted value may hold a brace.
         private static func attributes(at open: Int, in ns: NSString) -> NSRange? {
-            guard open < ns.length, ns.character(at: open) == 0x7B else { return nil }          // {
+            guard open < ns.length, ns.character(at: open) == 0x7B else { return nil } // {
             var cursor = open + 1
             var quote: unichar?
             while cursor < ns.length {
                 let character = ns.character(at: cursor)
                 switch character {
                 case 0x0A, 0x0D: return nil
-                case 0x22, 0x27:                                                                // " '
+                case 0x22, 0x27: // " '
                     if quote == nil { quote = character } else if quote == character { quote = nil }
                 case 0x5C where cursor + 1 < ns.length && ns.character(at: cursor + 1) == quote: // \
                     cursor += 1
-                case 0x7D where quote == nil:                                                   // }
+                case 0x7D where quote == nil: // }
                     let block = NSRange(location: open, length: cursor + 1 - open)
                     return MarkdownDirectiveAttributes(source: ns.substring(with: block)) == nil ? nil : block
                 default: break
@@ -227,8 +233,8 @@ extension MarkdownDirective {
         }
 
         private static func isNameCharacter(_ c: unichar, first: Bool) -> Bool {
-            let isLetter = (0x41...0x5A).contains(c) || (0x61...0x7A).contains(c)
-            return isLetter || !first && ((0x30...0x39).contains(c) || c == 0x2D || c == 0x5F)
+            let isLetter = (0x41 ... 0x5A).contains(c) || (0x61 ... 0x7A).contains(c)
+            return isLetter || !first && ((0x30 ... 0x39).contains(c) || c == 0x2D || c == 0x5F)
         }
     }
 }

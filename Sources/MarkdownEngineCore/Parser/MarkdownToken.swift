@@ -8,14 +8,14 @@
 // Defines the basic Markdown building blocks the editor works with (bold,
 // links, code, LaTeX, etc.), plus shared text attributes.
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
-extension NSAttributedString.Key {
-    public static let taskCheckbox = NSAttributedString.Key("TaskCheckbox")
+public extension NSAttributedString.Key {
+    static let taskCheckbox = NSAttributedString.Key("TaskCheckbox")
 }
 
 enum MarkdownTokenKind {
@@ -76,9 +76,9 @@ extension MarkdownToken {
         let paragraphText = text.substring(with: paragraphRange) as NSString
         let tokenRelativeRange = NSRange(
             location: range.location - paragraphRange.location,
-            length: range.length
+            length: range.length,
         )
-        let mutableParagraph = paragraphText.mutableCopy() as! NSMutableString
+        let mutableParagraph = NSMutableString(string: paragraphText)
         mutableParagraph.replaceCharacters(in: tokenRelativeRange, with: "")
         return mutableParagraph.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? paragraphRange : nil
     }
@@ -86,7 +86,7 @@ extension MarkdownToken {
     func containsSelectionOrStandaloneParagraph(_ selectionLocation: Int, in text: NSString) -> Bool {
         let start = range.location
         let end = NSMaxRange(range) - 1
-        if selectionLocation >= start && selectionLocation <= end {
+        if selectionLocation >= start, selectionLocation <= end {
             return true
         }
 

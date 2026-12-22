@@ -9,9 +9,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import SwiftUI
 
@@ -54,7 +54,7 @@ final class ComponentOverlayController {
     // MARK: Views
 
     /// The live view behind an ID, if there is one.
-    func box(_ id: Int) -> (any HostedComponentBox)? {
+    func box(_ id: Int) -> any HostedComponentBox? {
         entries[id]?.box
     }
 
@@ -65,7 +65,7 @@ final class ComponentOverlayController {
         active: Set<Int>,
         in view: PlatformEditorTextView,
         tokens: [MarkdownToken],
-        width: CGFloat
+        width: CGFloat,
     ) -> [Int: StyledComponent] {
         guard let storage = view.mdTextStorage, let tracker = view.mdEditTracker else { return [:] }
         let text = storage.string as NSString
@@ -74,7 +74,7 @@ final class ComponentOverlayController {
             else { return nil }
             return Candidate(
                 directive: directive, index: index, registration: registration,
-                source: text.substring(with: tokens[index].range)
+                source: text.substring(with: tokens[index].range),
             )
         }
         guard !candidates.isEmpty else { return [:] }
@@ -93,11 +93,14 @@ final class ComponentOverlayController {
             }
             do {
                 let (id, box) = try show(candidate, at: tokens[candidate.index].range.location, id: id, in: view)
-                result[candidate.index] = StyledComponent(id: id, presentation: .rendered(box.sizeThatFits(width: width)))
+                result[candidate.index] = StyledComponent(
+                    id: id,
+                    presentation: .rendered(box.sizeThatFits(width: width)),
+                )
             } catch {
                 entry?.view.isHidden = true
                 result[candidate.index] = StyledComponent(
-                    id: id, presentation: .invalid(message: error.localizedDescription)
+                    id: id, presentation: .invalid(message: error.localizedDescription),
                 )
             }
         }
@@ -125,20 +128,24 @@ final class ComponentOverlayController {
     }
 
     private func show(
-        _ candidate: Candidate, at location: Int, id: Int?, in view: PlatformEditorTextView
+        _ candidate: Candidate, at location: Int, id: Int?, in view: PlatformEditorTextView,
     ) throws -> (Int, any HostedComponentBox) {
         if let id, let entry = entries[id] {
             try entry.box.update(candidate.directive, isEditable: view.isEditable)
             return (id, entry.box)
         }
         let id = lastID + 1
-        let box = try candidate.registration.makeHost(candidate.directive, view.isEditable, view.componentActions(for: id))
+        let box = try candidate.registration.makeHost(
+            candidate.directive,
+            view.isEditable,
+            view.componentActions(for: id),
+        )
         lastID = id
         box.onSizeChange = { [weak view] in view?.scheduleComponentOverlayUpdate() }
         box.viewController.view.isHidden = true
         view.observeTouches(ofComponent: id, on: box.viewController.view)
         entries[id] = Entry(
-            box: box, key: candidate.registration.key, location: location, source: candidate.source
+            box: box, key: candidate.registration.key, location: location, source: candidate.source,
         )
         return (id, box)
     }
@@ -147,7 +154,7 @@ final class ComponentOverlayController {
     /// carries none, so it takes over a view that lost its own: the one with the same source if
     /// there is one, or else the next one of the same component.
     private func owners(
-        of candidates: [Candidate], storage: NSTextStorage, tokens: [MarkdownToken]
+        of candidates: [Candidate], storage: NSTextStorage, tokens: [MarkdownToken],
     ) -> [Int: Int] {
         var free = Set(entries.keys)
         var ids: [Int: Int] = [:]
@@ -203,13 +210,13 @@ final class ComponentOverlayController {
     }
 
     #if os(macOS)
-    /// The text view moves in the container that holds it and its overlays.
-    func shift(by delta: CGPoint) {
-        for entry in entries.values where entry.view.superview is NativeTextViewContainer {
-            entry.view.frame.origin.x += delta.x
-            entry.view.frame.origin.y += delta.y
+        /// The text view moves in the container that holds it and its overlays.
+        func shift(by delta: CGPoint) {
+            for entry in entries.values where entry.view.superview is NativeTextViewContainer {
+                entry.view.frame.origin.x += delta.x
+                entry.view.frame.origin.y += delta.y
+            }
         }
-    }
     #endif
 
     /// Moves the views to where their space is now, and hides those that are nowhere near the viewport.
@@ -237,7 +244,12 @@ final class ComponentOverlayController {
             if size != space.size { outgrown.append(id) }
             // Only a component inside a line hangs from the baseline.
             let top = segment.rect.minY + (space.minY < 0 ? segment.baseline + space.minY : 0)
-            let frame = CGRect(x: origin.x + segment.rect.minX, y: origin.y + top, width: size.width, height: size.height)
+            let frame = CGRect(
+                x: origin.x + segment.rect.minX,
+                y: origin.y + top,
+                width: size.width,
+                height: size.height,
+            )
             if entry.view.superview !== host { host.addSubview(entry.view) }
             if entry.view.frame != frame { entry.view.frame = frame }
             entry.view.isHidden = false
@@ -246,12 +258,12 @@ final class ComponentOverlayController {
     }
 
     #if !os(macOS)
-    /// Whether a touch at `point` belongs to a component rather than to the text.
-    func containsOverlay(at point: CGPoint, in view: MarkdownUITextView) -> Bool {
-        entries.values.contains { entry in
-            !entry.view.isHidden && entry.view.superview === view && entry.view.frame.contains(point)
+        /// Whether a touch at `point` belongs to a component rather than to the text.
+        func containsOverlay(at point: CGPoint, in view: MarkdownUITextView) -> Bool {
+            entries.values.contains { entry in
+                !entry.view.isHidden && entry.view.superview === view && entry.view.frame.contains(point)
+            }
         }
-    }
     #endif
 }
 
@@ -259,9 +271,9 @@ extension PlatformView {
     /// Whether what the user types goes to this view, or to one in it.
     var holdsKeyboard: Bool {
         #if os(macOS)
-        (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
+            (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
         #else
-        isFirstResponder || subviews.contains(where: \.holdsKeyboard)
+            isFirstResponder || subviews.contains(where: \.holdsKeyboard)
         #endif
     }
 }

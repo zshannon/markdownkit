@@ -7,17 +7,16 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Table grid")
 struct TableGridTests {
-
     private let doc = "Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro"
     private var tableStart: Int { (doc as NSString).range(of: "| a").location }
 
@@ -30,8 +29,8 @@ struct TableGridTests {
     @Test func layoutHitTestsEveryCellCenter() {
         let l = layout([["Name", "Kind"], ["Parser", "core"], ["UI", "new"]])
         #expect(l.rowCount == 3 && l.columnCount == 2)
-        for row in 0..<3 {
-            for column in 0..<2 {
+        for row in 0 ..< 3 {
+            for column in 0 ..< 2 {
                 let rect = l.cellRect(row: row, column: column)
                 let hit = l.cell(at: CGPoint(x: rect.midX, y: rect.midY))
                 #expect(hit?.row == row && hit?.column == column)
@@ -48,37 +47,37 @@ struct TableGridTests {
         #expect(first > second)
     }
 
-    @Test func caretPolicyRevealsTableUnderCaret() {
+    @Test func caretPolicyRevealsTableUnderCaret() throws {
         let tokens = MarkdownTokenizer.parseTokensViaAST(in: doc)
-        let tableIndex = tokens.firstIndex { $0.kind == .table }!
+        let tableIndex = try #require(tokens.firstIndex { $0.kind == .table })
         let active = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: NSRange(location: tableStart + 2, length: 0), tokens: tokens, in: doc as NSString
+            selectionRange: NSRange(location: tableStart + 2, length: 0), tokens: tokens, in: doc as NSString,
         )
         #expect(active.contains(tableIndex))
     }
 
-    @Test func gridPolicyRevealsOnlyTheChosenTable() {
+    @Test func gridPolicyRevealsOnlyTheChosenTable() throws {
         let tokens = MarkdownTokenizer.parseTokensViaAST(in: doc)
-        let tableIndex = tokens.firstIndex { $0.kind == .table }!
+        let tableIndex = try #require(tokens.firstIndex { $0.kind == .table })
         let caretInTable = NSRange(location: tableStart + 2, length: 0)
         let hidden = MarkdownDetection.computeActiveTokenIndices(
-            selectionRange: caretInTable, tokens: tokens, in: doc as NSString, tableReveal: .only(nil)
+            selectionRange: caretInTable, tokens: tokens, in: doc as NSString, tableReveal: .only(nil),
         )
         #expect(!hidden.contains(tableIndex))
         let revealed = MarkdownDetection.computeActiveTokenIndices(
             selectionRange: NSRange(location: 0, length: 0), tokens: tokens, in: doc as NSString,
-            tableReveal: .only(tableStart)
+            tableReveal: .only(tableStart),
         )
         #expect(revealed.contains(tableIndex))
     }
 
     @Test func stylerAttachesRenderInfoForInactiveTables() throws {
         #if os(macOS)
-        _ = NSApplication.shared
+            _ = NSApplication.shared
         #endif
         let ranges = MarkdownStyler.styleAttributes(
             text: doc, fontName: "Helvetica", fontSize: 14,
-            caretLocation: 0, activeTokenIndices: []
+            caretLocation: 0, activeTokenIndices: [],
         )
         let info = try #require(ranges.lazy.compactMap { $0.1[.tableRenderInfo] as? TableRenderInfo }.first)
         #expect(info.table.header == ["a", "b"])
@@ -97,7 +96,7 @@ struct TableGridTests {
         #expect(left.minX == cell.minX && left.width == cell.width + 20)
         let right = l.editorFrame(row: 1, column: 1, textWidth: cell.width + 20, alignment: .right)
         #expect(right.maxX == cell.maxX && right.width == cell.width + 20)
-        let huge = l.editorFrame(row: 1, column: 1, textWidth: 10_000, alignment: .center)
+        let huge = l.editorFrame(row: 1, column: 1, textWidth: 10000, alignment: .center)
         #expect(huge.minX >= 0 && huge.maxX <= l.size.width)
     }
 }

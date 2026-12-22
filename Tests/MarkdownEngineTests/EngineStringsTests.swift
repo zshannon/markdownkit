@@ -7,8 +7,8 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Engine strings")
 struct EngineStringsTests {

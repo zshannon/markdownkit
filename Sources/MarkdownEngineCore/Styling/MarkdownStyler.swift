@@ -15,9 +15,9 @@
 // Components (MarkdownStyler+Components.swift) collapse the same way, and leave the
 // space to a live view instead of an image.
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -38,7 +38,7 @@ extension MarkdownStyler {
         var components: [Int: StyledComponent] = [:]
         let configuration: MarkdownEditorConfiguration
         /// Bounding range of the restyle's scoped paragraphs; nil = whole document.
-        var scopeBounds: NSRange? = nil
+        var scopeBounds: NSRange?
 
         var services: MarkdownEditorServices { configuration.services }
 
@@ -59,7 +59,6 @@ typealias StyledRange = (range: NSRange, attributes: [NSAttributedString.Key: An
 // MARK: - Public API
 
 enum MarkdownStyler {
-
     /// Collapses styler output into non-overlapping runs, ascending, so a caller can
     /// write each character range to the text storage exactly once.
     ///
@@ -77,7 +76,7 @@ enum MarkdownStyler {
     static func flattenedRuns(
         _ ranges: [StyledRange],
         base: [NSAttributedString.Key: Any],
-        documentLength: Int
+        documentLength: Int,
     ) -> [StyledRange] {
         // (position, isStart, emission index). Ends sort before starts at the same
         // position so a range ending where the next begins doesn't briefly overlap it.
@@ -116,7 +115,8 @@ enum MarkdownStyler {
                 // pass emits a separate range per character — so coalesce before the
                 // write instead of paying a storage mutation per character.
                 if let last = runs.last, NSMaxRange(last.range) == run.location,
-                   (last.attributes as NSDictionary).isEqual(to: attrs) {
+                   (last.attributes as NSDictionary).isEqual(to: attrs)
+                {
                     runs[runs.count - 1].range.length += run.length
                 } else {
                     runs.append((run, attrs))
@@ -147,13 +147,13 @@ enum MarkdownStyler {
         precomputedTokens: [MarkdownToken]? = nil,
         scopedRanges: [NSRange]? = nil,
         components: [Int: StyledComponent] = [:],
-        configuration: MarkdownEditorConfiguration = .default
+        configuration: MarkdownEditorConfiguration = .default,
     ) -> [StyledRange] {
         let tokens = precomputedTokens ?? MarkdownTokenizer.parseTokensViaAST(in: text)
         if configuration.renderingMode == .source {
             return MarkdownSourceStyler.styleAttributes(
                 text: text, fontSize: fontSize, tokens: tokens,
-                scopedRanges: scopedRanges, configuration: configuration
+                scopedRanges: scopedRanges, configuration: configuration,
             )
         }
         let nsText = text as NSString
@@ -161,7 +161,7 @@ enum MarkdownStyler {
         let baseFont = PlatformFont.md(named: fontName, size: fontSize)
         let baseDefaultLineHeight = ceil(
             layoutBridge?.defaultLineHeight(for: baseFont)
-            ?? (baseFont.ascender - baseFont.descender + baseFont.leading)
+                ?? (baseFont.ascender - baseFont.descender + baseFont.leading),
         )
         let codeBackgroundColor = configuration.services.syntaxHighlighter.backgroundColor()
         let hiddenMarkerSize = configuration.markers.hiddenMarkerFontSize
@@ -177,7 +177,7 @@ enum MarkdownStyler {
             latexMarkerFont: PlatformFont.md(named: fontName, size: hiddenMarkerSize),
             components: components,
             configuration: configuration,
-            scopeBounds: scopeBounds(of: scopedRanges, documentLength: nsText.length)
+            scopeBounds: scopeBounds(of: scopedRanges, documentLength: nsText.length),
         )
 
         var result: [StyledRange] = []
@@ -185,7 +185,7 @@ enum MarkdownStyler {
         result += MarkdownASTStyler.styleAttributes(
             text: text, fontName: fontName, fontSize: fontSize,
             caretLocation: caretLocation,
-            scopedRanges: scopedRanges, configuration: configuration
+            scopedRanges: scopedRanges, configuration: configuration,
         )
         // PlatformImage rendering reuses the existing, proven machinery.
         result += styleBlockLatex(ctx)
@@ -203,7 +203,6 @@ enum MarkdownStyler {
 // MARK: - Shared helpers used by multiple styling extensions
 
 extension MarkdownStyler {
-
     /// Bounding range of the valid scoped ranges; nil (= no culling) when the
     /// restyle is unscoped or no scope survives validation.
     static func scopeBounds(of scopedRanges: [NSRange]?, documentLength: Int) -> NSRange? {
@@ -221,22 +220,23 @@ extension MarkdownStyler {
     static func appendSecondaryMarkers(
         for token: MarkdownToken,
         to attrs: inout [StyledRange],
-        theme: MarkdownEditorTheme
+        theme: MarkdownEditorTheme,
     ) {
-        token.markerRanges.forEach {
-            attrs.append(($0, [.foregroundColor: theme.mutedText]))
+        for markerRange in token.markerRanges {
+            attrs.append((markerRange, [.foregroundColor: theme.mutedText]))
         }
     }
 
     enum RenderedStandaloneBlockMode {
         case collapsedSource(markerTexts: [String])
         case visibleSource(imageGap: CGFloat)
-        /// Overlay mode (table grid / wide tables): anchor reserves container width, tagged by sourceID; wide tables also reserve a scroller strip.
+        /// Overlay mode (table grid / wide tables): anchor reserves container width, tagged by sourceID; wide tables
+        /// also reserve a scroller strip.
         case collapsedSourceScrollable(
             markerTexts: [String],
             displayWidth: CGFloat,
             sourceID: Int,
-            reservesScroller: Bool
+            reservesScroller: Bool,
         )
     }
 
@@ -251,7 +251,7 @@ extension MarkdownStyler {
         leadingIndent: CGFloat = 0,
         mode: RenderedStandaloneBlockMode,
         ctx: StylingContext,
-        attrs: inout [StyledRange]
+        attrs: inout [StyledRange],
     ) -> Bool {
         guard let paraRange = token.standaloneParagraphRange(in: ctx.nsText) else { return false }
 
@@ -265,7 +265,7 @@ extension MarkdownStyler {
         para.headIndent = leadingIndent
 
         switch mode {
-        case .collapsedSource(let markerTexts):
+        case let .collapsedSource(markerTexts):
             emitCollapsedAttrs(
                 token: token,
                 rawContent: rawContent,
@@ -279,10 +279,10 @@ extension MarkdownStyler {
                 extraAnchorAttrs: [:],
                 markerTexts: markerTexts,
                 ctx: ctx,
-                attrs: &attrs
+                attrs: &attrs,
             )
 
-        case .collapsedSourceScrollable(let markerTexts, let displayWidth, let sourceID, let reservesScroller):
+        case let .collapsedSourceScrollable(markerTexts, displayWidth, sourceID, reservesScroller):
             let scrollerStrip = reservesScroller ? MarkdownTextLayoutFragment.scrollableBlockScrollerStrip : 0
             let totalHeight = imageBounds.height + scrollerStrip
             emitCollapsedAttrs(
@@ -299,14 +299,14 @@ extension MarkdownStyler {
                     .scrollableBlockNaturalWidth: imageBounds.width,
                     .scrollableBlockSourceID: sourceID,
                     .scrollableBlockTotalHeight: totalHeight,
-                    .scrollableBlockFullRange: NSValue(range: paraRange)
+                    .scrollableBlockFullRange: NSValue(range: paraRange),
                 ],
                 markerTexts: markerTexts,
                 ctx: ctx,
-                attrs: &attrs
+                attrs: &attrs,
             )
 
-        case .visibleSource(let imageGap):
+        case let .visibleSource(imageGap):
             para.minimumLineHeight = max(para.minimumLineHeight, baseLineHeight)
             para.maximumLineHeight = max(para.maximumLineHeight, baseLineHeight)
             para.paragraphSpacing = max(para.paragraphSpacing, imageBounds.height + imageGap + paragraphSpacing)
@@ -316,7 +316,7 @@ extension MarkdownStyler {
                 .latexImage: image,
                 .latexBounds: NSValue(mdRect: imageBounds),
                 .latexIsBlock: true,
-                .latexBlockOffsetY: baseLineHeight + imageGap
+                .latexBlockOffsetY: baseLineHeight + imageGap,
             ]))
             appendSecondaryMarkers(for: token, to: &attrs, theme: ctx.configuration.theme)
         }
@@ -332,7 +332,7 @@ extension MarkdownStyler {
         lineHeight: CGFloat,
         para: NSMutableParagraphStyle,
         paragraphSpacing: CGFloat,
-        paraRange: NSRange
+        paraRange: NSRange,
     ) {
         para.minimumLineHeight = max(para.minimumLineHeight, lineHeight)
         para.maximumLineHeight = max(para.maximumLineHeight, para.minimumLineHeight)
@@ -358,13 +358,13 @@ extension MarkdownStyler {
         at location: Int,
         attributes: [NSAttributedString.Key: Any],
         ctx: StylingContext,
-        font: PlatformFont? = nil
+        font: PlatformFont? = nil,
     ) -> StyledRange {
         let range = NSRange(location: location, length: 1)
         let font = font ?? ctx.latexMarkerFont
         let width = HeadingHelpers.textWidth(ctx.nsText.substring(with: range), font: font)
         let base: [NSAttributedString.Key: Any] = [
-            .font: font, .foregroundColor: PlatformColor.clear, .kern: advanceWidth - width
+            .font: font, .foregroundColor: PlatformColor.clear, .kern: advanceWidth - width,
         ]
         return (range, base.merging(attributes) { $1 })
     }
@@ -383,7 +383,7 @@ extension MarkdownStyler {
         extraAnchorAttrs: [NSAttributedString.Key: Any],
         markerTexts: [String],
         ctx: StylingContext,
-        attrs: inout [StyledRange]
+        attrs: inout [StyledRange],
     ) {
         let leadingWhitespaceUnits = rawContent.utf16.prefix { codeUnit in
             guard let scalar = UnicodeScalar(UInt32(codeUnit)) else { return false }
@@ -400,7 +400,7 @@ extension MarkdownStyler {
             lineHeight: max(neededLineHeight, baseLineHeight),
             para: para,
             paragraphSpacing: paragraphSpacing,
-            paraRange: paraRange
+            paraRange: paraRange,
         )
 
         if leadingWhitespaceUnits > 0 {
@@ -409,20 +409,20 @@ extension MarkdownStyler {
             attrs.append((leadingRange, [
                 .foregroundColor: PlatformColor.clear,
                 .font: ctx.latexMarkerFont,
-                .kern: -HeadingHelpers.textWidth(leadingText, font: ctx.latexMarkerFont)
+                .kern: -HeadingHelpers.textWidth(leadingText, font: ctx.latexMarkerFont),
             ]))
         }
 
         let imageAttrs: [NSAttributedString.Key: Any] = [
             .latexImage: image,
             .latexBounds: NSValue(mdRect: imageBounds),
-            .latexIsBlock: true
+            .latexIsBlock: true,
         ]
         attrs.append(collapsedAnchor(
             advanceWidth: advanceWidth,
             at: anchorLocation,
             attributes: imageAttrs.merging(extraAnchorAttrs) { $1 },
-            ctx: ctx
+            ctx: ctx,
         ))
 
         let trailingStart = anchorLocation + 1
@@ -433,7 +433,7 @@ extension MarkdownStyler {
             attrs.append((trailingRange, [
                 .foregroundColor: PlatformColor.clear,
                 .font: ctx.latexMarkerFont,
-                .kern: -HeadingHelpers.textWidth(trailingText, font: ctx.latexMarkerFont)
+                .kern: -HeadingHelpers.textWidth(trailingText, font: ctx.latexMarkerFont),
             ]))
         }
 
@@ -444,7 +444,7 @@ extension MarkdownStyler {
             attrs.append((markerRange, [
                 .foregroundColor: PlatformColor.clear,
                 .font: ctx.latexMarkerFont,
-                .kern: -HeadingHelpers.textWidth(markerText, font: ctx.latexMarkerFont)
+                .kern: -HeadingHelpers.textWidth(markerText, font: ctx.latexMarkerFont),
             ]))
         }
 
@@ -455,7 +455,7 @@ extension MarkdownStyler {
             attrs.append((preTokenRange, [
                 .foregroundColor: PlatformColor.clear,
                 .font: ctx.latexMarkerFont,
-                .kern: -HeadingHelpers.textWidth(preTokenText, font: ctx.latexMarkerFont)
+                .kern: -HeadingHelpers.textWidth(preTokenText, font: ctx.latexMarkerFont),
             ]))
         }
     }
@@ -464,7 +464,6 @@ extension MarkdownStyler {
 // MARK: - Whole-document & inline-only styling kept inline (small helpers)
 
 extension MarkdownStyler {
-
     /// Line range if `location` is on a thematic-break line (3+ `-`/`*`/`_`), else nil; drives HR restyle.
     static func hrLineRange(at location: Int, in text: String) -> NSRange? {
         let nsText = text as NSString
@@ -474,7 +473,7 @@ extension MarkdownStyler {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard line.range(
             of: #"^[ \t]*(-{3,}|\*{3,}|_{3,})[ \t]*$"#,
-            options: .regularExpression
+            options: .regularExpression,
         ) != nil else {
             return nil
         }

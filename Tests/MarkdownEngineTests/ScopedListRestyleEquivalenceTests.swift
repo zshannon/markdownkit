@@ -20,17 +20,16 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @MainActor
 @Suite("Scoped list restyle equivalence")
 struct ScopedListRestyleEquivalenceTests {
-
     private let fontSize: CGFloat = 14
     private var fontName: String { PlatformFont.systemFont(ofSize: 14).fontName }
 
@@ -66,11 +65,11 @@ struct ScopedListRestyleEquivalenceTests {
         TextStylingService.applyStyledRanges(
             MarkdownASTStyler.styleAttributes(
                 text: text, fontName: fontName, fontSize: fontSize,
-                caretLocation: caret, scopedRanges: scoped
+                caretLocation: caret, scopedRanges: scoped,
             ),
             paragraphs: paragraphs,
             baseAttributes: [.font: PlatformFont.md(named: fontName, size: fontSize)],
-            to: storage
+            to: storage,
         )
         return storage
     }
@@ -114,8 +113,11 @@ struct ScopedListRestyleEquivalenceTests {
                     let full = applied(entry.text, paragraphs: scope, caret: -1, scoped: nil)
                     let scoped = applied(entry.text, paragraphs: scope, caret: -1, scoped: scope)
                     for region in scope {
-                        #expect(full.attributedSubstring(from: region).isEqual(to: scoped.attributedSubstring(from: region)),
-                                "\(entry.name) scope \(scope) region \(region)")
+                        #expect(
+                            full.attributedSubstring(from: region)
+                                .isEqual(to: scoped.attributedSubstring(from: region)),
+                            "\(entry.name) scope \(scope) region \(region)",
+                        )
                     }
                 }
             }

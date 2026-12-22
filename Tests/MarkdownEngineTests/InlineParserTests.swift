@@ -7,12 +7,11 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("Phase 2 — inline parser")
 struct InlineParserTests {
-
     private func r(_ location: Int, _ length: Int) -> NSRange {
         NSRange(location: location, length: length)
     }
@@ -159,7 +158,12 @@ struct InlineParserTests {
         #expect(InlineParser.parse("[*x*](u)") == [
             .link(range: r(0, 8), textRange: r(1, 3), url: r(6, 1),
                   markers: [r(0, 1), r(4, 1), r(5, 1), r(7, 1)],
-                  children: [.emphasis(.italic, range: r(1, 3), markers: [r(1, 1), r(3, 1)], children: [.text(r(2, 1))])]),
+                  children: [.emphasis(
+                      .italic,
+                      range: r(1, 3),
+                      markers: [r(1, 1), r(3, 1)],
+                      children: [.text(r(2, 1))],
+                  )]),
         ])
     }
 
@@ -225,14 +229,14 @@ struct InlineParserTests {
             .mark(range: r(0, 5), markers: [r(0, 2), r(3, 2)], children: [.text(r(2, 1))]),
         ])
         #expect(InlineParser.parse("a ==*x*== b").contains {
-            if case .mark = $0 { return true } else { return false }
+            if case .mark = $0 { true } else { false }
         })
     }
 
     @Test("== that isn't a highlight stays text")
     func notMark() {
         for source in ["a == b == c", "====", "===x===", "==x", "== x==", "==x ==", "a==\nb=="] {
-            #expect(!InlineParser.parse(source).contains { if case .mark = $0 { return true } else { return false } }, "\(source)")
+            #expect(!InlineParser.parse(source).contains { if case .mark = $0 { true } else { false } }, "\(source)")
         }
     }
 

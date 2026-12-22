@@ -13,16 +13,16 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import SwiftUI
 
 #if os(macOS)
-typealias MarkerEditingTextView = NativeTextView
+    typealias MarkerEditingTextView = NativeTextView
 #else
-typealias MarkerEditingTextView = MarkdownUITextView
+    typealias MarkerEditingTextView = MarkdownUITextView
 #endif
 
 /// What a button in the bar (or a menu item) does.
@@ -35,7 +35,7 @@ enum MarkerAction: Equatable {
         switch self {
         case .size: "Change Size"
         case .align: "Change Alignment"
-        case .preview(let on): on ? "Show as Preview Card" : "Show as Link"
+        case let .preview(on): on ? "Show as Preview Card" : "Show as Link"
         }
     }
 
@@ -48,20 +48,20 @@ enum MarkerAction: Equatable {
 
     var change: (inout MarkdownAttributes) -> Void {
         switch self {
-        case .size(let size): MarkdownAttributeEditing.setSize(size)
-        case .align(let alignment): MarkdownAttributeEditing.setAlignment(alignment)
-        case .preview(let on): MarkdownAttributeEditing.setPreview(on)
+        case let .size(size): MarkdownAttributeEditing.setSize(size)
+        case let .align(alignment): MarkdownAttributeEditing.setAlignment(alignment)
+        case let .preview(on): MarkdownAttributeEditing.setPreview(on)
         }
     }
 }
 
 extension MarkerEditingTextView {
-
     /// Applies `action` to the image or link at `location` as one undoable
     /// edit. The caret stays where it was, clamped to the edited construct.
     @discardableResult
     func applyMarkerAction(_ action: MarkerAction, at location: Int,
-                           kinds: Set<MarkdownAttributeTarget.Kind>? = nil) -> Bool {
+                           kinds: Set<MarkdownAttributeTarget.Kind>? = nil) -> Bool
+    {
         let text = string
         guard isEditable,
               let target = MarkdownAttributeEditing.target(at: location, in: text, kinds: kinds ?? action.kinds),
@@ -69,13 +69,14 @@ extension MarkerEditingTextView {
         let selection = mdSelectedRange
         insertMarkdown(edit.replacement, replacing: edit.range, actionName: action.actionName)
         let length = (string as NSString).length
-        let caret: Int
-        if NSLocationInRange(selection.location, target.fullRange) || selection.location == NSMaxRange(target.fullRange) {
-            caret = min(max(selection.location, edit.resultRange.location), NSMaxRange(edit.resultRange))
+        let caret: Int = if NSLocationInRange(selection.location, target.fullRange) || selection
+            .location == NSMaxRange(target.fullRange)
+        {
+            min(max(selection.location, edit.resultRange.location), NSMaxRange(edit.resultRange))
         } else if selection.location > NSMaxRange(target.fullRange) {
-            caret = selection.location + (edit.replacement as NSString).length - edit.range.length
+            selection.location + (edit.replacement as NSString).length - edit.range.length
         } else {
-            caret = selection.location
+            selection.location
         }
         setSelectedRange(NSRange(location: min(max(caret, 0), length), length: 0))
         markerBar.refresh(after: true)
@@ -110,9 +111,9 @@ extension MarkerEditingTextView {
         }
         guard !rect.isNull else { return nil }
         #if os(macOS)
-        let origin = textContainerOrigin
+            let origin = textContainerOrigin
         #else
-        let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+            let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
         #endif
         return (rect.offsetBy(dx: origin.x, dy: origin.y), isBlock)
     }
@@ -129,22 +130,22 @@ final class MarkerBarPresenter {
     private var typedSinceUpdate = false
     private var pendingUpdate = false
     #if os(macOS)
-    private var hoverHide: DispatchWorkItem?
+        private var hoverHide: DispatchWorkItem?
     #endif
 
     #if os(macOS)
-    private typealias PlatformHost = NSHostingView<MarkerBarView>
+        private typealias PlatformHost = NSHostingView<MarkerBarView>
     #else
-    private typealias PlatformHost = UIHostingController<MarkerBarView>
+        private typealias PlatformHost = UIHostingController<MarkerBarView>
     #endif
 
     var isVisible: Bool { target != nil }
 
     #if os(iOS) || os(visionOS)
-    func bringToFront() {
-        guard isVisible, let host else { return }
-        textView?.bringSubviewToFront(host.view)
-    }
+        func bringToFront() {
+            guard isVisible, let host else { return }
+            textView?.bringSubviewToFront(host.view)
+        }
     #endif
 
     /// Typing hides the bar until the caret moves on its own.
@@ -163,13 +164,13 @@ final class MarkerBarPresenter {
         pendingUpdate = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.pendingUpdate = false
-            if self.typedSinceUpdate {
-                self.typedSinceUpdate = false
-                if !self.isHover { self.hide() }
+            pendingUpdate = false
+            if typedSinceUpdate {
+                typedSinceUpdate = false
+                if !isHover { hide() }
                 return
             }
-            self.updateFromCaret()
+            updateFromCaret()
         }
     }
 
@@ -182,46 +183,46 @@ final class MarkerBarPresenter {
     }
 
     #if os(macOS)
-    /// The pointer rests on a plain link (or left it).
-    func hover(over target: MarkdownAttributeTarget?) {
-        hoverHide?.cancel()
-        hoverHide = nil
-        if let target {
-            guard self.target == nil || isHover else { return }   // the caret's bar wins
-            show(target, hover: true)
-        } else if isHover {
-            // A grace period to reach the bar.
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.isHover, !self.isPointerOverBar else { return }
-                self.hide()
+        /// The pointer rests on a plain link (or left it).
+        func hover(over target: MarkdownAttributeTarget?) {
+            hoverHide?.cancel()
+            hoverHide = nil
+            if let target {
+                guard self.target == nil || isHover else { return } // the caret's bar wins
+                show(target, hover: true)
+            } else if isHover {
+                // A grace period to reach the bar.
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, isHover, !self.isPointerOverBar else { return }
+                    hide()
+                }
+                hoverHide = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
             }
-            hoverHide = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
         }
-    }
 
-    var isPointerOverBar: Bool {
-        guard let host, let window = host.window else { return false }
-        let point = host.convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        return host.bounds.insetBy(dx: -4, dy: -4).contains(point)
-    }
+        var isPointerOverBar: Bool {
+            guard let host, let window = host.window else { return false }
+            let point = host.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            return host.bounds.insetBy(dx: -4, dy: -4).contains(point)
+        }
     #endif
 
     func hide() {
         target = nil
         isHover = false
         #if os(macOS)
-        host?.isHidden = true
+            host?.isHidden = true
         #else
-        host?.view.isHidden = true
+            host?.view.isHidden = true
         #endif
     }
 
     private func isFocused(_ textView: MarkerEditingTextView) -> Bool {
         #if os(macOS)
-        textView.window?.firstResponder === textView
+            textView.window?.firstResponder === textView
         #else
-        textView.isFirstResponder
+            textView.isFirstResponder
         #endif
     }
 
@@ -234,43 +235,47 @@ final class MarkerBarPresenter {
         isHover = hover
         let location = target.range.location
         let kind = target.kind
-        let view = MarkerBarView(content: content, tint: Color(textView.configuration.theme.link)) { [weak textView] action in
+        let view = MarkerBarView(content: content,
+                                 tint: Color(textView.configuration.theme.link))
+        { [weak textView] action in
             guard let textView else { return }
             textView.applyMarkerAction(action, at: location, kinds: [kind])
         }
 
         #if os(macOS)
-        let host = self.host ?? {
-            let h = NSHostingView(rootView: view)
-            textView.addSubview(h)
-            self.host = h
-            return h
-        }()
-        host.rootView = view
-        host.isHidden = false
-        let size = host.fittingSize
-        host.frame = CGRect(origin: position(for: size, anchor: anchor, in: textView), size: size)
+            let host = host ?? {
+                let h = NSHostingView(rootView: view)
+                textView.addSubview(h)
+                self.host = h
+                return h
+            }()
+            host.rootView = view
+            host.isHidden = false
+            let size = host.fittingSize
+            host.frame = CGRect(origin: position(for: size, anchor: anchor, in: textView), size: size)
         #else
-        let host = self.host ?? {
-            let h = UIHostingController(rootView: view)
-            h.view.backgroundColor = .clear
-            h.sizingOptions = [.intrinsicContentSize]
-            textView.addSubview(h.view)
-            self.host = h
-            return h
-        }()
-        host.rootView = view
-        host.view.isHidden = false
-        let size = host.view.intrinsicContentSize
-        host.view.frame = CGRect(origin: position(for: size, anchor: anchor, in: textView), size: size)
-        textView.bringSubviewToFront(host.view)
+            let host = self.host ?? {
+                let h = UIHostingController(rootView: view)
+                h.view.backgroundColor = .clear
+                h.sizingOptions = [.intrinsicContentSize]
+                textView.addSubview(h.view)
+                self.host = h
+                return h
+            }()
+            host.rootView = view
+            host.view.isHidden = false
+            let size = host.view.intrinsicContentSize
+            host.view.frame = CGRect(origin: position(for: size, anchor: anchor, in: textView), size: size)
+            textView.bringSubviewToFront(host.view)
         #endif
     }
 
     /// A block image / card: beside its (revealed) source line, which keeps
     /// the picture and the text around it clear. An inline link, or a line
     /// too long for that: above it, or below when there's no room above.
-    private func position(for size: CGSize, anchor: (rect: CGRect, isBlock: Bool), in textView: MarkerEditingTextView) -> CGPoint {
+    private func position(for size: CGSize, anchor: (rect: CGRect, isBlock: Bool),
+                          in textView: MarkerEditingTextView) -> CGPoint
+    {
         let visible = textView.visibleRect
         let gap: CGFloat = 6
         let maxX = textView.bounds.width - size.width - 8
@@ -310,15 +315,15 @@ struct MarkerBarView: View {
 
     // Touch sizes on iPhone / iPad (44 pt targets per the HIG); compact on the Mac.
     #if os(iOS)
-    private static let control: CGFloat = 40
-    private static let symbolSize: CGFloat = 17
-    private static let letterFont: Font = .body.weight(.semibold)
-    private static let padding: CGFloat = 4
+        private static let control: CGFloat = 40
+        private static let symbolSize: CGFloat = 17
+        private static let letterFont: Font = .body.weight(.semibold)
+        private static let padding: CGFloat = 4
     #else
-    private static let control: CGFloat = 24
-    private static let symbolSize: CGFloat = 11
-    private static let letterFont: Font = .caption.weight(.semibold)
-    private static let padding: CGFloat = 3
+        private static let control: CGFloat = 24
+        private static let symbolSize: CGFloat = 11
+        private static let letterFont: Font = .caption.weight(.semibold)
+        private static let padding: CGFloat = 3
     #endif
 
     var body: some View {
@@ -358,7 +363,9 @@ struct MarkerBarView: View {
         ForEach(sizes, id: \.self) { size in
             let selected = content.size == size || (content.size == nil && original == false && size == .medium)
             if size == .full {
-                button("Full Width", symbol: "arrow.left.and.right", selected: selected) { apply(.size(selected ? nil : size)) }
+                button("Full Width", symbol: "arrow.left.and.right", selected: selected) {
+                    apply(.size(selected ? nil : size))
+                }
             } else {
                 Button { apply(.size(size == content.size && original ? nil : size)) } label: {
                     Text(Self.letter(size))

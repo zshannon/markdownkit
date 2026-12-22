@@ -1,7 +1,7 @@
-import SwiftUI
 import MarkdownEngine
 import MarkdownEngineCodeBlocks
 import MarkdownEngineLatex
+import SwiftUI
 
 @main
 struct DemoApp: App {

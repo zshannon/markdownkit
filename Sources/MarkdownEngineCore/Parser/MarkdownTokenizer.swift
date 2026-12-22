@@ -13,8 +13,8 @@
 import Foundation
 
 // MARK: - Tokenizer
-enum MarkdownTokenizer {
 
+enum MarkdownTokenizer {
     // MARK: - Code Block Helpers
 
     static func extractLanguage(from token: MarkdownToken, in text: String) -> String? {

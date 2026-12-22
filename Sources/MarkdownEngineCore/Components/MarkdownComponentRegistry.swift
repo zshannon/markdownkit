@@ -14,7 +14,7 @@ public struct MarkdownComponentRegistration {
     let isContainer: Bool
     var key: MarkdownComponentRegistry.Key { MarkdownComponentRegistry.Key(isContainer: isContainer, name: name) }
     let makeHost: @MainActor (
-        _ directive: MarkdownDirective, _ isEditable: Bool, _ actions: MarkdownComponentActions
+        _ directive: MarkdownDirective, _ isEditable: Bool, _ actions: MarkdownComponentActions,
     ) throws -> any HostedComponentBox
     let name: String
     /// Hands the closure to a host made by an earlier registration. False if that one had
@@ -22,7 +22,7 @@ public struct MarkdownComponentRegistration {
     let refresh: @MainActor (any HostedComponentBox) -> Bool
 
     init<Props: MarkdownComponent, Content: View>(
-        isContainer: Bool, render: @escaping TypedComponentHost<Props, Content>.Render
+        isContainer: Bool, render: @escaping TypedComponentHost<Props, Content>.Render,
     ) {
         self.isContainer = isContainer
         makeHost = { directive, isEditable, actions in

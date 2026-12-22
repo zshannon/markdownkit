@@ -15,7 +15,6 @@
 import Foundation
 
 enum BlockLevelTokenizer {
-
     private static let backtick: unichar = 0x60
     private static let dollar: unichar = 0x24
     private static let hash: unichar = 0x23
@@ -44,17 +43,17 @@ enum BlockLevelTokenizer {
     /// Block-level tokens for one block substring, dispatched by its kind.
     static func tokens(for kind: BlockKind, in sub: NSString) -> [MarkdownToken] {
         switch kind {
-        case .fencedCode:  return codeBlock(in: sub)
-        case .heading:     return heading(in: sub)
-        case .blockquote:  return blockquote(in: sub)
-        case .table:       return table(in: sub)
-        case .blockLatex:  return blockLatex(in: sub)
-        case .frontmatter: return frontmatter(in: sub)
-        case .containerDirective: return containerDirective(in: sub)
-        case .leafDirective: return leafDirective(in: sub)
+        case .fencedCode: codeBlock(in: sub)
+        case .heading: heading(in: sub)
+        case .blockquote: blockquote(in: sub)
+        case .table: table(in: sub)
+        case .blockLatex: blockLatex(in: sub)
+        case .frontmatter: frontmatter(in: sub)
+        case .containerDirective: containerDirective(in: sub)
+        case .leafDirective: leafDirective(in: sub)
         case .paragraph, .list, .thematicBreak, .blank:
             // Safety-net table scan; tables/block LaTeX are their own blocks now, inline `$$…$$` stays plain.
-            return table(in: sub)
+            table(in: sub)
         }
     }
 
@@ -101,7 +100,8 @@ enum BlockLevelTokenizer {
                     kind: .blockquote,
                     range: NSRange(location: lineStart, length: contentEnd - lineStart),
                     contentRange: NSRange(location: markerEnd, length: contentEnd - markerEnd),
-                    markerRanges: [NSRange(location: markerStart, length: markerEnd - markerStart)]))
+                    markerRanges: [NSRange(location: markerStart, length: markerEnd - markerStart)],
+                ))
             }
             if nextStart <= lineStart { break }
             lineStart = nextStart
@@ -121,7 +121,8 @@ enum BlockLevelTokenizer {
             if lineStart + 3 <= len,
                s.character(at: lineStart) == backtick,
                s.character(at: lineStart + 1) == backtick,
-               s.character(at: lineStart + 2) == backtick {
+               s.character(at: lineStart + 2) == backtick
+            {
                 closingStart = lineStart
                 break
             }
@@ -129,13 +130,14 @@ enum BlockLevelTokenizer {
             if next <= lineStart { break }
             lineStart = next
         }
-        guard closingStart >= 0 else { return [] }   // no closing fence → legacy didn't match
+        guard closingStart >= 0 else { return [] } // no closing fence → legacy didn't match
         return [MarkdownToken(
             kind: .codeBlock,
             range: NSRange(location: 0, length: closingStart + 3),
             contentRange: NSRange(location: afterOpenLine, length: closingStart - afterOpenLine),
             markerRanges: [NSRange(location: 0, length: afterOpenLine),
-                           NSRange(location: closingStart, length: 3)])]
+                           NSRange(location: closingStart, length: 3)],
+        )]
     }
 
     // MARK: - Table  (legacy header `|…|` + separator `|-…-|` + data rows)
@@ -155,7 +157,10 @@ enum BlockLevelTokenizer {
                         let (cEnd, cNext) = line(in: s, from: cursor)
                         guard isTableRow(s, cursor, cEnd) else {
                             // `{cols="…"}` directly below belongs to the table.
-                            if MarkdownTable.attributeLine(s.substring(with: NSRange(location: cursor, length: cEnd - cursor))) != nil {
+                            if MarkdownTable.attributeLine(s.substring(with: NSRange(
+                                location: cursor,
+                                length: cEnd - cursor,
+                            ))) != nil {
                                 rowEnd = cEnd
                                 cursor = cNext > cursor ? cNext : cEnd
                             }
@@ -169,7 +174,8 @@ enum BlockLevelTokenizer {
                         kind: .table,
                         range: NSRange(location: lineStart, length: rowEnd - lineStart),
                         contentRange: NSRange(location: lineStart, length: rowEnd - lineStart),
-                        markerRanges: []))
+                        markerRanges: [],
+                    ))
                     lineStart = cursor
                     continue
                 }
@@ -217,7 +223,8 @@ enum BlockLevelTokenizer {
         var lastStart = s.length
         if lastStart > 0, s.character(at: lastStart - 1) == lf { lastStart -= 1 }
         if lastStart > 0, s.character(at: lastStart - 1) == cr { lastStart -= 1 }
-        while lastStart > 0, s.character(at: lastStart - 1) != lf, s.character(at: lastStart - 1) != cr { lastStart -= 1 }
+        while lastStart > 0, s.character(at: lastStart - 1) != lf,
+              s.character(at: lastStart - 1) != cr { lastStart -= 1 }
         guard lastStart >= open.nextStart else { return [] }
         let close = line(in: s, from: lastStart)
         return [MarkdownToken(
@@ -225,7 +232,8 @@ enum BlockLevelTokenizer {
             range: NSRange(location: 0, length: close.contentEnd),
             contentRange: NSRange(location: open.nextStart, length: lastStart - open.nextStart),
             markerRanges: [NSRange(location: 0, length: open.contentEnd),
-                           NSRange(location: lastStart, length: close.contentEnd - lastStart)])]
+                           NSRange(location: lastStart, length: close.contentEnd - lastStart)],
+        )]
     }
 
     // MARK: - Directives (the block parser already checked the opening line)
@@ -239,7 +247,8 @@ enum BlockLevelTokenizer {
             kind: .containerDirective,
             range: NSRange(location: 0, length: NSMaxRange(fence)),
             contentRange: body,
-            markerRanges: [NSRange(location: 0, length: body.location), fence])]
+            markerRanges: [NSRange(location: 0, length: body.location), fence],
+        )]
     }
 
     private static func leafDirective(in s: NSString) -> [MarkdownToken] {
@@ -256,7 +265,7 @@ enum BlockLevelTokenizer {
         var i = 0
         while i + 1 < len {
             if s.character(at: i) == dollar, s.character(at: i + 1) == dollar {
-                if i > 0, s.character(at: i - 1) == dollar { i += 1; continue }   // (?<!\$)
+                if i > 0, s.character(at: i - 1) == dollar { i += 1; continue } // (?<!\$)
                 var j = i + 2
                 var closeAt = -1
                 while j + 1 < len {
@@ -271,7 +280,8 @@ enum BlockLevelTokenizer {
                         range: NSRange(location: i, length: (closeAt + 2) - i),
                         contentRange: NSRange(location: i + 2, length: closeAt - (i + 2)),
                         markerRanges: [NSRange(location: i, length: 2),
-                                       NSRange(location: closeAt, length: 2)]))
+                                       NSRange(location: closeAt, length: 2)],
+                    ))
                     i = closeAt + 2
                     continue
                 }

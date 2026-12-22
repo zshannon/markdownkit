@@ -20,7 +20,6 @@ import CoreGraphics
 import Foundation
 
 public struct MarkdownTable: Equatable, Sendable {
-
     public enum Alignment: Equatable, Sendable {
         /// `---` — no explicit alignment (renders left).
         case none
@@ -64,9 +63,9 @@ public struct MarkdownTable: Equatable, Sendable {
 
         public var text: String {
             switch self {
-            case .auto: return "auto"
-            case .points(let p): return Self.number(p)
-            case .percent(let p): return Self.number(p) + "%"
+            case .auto: "auto"
+            case let .points(p): Self.number(p)
+            case let .percent(p): Self.number(p) + "%"
             }
         }
 
@@ -86,7 +85,7 @@ public struct MarkdownTable: Equatable, Sendable {
         self.alignments = Self.pad(alignments, to: count, with: .none)
         self.rows = rows.map { Self.pad($0, to: count, with: "") }
         self.columnWidths = Self.pad(columnWidths, to: count, with: .auto)
-        self.otherAttributes = []
+        otherAttributes = []
     }
 
     /// The trailing `{…}` line, if `line` is one (any valid attribute block).
@@ -116,12 +115,12 @@ public struct MarkdownTable: Equatable, Sendable {
         let count = alignments.count
         self.header = Self.pad(header, to: count, with: "")
         self.alignments = alignments
-        self.rows = lines.dropFirst(2).map { Self.pad(Self.splitRow($0), to: count, with: "") }
+        rows = lines.dropFirst(2).map { Self.pad(Self.splitRow($0), to: count, with: "") }
         let widths = attributes.value(for: "cols").map { value in
             value.split(separator: ",", omittingEmptySubsequences: false).map { ColumnWidth(String($0)) ?? .auto }
         } ?? []
-        self.columnWidths = Self.pad(widths, to: count, with: .auto)
-        self.otherAttributes = attributes.items.filter { if case .pair("cols", _) = $0 { return false } else { return true } }
+        columnWidths = Self.pad(widths, to: count, with: .auto)
+        otherAttributes = attributes.items.filter { if case .pair("cols", _) = $0 { false } else { true } }
     }
 
     /// Splits one table line into unescaped, trimmed cells.
@@ -251,7 +250,8 @@ public struct MarkdownTable: Equatable, Sendable {
     }
 
     public mutating func moveRow(_ row: Int, to destination: Int) {
-        guard row >= 1, row <= rows.count, destination >= 1, destination <= rows.count, row != destination else { return }
+        guard row >= 1, row <= rows.count, destination >= 1, destination <= rows.count,
+              row != destination else { return }
         rows.insert(rows.remove(at: row - 1), at: destination - 1)
     }
 
@@ -274,7 +274,7 @@ public struct MarkdownTable: Equatable, Sendable {
 
     public mutating func moveColumn(_ column: Int, to destination: Int) {
         guard column != destination,
-              (0..<columnCount).contains(column), (0..<columnCount).contains(destination) else { return }
+              (0 ..< columnCount).contains(column), (0 ..< columnCount).contains(destination) else { return }
         header.insert(header.remove(at: column), at: destination)
         alignments.insert(alignments.remove(at: column), at: destination)
         columnWidths.insert(columnWidths.remove(at: column), at: destination)

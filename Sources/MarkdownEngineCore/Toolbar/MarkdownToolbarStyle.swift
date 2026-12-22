@@ -37,8 +37,8 @@ public extension MarkdownToolbarStyle {
 public struct MarkdownToolbarBarContent: View {
     public let body: AnyView
 
-    init<Content: View>(_ content: Content) {
-        self.body = AnyView(content)
+    init(_ content: some View) {
+        body = AnyView(content)
     }
 }
 
@@ -46,8 +46,8 @@ public struct MarkdownToolbarBarContent: View {
 public struct MarkdownToolbarItemLabel: View {
     public let body: AnyView
 
-    init<Content: View>(_ content: Content) {
-        self.body = AnyView(content)
+    init(_ content: some View) {
+        body = AnyView(content)
     }
 }
 
@@ -64,7 +64,7 @@ public struct MarkdownToolbarItemConfiguration {
         isDisabled: Bool,
         isTextOnly: Bool,
         label: MarkdownToolbarItemLabel,
-        title: String
+        title: String,
     ) {
         self.isActive = isActive
         self.isDisabled = isDisabled
@@ -78,17 +78,17 @@ public struct MarkdownToolbarItemConfiguration {
 /// touch (iOS/visionOS) and pointer (macOS) platforms.
 public struct DefaultMarkdownToolbarStyle: MarkdownToolbarStyle {
     #if os(iOS) || os(visionOS)
-    private static let barPadding: CGFloat = 4
-    private static let controlSize: CGFloat = 40
-    private static let horizontalTextPadding: CGFloat = 10
-    private static let symbolSize: CGFloat = 16
-    private static let textFont: Font = .subheadline.weight(.semibold)
+        private static let barPadding: CGFloat = 4
+        private static let controlSize: CGFloat = 40
+        private static let horizontalTextPadding: CGFloat = 10
+        private static let symbolSize: CGFloat = 16
+        private static let textFont: Font = .subheadline.weight(.semibold)
     #else
-    private static let barPadding: CGFloat = 3
-    private static let controlSize: CGFloat = 24
-    private static let horizontalTextPadding: CGFloat = 8
-    private static let symbolSize: CGFloat = 12
-    private static let textFont: Font = .caption.weight(.semibold)
+        private static let barPadding: CGFloat = 3
+        private static let controlSize: CGFloat = 24
+        private static let horizontalTextPadding: CGFloat = 8
+        private static let symbolSize: CGFloat = 12
+        private static let textFont: Font = .caption.weight(.semibold)
     #endif
 
     public init() {}
@@ -116,9 +116,9 @@ public struct DefaultMarkdownToolbarStyle: MarkdownToolbarStyle {
 
 private struct DefaultMarkdownToolbarDivider: View {
     #if os(iOS) || os(visionOS)
-    private static let dividerHeight: CGFloat = 24
+        private static let dividerHeight: CGFloat = 24
     #else
-    private static let dividerHeight: CGFloat = 16
+        private static let dividerHeight: CGFloat = 16
     #endif
 
     var body: some View {
@@ -132,5 +132,5 @@ private struct DefaultMarkdownToolbarDivider: View {
 
 struct MarkdownToolbarConfiguration {
     let items: @MainActor (MarkdownToolbarContext) -> [MarkdownToolbarItem]
-    let style: (any MarkdownToolbarStyle)?
+    let style: any MarkdownToolbarStyle?
 }

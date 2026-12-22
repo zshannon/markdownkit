@@ -4,8 +4,8 @@
 //
 
 import Foundation
-import Testing
 @testable import MarkdownEngineCore
+import Testing
 
 @Suite("HTML export")
 struct MarkdownHTMLTests {
@@ -20,7 +20,8 @@ struct MarkdownHTMLTests {
         #expect(out.contains("#work") && out.contains("#Ideas"))
         #expect(out.contains("<b>author</b> Ann"))
         #expect(out.contains("<h1>Title</h1>"))
-        #expect(!html("---\npinned: true\n---\nx", MarkdownHTML.Options(showsProperties: false)).contains("nmw-properties"))
+        #expect(!html("---\npinned: true\n---\nx", MarkdownHTML.Options(showsProperties: false))
+            .contains("nmw-properties"))
     }
 
     @Test func imageSizesAndAlignmentBecomeCSS() {
@@ -68,7 +69,10 @@ struct MarkdownHTMLTests {
     }
 
     @Test func inlineMarkupAndLinks() {
-        let out = html("Some **bold**, *it*, ~~gone~~, `code`, [site](https://swift.org), [note](Notes/Idea.md), www.apple.com #tag\nnext line")
+        let out =
+            html(
+                "Some **bold**, *it*, ~~gone~~, `code`, [site](https://swift.org), [note](Notes/Idea.md), www.apple.com #tag\nnext line",
+            )
         #expect(out.contains("<strong>bold</strong>"))
         #expect(out.contains("<em>it</em>"))
         #expect(out.contains("<del>gone</del>"))
@@ -83,7 +87,11 @@ struct MarkdownHTMLTests {
     }
 
     @Test func previewLinksBecomeCards() {
-        let options = MarkdownHTML.Options(preview: { _ in MarkdownHTML.LinkCard(title: "Swift", summary: "The language", subtitle: "swift.org") })
+        let options = MarkdownHTML.Options(preview: { _ in MarkdownHTML.LinkCard(
+            title: "Swift",
+            summary: "The language",
+            subtitle: "swift.org",
+        ) })
         let out = html("[Swift](https://swift.org){.preview}\n", options)
         #expect(out.contains("nmw-card") && out.contains("The language"))
         #expect(html("[Swift](https://swift.org){.preview}\n").contains("<a class=\"nmw-link\""))
@@ -96,7 +104,7 @@ struct MarkdownHTMLTests {
     }
 
     @Test func cellAddresses() {
-        #expect(Renderer.cellPositionForTests("C3")! == [3, 2])
-        #expect(Renderer.cellPositionForTests("AA1")! == [1, 26])
+        #expect(Renderer.cellPositionForTests("C3") == [3, 2])
+        #expect(Renderer.cellPositionForTests("AA1") == [1, 26])
     }
 }

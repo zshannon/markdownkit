@@ -13,9 +13,9 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
@@ -54,7 +54,7 @@ public struct ImageRequest: Sendable, Equatable {
 /// Default provider that never returns images.
 public struct NoOpImageProvider: ImageProvider {
     public init() {}
-    public func image(for request: ImageRequest) -> PlatformImage? { nil }
+    public func image(for _: ImageRequest) -> PlatformImage? { nil }
     public func fingerprint() -> AnyHashable { 0 }
 }
 
@@ -95,7 +95,7 @@ public struct PlainTextSyntaxHighlighter: SyntaxHighlighter {
         PlatformColor.mdTextBackground.withAlphaComponent(0)
     }
 
-    public func highlight(code: String, language: String?) -> NSAttributedString? {
+    public func highlight(code _: String, language _: String?) -> NSAttributedString? {
         nil
     }
 
@@ -131,7 +131,7 @@ public struct LatexRenderResult: Sendable {
 /// rendering the source text when this is in use.
 public struct NoOpLatexRenderer: LatexRenderer {
     public init() {}
-    public func render(latex: String, fontSize: CGFloat, theme: MarkdownEditorTheme) -> LatexRenderResult? { nil }
+    public func render(latex _: String, fontSize _: CGFloat, theme _: MarkdownEditorTheme) -> LatexRenderResult? { nil }
 }
 
 // MARK: - Event Bus
@@ -168,7 +168,7 @@ public struct MarkdownEditorBus: Sendable {
         selectionBoldDidChange: Notification.Name? = nil,
         selectionItalicDidChange: Notification.Name? = nil,
         findScrollToRange: Notification.Name? = nil,
-        findClearHighlights: Notification.Name? = nil
+        findClearHighlights: Notification.Name? = nil,
     ) {
         self.applyBoldRequest = applyBoldRequest
         self.applyItalicRequest = applyItalicRequest
@@ -216,8 +216,9 @@ public struct DiagramImage: Sendable {
 /// Default: no diagrams, every fenced block stays code.
 public struct NoOpDiagramRenderer: DiagramRenderer {
     public init() {}
-    public func supports(language: String) -> Bool { false }
-    public func image(language: String, source: String, maxWidth: CGFloat, theme: MarkdownEditorTheme) -> DiagramImage? { nil }
+    public func supports(language _: String) -> Bool { false }
+    public func image(language _: String, source _: String, maxWidth _: CGFloat,
+                      theme _: MarkdownEditorTheme) -> DiagramImage? { nil }
     public func fingerprint() -> AnyHashable { 0 }
 }
 
@@ -240,7 +241,7 @@ public struct MarkdownEditorServices: Sendable {
         latex: any LatexRenderer = NoOpLatexRenderer(),
         linkPreviews: any LinkPreviewProvider = NoOpLinkPreviewProvider(),
         diagrams: any DiagramRenderer = NoOpDiagramRenderer(),
-        bus: MarkdownEditorBus = .default
+        bus: MarkdownEditorBus = .default,
     ) {
         self.images = images
         self.syntaxHighlighter = syntaxHighlighter

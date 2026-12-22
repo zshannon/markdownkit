@@ -18,21 +18,20 @@
 //
 
 #if os(macOS)
-import AppKit
+    import AppKit
 #else
-import UIKit
+    import UIKit
 #endif
 import Foundation
 
 enum MarkdownASTStyler {
-
     static func styleAttributes(
         text: String,
         fontName: String,
         fontSize: CGFloat,
         caretLocation: Int = -1,
         scopedRanges: [NSRange]? = nil,
-        configuration: MarkdownEditorConfiguration = .default
+        configuration: MarkdownEditorConfiguration = .default,
     ) -> [StyledRange] {
         let baseFont = PlatformFont.md(named: fontName, size: fontSize)
         let baseLineHeight = ceil(baseFont.ascender - baseFont.descender + baseFont.leading)
@@ -64,7 +63,7 @@ enum MarkdownASTStyler {
             inlineMarkerFont: PlatformFont.md(named: fontName, size: hiddenSize),
             caret: caretLocation,
             config: configuration,
-            scopedRanges: scopedRanges
+            scopedRanges: scopedRanges,
         )
         let blocks = DocumentAST.parse(text, scopedRanges: scopedRanges)
         var attrs: [StyledRange] = []
@@ -88,19 +87,19 @@ enum MarkdownASTStyler {
         func walk(_ nodes: [InlineNode]) {
             for node in nodes {
                 switch node {
-                case .code(let range, _): ranges.append(range)
-                case .emphasis(_, _, _, let children), .strikethrough(_, _, let children), .mark(_, _, let children),
-                     .link(_, _, _, _, let children): walk(children)
+                case let .code(range, _): ranges.append(range)
+                case let .emphasis(_, _, _, children), let .strikethrough(_, _, children), let .mark(_, _, children),
+                     let .link(_, _, _, _, children): walk(children)
                 default: break
                 }
             }
         }
         for block in blocks {
             switch block {
-            case .codeBlock(let range), .frontmatter(let range): ranges.append(range)
-            case .paragraph(_, let inlines), .heading(_, _, _, let inlines), .blockquote(_, let inlines):
+            case let .codeBlock(range), let .frontmatter(range): ranges.append(range)
+            case let .paragraph(_, inlines), let .heading(_, _, _, inlines), let .blockquote(_, inlines):
                 walk(inlines)
-            case .list(_, let items):
+            case let .list(_, items):
                 for item in items { walk(item.inlines) }
             default: break
             }
@@ -116,7 +115,7 @@ enum MarkdownASTStyler {
     private static func collectCheckboxRanges(in blocks: [BlockNode]) -> [NSRange] {
         var ranges: [NSRange] = []
         for block in blocks {
-            if case .list(_, let items) = block {
+            if case let .list(_, items) = block {
                 for item in items where item.checkbox != nil { ranges.append(item.checkbox!) }
             }
         }
@@ -216,7 +215,12 @@ enum MarkdownASTStyler {
         }
     }
 
-    private static func styleIncompleteLinkBrackets(ctx: Ctx, codeRanges: [NSRange], checkboxRanges: [NSRange], into attrs: inout [StyledRange]) {
+    private static func styleIncompleteLinkBrackets(
+        ctx: Ctx,
+        codeRanges: [NSRange],
+        checkboxRanges: [NSRange],
+        into attrs: inout [StyledRange],
+    ) {
         // Every pattern starts with `\[`, so no `[` in the text ⇒ no match: skip
         // all 6 regex sweeps (the 78ms on hits=0 docs).
         guard ctx.ns.range(of: "[").location != NSNotFound else { return }
@@ -224,32 +228,33 @@ enum MarkdownASTStyler {
         let faded = ctx.theme.incompleteLink.withAlphaComponent(ctx.config.link.incompleteLinkAlpha)
         for re in incompleteLinkPatterns {
             for scan in ctx.scanRanges {
-              for m in re.matches(in: ctx.text, options: [], range: scan)
-                  where !isInCode(m.range, codeRanges) && !isInCode(m.range, checkboxRanges) {
-                // One range per RUN of same-colored characters, not per character: a
-                // single `[Design System]` used to emit 15 ranges, and the note in the
-                // bug report reached 25,504 from this pass alone — every one of them a
-                // separate storage mutation downstream.
-                var runStart = m.range.location
-                var runLength = 0
-                var runIsBracket = false
-                for ch in ctx.ns.substring(with: m.range) {
-                    let isBracket = ch == "[" || ch == "]" || ch == "(" || ch == ")"
-                    let width = ch.utf16.count
-                    if runLength > 0, isBracket != runIsBracket {
+                for m in re.matches(in: ctx.text, options: [], range: scan)
+                    where !isInCode(m.range, codeRanges) && !isInCode(m.range, checkboxRanges)
+                {
+                    // One range per RUN of same-colored characters, not per character: a
+                    // single `[Design System]` used to emit 15 ranges, and the note in the
+                    // bug report reached 25,504 from this pass alone — every one of them a
+                    // separate storage mutation downstream.
+                    var runStart = m.range.location
+                    var runLength = 0
+                    var runIsBracket = false
+                    for ch in ctx.ns.substring(with: m.range) {
+                        let isBracket = ch == "[" || ch == "]" || ch == "(" || ch == ")"
+                        let width = ch.utf16.count
+                        if runLength > 0, isBracket != runIsBracket {
+                            attrs.append((NSRange(location: runStart, length: runLength),
+                                          [.foregroundColor: runIsBracket ? muted : faded]))
+                            runStart += runLength
+                            runLength = 0
+                        }
+                        runIsBracket = isBracket
+                        runLength += width
+                    }
+                    if runLength > 0 {
                         attrs.append((NSRange(location: runStart, length: runLength),
                                       [.foregroundColor: runIsBracket ? muted : faded]))
-                        runStart += runLength
-                        runLength = 0
                     }
-                    runIsBracket = isBracket
-                    runLength += width
                 }
-                if runLength > 0 {
-                    attrs.append((NSRange(location: runStart, length: runLength),
-                                  [.foregroundColor: runIsBracket ? muted : faded]))
-                }
-              }
             }
         }
     }
@@ -276,6 +281,7 @@ enum MarkdownASTStyler {
             let last = ns.character(at: caret - 1)
             return last != 0x0A && last != 0x0D
         }
+
         var theme: MarkdownEditorTheme { config.theme }
         var text: String { ns as String }
         var fullRange: NSRange { NSRange(location: 0, length: ns.length) }
@@ -284,6 +290,7 @@ enum MarkdownASTStyler {
             guard let scopedRanges else { return true }
             return scopedRanges.contains { NSIntersectionRange($0, r).length > 0 }
         }
+
         /// Ranges the regex/text passes scan (edited paragraphs, or whole doc).
         var scanRanges: [NSRange] { scopedRanges ?? [fullRange] }
     }
@@ -292,16 +299,19 @@ enum MarkdownASTStyler {
 
     private static func styleBlock(_ block: BlockNode, font: PlatformFont, ctx: Ctx, into attrs: inout [StyledRange]) {
         switch block {
-        case .paragraph(let range, let inlines):
+        case let .paragraph(range, inlines):
             if isHTMLComment(ctx.ns.substring(with: range)) {
                 styleHTMLComment(range: range, ctx: ctx, into: &attrs)
             } else {
                 styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
             }
 
-        case .heading(let level, let range, let markers, let inlines):
+        case let .heading(level, range, markers, inlines):
             let multiplier = ctx.config.headings.fontMultiplier(for: level)
-            let headingBase = PlatformFont.md(named: ctx.theme.headingFontName ?? ctx.fontName, size: ctx.baseFont.pointSize * multiplier)
+            let headingBase = PlatformFont.md(
+                named: ctx.theme.headingFontName ?? ctx.fontName,
+                size: ctx.baseFont.pointSize * multiplier,
+            )
             let headingFont = adding(.bold, to: headingBase)
             let lineHeight = ceil(headingFont.ascender - headingFont.descender + headingFont.leading) + 1
             let headingPara = NSMutableParagraphStyle()
@@ -317,24 +327,26 @@ enum MarkdownASTStyler {
             }
             styleInlines(inlines, font: headingFont, ctx: ctx, into: &attrs)
 
-        case .blockquote(let range, let inlines):
+        case let .blockquote(range, inlines):
             styleBlockquote(range: range, ctx: ctx, into: &attrs)
             styleInlines(inlines, font: font, ctx: ctx, into: &attrs)
 
-        case .list(_, let items):
+        case let .list(_, items):
             for item in items {
                 styleListItem(item, ctx: ctx, into: &attrs)
                 styleInlines(item.inlines, font: font, ctx: ctx, into: &attrs)
             }
 
-        case .codeBlock(let range):
+        case let .codeBlock(range):
             styleCodeBlock(range: range, ctx: ctx, into: &attrs)
-        case .thematicBreak(let range):
+
+        case let .thematicBreak(range):
             styleThematicBreak(range: range, ctx: ctx, into: &attrs)
+
         case .blockLatex, .table, .blank, .frontmatter:
-            break   // rendered by the image passes (frontmatter: MarkdownStyler+Frontmatter)
+            break // rendered by the image passes (frontmatter: MarkdownStyler+Frontmatter)
         case .containerDirective, .leafDirective:
-            break   // plain text, unless this editor has a component for it
+            break // plain text, unless this editor has a component for it
         }
     }
 
@@ -403,23 +415,31 @@ enum MarkdownASTStyler {
         attrs.append((parts.codeRange, [.spellingState: 0]))
         let codeContent = ctx.ns.substring(with: parts.content)
         if !codeContent.isEmpty,
-           let highlighted = ctx.config.services.syntaxHighlighter.highlight(code: codeContent, language: parts.language) {
+           let highlighted = ctx.config.services.syntaxHighlighter.highlight(
+               code: codeContent,
+               language: parts.language,
+           )
+        {
             highlighted.enumerateAttributes(in: NSRange(location: 0, length: highlighted.length)) { a, r, _ in
                 guard let fg = a[.foregroundColor] else { return }
-                attrs.append((NSRange(location: parts.content.location + r.location, length: r.length), [.foregroundColor: fg]))
+                attrs.append((
+                    NSRange(location: parts.content.location + r.location, length: r.length),
+                    [.foregroundColor: fg],
+                ))
             }
         }
         // Use the whole block range (not codeRange): an incomplete fence collapses codeRange to the ```.
         let markerAttrs: [NSAttributedString.Key: Any] = ctx.isActive(range)
             ? [.foregroundColor: ctx.theme.mutedText, .font: ctx.codeFont]
-            : [.foregroundColor: PlatformColor.clear, .font: ctx.codeFont]   // hiddenMarkerFont == codeFont
+            : [.foregroundColor: PlatformColor.clear, .font: ctx.codeFont] // hiddenMarkerFont == codeFont
         attrs.append((parts.openFence, markerAttrs))
         attrs.append((parts.closeFence, markerAttrs))
     }
 
     /// Split a fenced-code range into open fence (+language), content, close fence, and language.
     private static func codeBlockParts(_ range: NSRange, _ ns: NSString)
-        -> (codeRange: NSRange, openFence: NSRange, content: NSRange, closeFence: NSRange, language: String?) {
+        -> (codeRange: NSRange, openFence: NSRange, content: NSRange, closeFence: NSRange, language: String?)
+    {
         let start = range.location
         let end = NSMaxRange(range)
         var openEnd = start
@@ -445,53 +465,70 @@ enum MarkdownASTStyler {
 
     // MARK: - Inlines (composing)
 
-    private static func styleInlines(_ nodes: [InlineNode], font: PlatformFont, ctx: Ctx, into attrs: inout [StyledRange]) {
+    private static func styleInlines(
+        _ nodes: [InlineNode],
+        font: PlatformFont,
+        ctx: Ctx,
+        into attrs: inout [StyledRange],
+    ) {
         for node in nodes {
             switch node {
             case .text:
                 break
 
-            case .emphasis(let kind, _, let markers, let children):
+            case let .emphasis(kind, _, markers, children):
                 let composed = adding(traits(for: kind), to: font)
                 attrs.append((content(of: markers), [.font: composed]))
                 styleInlines(children, font: composed, ctx: ctx, into: &attrs)
 
-            case .strikethrough(_, let markers, let children):
+            case let .strikethrough(_, markers, children):
                 attrs.append((content(of: markers), [
                     .strikethroughStyle: NSUnderlineStyle.single.rawValue,
                     .strikethroughColor: ctx.theme.strikethroughColor,
                 ]))
                 styleInlines(children, font: font, ctx: ctx, into: &attrs)
 
-            case .mark(_, let markers, let children):
+            case let .mark(_, markers, children):
                 attrs.append((content(of: markers), [.backgroundColor: ctx.theme.markBackground]))
                 styleInlines(children, font: font, ctx: ctx, into: &attrs)
 
-            case .code(let range, let contentRange):
+            case let .code(range, contentRange):
                 attrs.append((contentRange, [.font: ctx.codeFont, .backgroundColor: ctx.codeBackground]))
                 if let color = ctx.theme.inlineCodeText { attrs.append((contentRange, [.foregroundColor: color])) }
                 // Suppress spell-check underlines on inline `code` spans (markers + content).
                 attrs.append((range, [.spellingState: 0]))
                 let markerAttrs: [NSAttributedString.Key: Any] = ctx.isActive(range)
                     ? [.foregroundColor: ctx.theme.mutedText, .font: ctx.codeFont]
-                    : [.foregroundColor: ctx.theme.mutedText.withAlphaComponent(ctx.config.markers.inlineCodeMarkerAlpha),
-                       .font: ctx.inlineMarkerFont]
+                    : [
+                        .foregroundColor: ctx.theme.mutedText
+                            .withAlphaComponent(ctx.config.markers.inlineCodeMarkerAlpha),
+                        .font: ctx.inlineMarkerFont,
+                    ]
                 for marker in markers(of: range, content: contentRange) { attrs.append((marker, markerAttrs)) }
 
-            case .link(let range, let textRange, let url, let markers, let children):
-                styleLink(range: range, textRange: textRange, url: url, markers: markers, children: children, font: font, ctx: ctx, into: &attrs)
+            case let .link(range, textRange, url, markers, children):
+                styleLink(
+                    range: range,
+                    textRange: textRange,
+                    url: url,
+                    markers: markers,
+                    children: children,
+                    font: font,
+                    ctx: ctx,
+                    into: &attrs,
+                )
 
             case .image, .inlineLatex, .escape:
-                break   // ported in later increments
+                break // ported in later increments
             case .textDirective:
-                break   // plain text, unless this editor has a component for it
+                break // plain text, unless this editor has a component for it
             }
         }
     }
 
     private static func styleLink(
         range: NSRange, textRange: NSRange, url urlRange: NSRange, markers: [NSRange],
-        children: [InlineNode], font: PlatformFont, ctx: Ctx, into attrs: inout [StyledRange]
+        children: [InlineNode], font: PlatformFont, ctx: Ctx, into attrs: inout [StyledRange],
     ) {
         attrs.append((range, [.spellingState: 0]))
         let isActive = ctx.isActive(range)
@@ -527,53 +564,59 @@ enum MarkdownASTStyler {
     private static func shrinkInactiveMarkers(in blocks: [BlockNode], ctx: Ctx, into attrs: inout [StyledRange]) {
         for block in blocks where ctx.inScope(block.range) {
             switch block {
-            case .heading(_, let range, let markers, let inlines):
+            case let .heading(_, range, markers, inlines):
                 if !ctx.isActive(range) { shrink(markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(inlines, ctx: ctx, into: &attrs)
-            case .paragraph(_, let inlines), .blockquote(_, let inlines):
+            case let .paragraph(_, inlines), let .blockquote(_, inlines):
                 shrinkInlineMarkers(inlines, ctx: ctx, into: &attrs)
-            case .list(_, let items):
+            case let .list(_, items):
                 // Phase A: shrink only inline markers; the list marker is hidden by the bullet/task pass.
                 for item in items { shrinkInlineMarkers(item.inlines, ctx: ctx, into: &attrs) }
-            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontmatter, .containerDirective, .leafDirective:
+            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontmatter, .containerDirective,
+                 .leafDirective:
                 break
             }
         }
     }
 
     /// Shrink inactive markers; an active ancestor reveals its whole subtree via `forceReveal`.
-    private static func shrinkInlineMarkers(_ nodes: [InlineNode], ctx: Ctx, forceReveal: Bool = false, into attrs: inout [StyledRange]) {
+    private static func shrinkInlineMarkers(
+        _ nodes: [InlineNode],
+        ctx: Ctx,
+        forceReveal: Bool = false,
+        into attrs: inout [StyledRange],
+    ) {
         for node in nodes {
             switch node {
-            case .emphasis(_, let range, let markers, let children):
+            case let .emphasis(_, range, markers, children):
                 let active = forceReveal || ctx.isActive(range)
                 if !active { shrink(markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(children, ctx: ctx, forceReveal: active, into: &attrs)
-            case .strikethrough(let range, let markers, let children):
+            case let .strikethrough(range, markers, children):
                 let active = forceReveal || ctx.isActive(range)
                 if !active { shrink(markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(children, ctx: ctx, forceReveal: active, into: &attrs)
-            case .mark(let range, let markers, let children):
+            case let .mark(range, markers, children):
                 let active = forceReveal || ctx.isActive(range)
                 if !active { shrink(markers, ctx: ctx, into: &attrs) }
                 shrinkInlineMarkers(children, ctx: ctx, forceReveal: active, into: &attrs)
-            case .link(let range, _, _, let markers, let children):
+            case let .link(range, _, _, markers, children):
                 let active = forceReveal || ctx.isActive(range)
                 if !active {
                     shrink(markers, ctx: ctx, into: &attrs)
-                    if markers.count >= 4 {   // also hide the "(url)" run
+                    if markers.count >= 4 { // also hide the "(url)" run
                         let hide = NSRange(location: markers[2].location,
                                            length: NSMaxRange(markers[3]) - markers[2].location)
                         attrs.append((hide, [.font: ctx.inlineMarkerFont, .foregroundColor: PlatformColor.clear]))
                     }
                 }
                 shrinkInlineMarkers(children, ctx: ctx, forceReveal: active, into: &attrs)
-            case .image(let range, _, _, let markers):
+            case let .image(range, _, _, markers):
                 if !(forceReveal || ctx.isActive(range)) { shrink(markers, ctx: ctx, into: &attrs) }
-            case .escape(let range, _, let marker):
+            case let .escape(range, _, marker):
                 if !(forceReveal || ctx.isActive(range)) { shrink([marker], ctx: ctx, into: &attrs) }
             case .text, .code, .inlineLatex, .textDirective:
-                break   // own marker handling / not shrunk
+                break // own marker handling / not shrunk
             }
         }
     }
@@ -612,9 +655,9 @@ enum MarkdownASTStyler {
 
     static func traits(for kind: EmphasisKind) -> PlatformFontDescriptor.SymbolicTraits {
         switch kind {
-        case .italic: return .italic
-        case .bold: return .bold
-        case .boldItalic: return [.bold, .italic]
+        case .italic: .italic
+        case .bold: .bold
+        case .boldItalic: [.bold, .italic]
         }
     }
 

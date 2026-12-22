@@ -30,7 +30,6 @@ indirect enum FormulaExpression: Equatable, Sendable {
 }
 
 enum FormulaParser {
-
     /// The expression, or nil when `source` isn't a formula (bad syntax, or a
     /// bare name such as a heading anchor `intro`).
     static func parse(_ source: String) -> FormulaExpression? {
@@ -45,8 +44,8 @@ enum FormulaParser {
     enum Token: Equatable {
         case number(Double)
         case string(String)
-        case identifier(String)     // name, function, cell (`A1`, `$B$2`), TRUE / FALSE
-        case sheet(String)          // `name!` or `'my sheet'!`
+        case identifier(String) // name, function, cell (`A1`, `$B$2`), TRUE / FALSE
+        case sheet(String) // `name!` or `'my sheet'!`
         case op(String)
         case lparen, rparen, comma, colon
     }
@@ -70,7 +69,7 @@ enum FormulaParser {
                         j = k
                     }
                 }
-                guard let value = Double(String(chars[i..<j])) else { return nil }
+                guard let value = Double(String(chars[i ..< j])) else { return nil }
                 tokens.append(.number(value))
                 i = j
                 continue
@@ -95,15 +94,18 @@ enum FormulaParser {
             }
             if c == "'" {
                 // 'quoted sheet'!
-                guard let end = chars[(i + 1)...].firstIndex(of: "'"), end + 1 < chars.count, chars[end + 1] == "!" else { return nil }
-                tokens.append(.sheet(String(chars[(i + 1)..<end])))
+                guard let end = chars[(i + 1)...].firstIndex(of: "'"), end + 1 < chars.count,
+                      chars[end + 1] == "!" else { return nil }
+                tokens.append(.sheet(String(chars[(i + 1) ..< end])))
                 i = end + 2
                 continue
             }
             if c.isLetter || c == "_" || c == "$" {
                 var j = i
-                while j < chars.count, chars[j].isLetter || chars[j].isNumber || chars[j] == "_" || chars[j] == "." || chars[j] == "$" { j += 1 }
-                let word = String(chars[i..<j])
+                while j < chars.count,
+                      chars[j].isLetter || chars[j]
+                          .isNumber || chars[j] == "_" || chars[j] == "." || chars[j] == "$" { j += 1 }
+                let word = String(chars[i ..< j])
                 if j < chars.count, chars[j] == "!" {
                     tokens.append(.sheet(word))
                     i = j + 1
@@ -148,7 +150,7 @@ enum FormulaParser {
             digits += 1
             chars = chars.dropFirst()
         }
-        guard chars.isEmpty, (1...3).contains(letters), digits > 0, digits < 8, row >= 1 else { return nil }
+        guard chars.isEmpty, (1 ... 3).contains(letters), digits > 0, digits < 8, row >= 1 else { return nil }
         return (row - 1, column - 1)
     }
 
@@ -168,7 +170,7 @@ enum FormulaParser {
 
         mutating func comparison() -> FormulaExpression? {
             guard var left = concatenation() else { return nil }
-            while case .op(let op)? = current, ["=", "<>", "<", "<=", ">", ">="].contains(op) {
+            while case let .op(op)? = current, ["=", "<>", "<", "<=", ">", ">="].contains(op) {
                 index += 1
                 guard let right = concatenation() else { return nil }
                 left = .binary(op, left, right)
@@ -187,7 +189,7 @@ enum FormulaParser {
 
         mutating func additive() -> FormulaExpression? {
             guard var left = multiplicative() else { return nil }
-            while case .op(let op)? = current, op == "+" || op == "-" {
+            while case let .op(op)? = current, op == "+" || op == "-" {
                 index += 1
                 guard let right = multiplicative() else { return nil }
                 left = .binary(op, left, right)
@@ -197,7 +199,7 @@ enum FormulaParser {
 
         mutating func multiplicative() -> FormulaExpression? {
             guard var left = power() else { return nil }
-            while case .op(let op)? = current, op == "*" || op == "/" {
+            while case let .op(op)? = current, op == "*" || op == "/" {
                 index += 1
                 guard let right = power() else { return nil }
                 left = .binary(op, left, right)
@@ -230,17 +232,17 @@ enum FormulaParser {
             guard let token = current else { return nil }
             index += 1
             switch token {
-            case .number(let n): return .number(n)
-            case .string(let s): return .string(s)
+            case let .number(n): return .number(n)
+            case let .string(s): return .string(s)
             case .lparen:
                 guard let inner = comparison(), current == .rparen else { return nil }
                 index += 1
                 return inner
-            case .sheet(let sheet):
-                guard case .identifier(let word)? = current, let a = FormulaParser.cellAddress(word) else { return nil }
+            case let .sheet(sheet):
+                guard case let .identifier(word)? = current, let a = FormulaParser.cellAddress(word) else { return nil }
                 index += 1
                 return reference(FormulaCellRef(sheet: sheet, row: a.row, column: a.column))
-            case .identifier(let word):
+            case let .identifier(word):
                 if current == .lparen {
                     index += 1
                     var args: [FormulaExpression] = []
@@ -256,7 +258,7 @@ enum FormulaParser {
                 }
                 if word.uppercased() == "TRUE" { return .boolean(true) }
                 if word.uppercased() == "FALSE" { return .boolean(false) }
-                guard let a = FormulaParser.cellAddress(word) else { return nil }   // bare names aren't supported
+                guard let a = FormulaParser.cellAddress(word) else { return nil } // bare names aren't supported
                 return reference(FormulaCellRef(sheet: nil, row: a.row, column: a.column))
             default:
                 return nil
@@ -268,8 +270,8 @@ enum FormulaParser {
             guard current == .colon else { return .cell(start) }
             index += 1
             var sheet = start.sheet
-            if case .sheet(let s)? = current { sheet = s; index += 1 }
-            guard case .identifier(let word)? = current, let a = FormulaParser.cellAddress(word) else { return nil }
+            if case let .sheet(s)? = current { sheet = s; index += 1 }
+            guard case let .identifier(word)? = current, let a = FormulaParser.cellAddress(word) else { return nil }
             index += 1
             return .range(start, FormulaCellRef(sheet: sheet ?? start.sheet, row: a.row, column: a.column))
         }
