@@ -1,0 +1,905 @@
+import EffectSwiftTesting
+import Foundation
+import Testing
+@testable import MarkdownEngineCore
+
+@MainActor
+struct MarkdownEditorPipelineTests {
+    private let cell = TableCellFocus(column: 1, row: 2, tableLocation: 8)
+    private let next = TableCellFocus(column: 0, row: 3, tableLocation: 8)
+    private let selection = TextSpan(length: 20, location: 2)
+    private let shape = TableShape(columns: 2, location: 8, rows: 4)
+    /// The source of `shape`, with the caret in it.
+    private let table = CaretTable(gridRows: 4, span: TextSpan(length: 30, location: 8), tokens: [5, 6])
+
+    @Test func everyStageOwnsOneDistinctConcept() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        var rows: [PipeOwnershipRow] = []
+        pipe.observeTurn = { rows = pipeOwnershipRows($0.frame, prefix: "editor") }
+        await pipe.send(\.change, update("a"))
+        #expect(rows.map(\.name).sorted() == [
+            "editor.caret", "editor.codeBlocks", "editor.document", "editor.documentIdentity", "editor.pendingEdit",
+            "editor.presentation", "editor.restyle", "editor.table", "editor.writingTools",
+        ])
+        #expect(Set(rows.map(\.owns)).count == rows.count)
+        for row in rows { #expect(namesOneConcept(row.owns), "\(row.name): \(row.owns)") }
+    }
+
+    @Test(arguments: [
+        "", "The caret; the drag.", "The caret, the drag.", "The caret. The drag.", "The caret and the drag.",
+        "Document identity and the storage revision allowed to reach the binding.",
+        "The caret plus the drag.", "The caret/drag.", "The caret as well as the drag.", "Both the caret or the drag.",
+    ])
+    func aClaimOnTwoConceptsIsRejected(claim: String) {
+        #expect(!namesOneConcept(claim))
+    }
+
+    // MARK: DocumentSyncStage
+
+    @Test func documentStageDecidesWhatAnUpdateMeans() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, each: [
+            update("a"),
+            update("a", externalChanged: true, matchesNative: true),
+            update("a", externalChanged: true),
+            update("b", externalChanged: true),
+            update("b"),
+        ])
+        #expect(log.decisions == [
+            // The first update names the document the editor already shows.
+            .updateDocument(.keep),
+            .updateDocument(.adoptBaseline),
+            .updateDocument(.replace),
+            .updateDocument(.switchDocument(from: "a")),
+            .updateDocument(.keep),
+        ])
+        #expect(pipe.value(\.documentIdentity) == DocumentIdentityStage(documentId: "b"))
+        #expect(pipe.value(\.document) == DocumentSyncStage())
+    }
+
+    @Test func newestEditSurvivesAppearanceUpdate() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, each: [update("a"), edit(1), edit(2), update("a")])
+        #expect(log.publications == [2])
+    }
+
+    @Test func immediateEditPublishesInItsOwnTurnAndCancelsTheDeferredOne() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, each: [edit(1), .native(deferred: false, dirty: true, revision: 2)])
+        #expect(log.publications == [2])
+        #expect(pipe.value(\.publicationReady) == nil)
+    }
+
+    @Test func baselineReplacementSwitchAndCleanTextCancelPublication() async {
+        for change in [
+            DocumentChange.baseline,
+            .beginWritingTools(selection: TextSpan()),
+            .native(deferred: true, dirty: false, revision: 2),
+            update("other"),
+            update("a", externalChanged: true),
+            update("a", externalChanged: true, matchesNative: true),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.change, each: [update("a"), edit(1), change])
+            #expect(log.publications.isEmpty)
+            #expect(pipe.value(\.document)?.pendingRevision == nil)
+        }
+    }
+
+    @Test func systemWritingToolsHoldsUpdatesButNeverASwitch() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, update("a"))
+        await pipe.send(\.systemWritingTools, true)
+        await pipe.send(\.change, each: [update("a", externalChanged: true), update("b")])
+        #expect(log.decisions == [.updateDocument(.keep), .updateDocument(.switchDocument(from: "a"))])
+    }
+
+    // MARK: WritingToolsStage
+
+    @Test func writingToolsHoldsEditsAndClassifiesOnlyOnce() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, each: [.beginWritingTools(selection: selection), .editWritingTools(length: 11)])
+        #expect(pipe.value(\.writingTools)?.initialSelection == selection)
+        #expect(pipe.value(\.holdsUpdates) == true)
+        await pipe.send(\.change, each: [.editWritingTools(length: 20), edit(1), update("a", externalChanged: true)])
+        #expect(pipe.value(\.writingTools)?.mode == .proofread)
+        #expect(log.publications.isEmpty)
+        await pipe.send(\.change, .endWritingTools(externalChanged: false))
+        #expect(pipe.value(\.writingTools) == WritingToolsStage())
+        #expect(pipe.value(\.holdsUpdates) == false)
+        #expect(log.decisions == [.finishWritingTools(.native)])
+    }
+
+    @Test(arguments: [(11, WritingToolsStage.Mode.proofread), (12, .rewrite)])
+    func rewritesReplaceMostOfTheSelection(length: Int, mode: WritingToolsStage.Mode) async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.change, each: [.beginWritingTools(selection: selection), .editWritingTools(length: length)])
+        #expect(pipe.value(\.writingTools)?.mode == mode)
+    }
+
+    @Test func undoAndExternalTextDecideTheResult() async {
+        for (changes, result) in [
+            ([DocumentChange.undoWritingTools, .endWritingTools(externalChanged: false)], WritingResult.undo),
+            ([.undoWritingTools, .endWritingTools(externalChanged: true)], .external),
+            ([.endWritingTools(externalChanged: false)], .native),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.restyleChange, .refresh(facts: select(3, activeTokens: [1]).facts, spans: []))
+            log.actions = []
+            await pipe.send(\.change, each: [.beginWritingTools(selection: selection)] + changes)
+            #expect(log.decisions == [.finishWritingTools(result)])
+            // Text from outside replaces the document, the user's own result only finishes the session.
+            #expect(pipe.session.activeTokens == (result == .external ? [] : [1]))
+        }
+    }
+
+    @Test func switchingDocumentsDiscardsWritingToolsAndGrid() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, each: [
+            update("a"), .beginWritingTools(selection: selection), .undoWritingTools,
+        ])
+        await pipe.send(\.tableIntent, .focusCell(cell))
+        await pipe.send(\.change, each: [update("b"), .endWritingTools(externalChanged: false)])
+        #expect(pipe.value(\.writingTools) == WritingToolsStage())
+        #expect(pipe.value(\.table) == TableSessionStage())
+        #expect(log.actions.contains(.updateDocument(.switchDocument(from: "a"))))
+        #expect(!log.actions.contains(.finishWritingTools(.undo)))
+    }
+
+    // MARK: TableSessionStage
+
+    @Test func tabWithinARenderedTableIsOneIntentAndOneTurn() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.tableIntent, .focusCell(cell))
+        log.actions = []
+        let turns = pipe.trace.count
+        await pipe.send(\.tableIntent, .commitCell(location: 8, next: next, writes: false))
+        #expect(pipe.trace.count == turns + 1)
+        #expect(log.actions == [.writeTable(.editCell(next)), .present(PresentationWork(controller: true))])
+        #expect(pipe.session.table == TableSessionStage(cell: .editing(next)))
+    }
+
+    @Test(arguments: [EditorPlatform.iOS, .macOS])
+    func tabThatEditsTheTableHopsOnceItHasRendered(platform: EditorPlatform) async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.tableIntent, .focusCell(cell))
+        log.actions = []
+        await pipe.send(\.tableIntent, .commitCell(location: 8, next: next, writes: true))
+        let holdsKeyboard = platform == .iOS
+        #expect(log.tableWrites == [.writeTable(holdsKeyboard: holdsKeyboard, location: 8)])
+        #expect(pipe.session.table.isTransitioning)
+        #expect(pipe.session.table.active == nil)
+
+        // An overlay pass before the write lands cannot satisfy the hop.
+        await pipe.send(\.tableIntent, .rendered([shape], revision: 7))
+        #expect(pipe.session.table.pending == next)
+        await pipe.send(\.tableIntent, each: [.written(location: 8, revision: 7), .rendered([shape], revision: 7)])
+        #expect(log.tableWrites.last == .editCell(next))
+        #expect(pipe.session.table == TableSessionStage(cell: .editing(next)))
+    }
+
+    @Test func staleMissingAndDismissedHopsReleaseTheKeyboard() async {
+        for facts in [
+            [TableIntent.dismiss],
+            [.written(location: nil, revision: 7)],
+            [.written(location: 8, revision: 7), .rendered([shape], revision: 8)],
+            [.written(location: 8, revision: 7), .rendered([TableShape(columns: 2, location: 8, rows: 3)], revision: 7)],
+            [.written(location: 9, revision: 7), .rendered([shape], revision: 7)],
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.tableIntent, each: [.commitCell(location: 8, next: next, writes: true)] + facts)
+            #expect(pipe.value(\.table) == TableSessionStage())
+            #expect(log.tableWrites == [.writeTable(holdsKeyboard: true, location: 8), .releaseKeyboard])
+            await pipe.send(\.tableIntent, .rendered([shape], revision: 7))
+            #expect(pipe.value(\.tableStep) == nil)
+        }
+    }
+
+    @Test func aCellThatNeverOpensReleasesTheKeyboard() async {
+        for (platform, releases) in [(EditorPlatform.iOS, [TableWrite.releaseKeyboard]), (.macOS, [])] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+            await pipe.send(\.tableIntent, each: [.focusCell(cell), .blurCell(location: 8)])
+            #expect(pipe.session.table == TableSessionStage())
+            #expect(pipe.value(\.tableStep)?.writes == [.closeCell(location: 8)] + releases)
+        }
+    }
+
+    @Test func documentSwitchReleasesTheKeyboardHeldForAHop() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, update("a"))
+        await pipe.send(\.tableIntent, .commitCell(location: 8, next: next, writes: true))
+        await pipe.send(\.change, update("b"))
+        #expect(pipe.session.table == TableSessionStage())
+        #expect(log.tableWrites == [.writeTable(holdsKeyboard: true, location: 8), .releaseKeyboard])
+        await pipe.send(\.change, update("c"))
+        #expect(log.tableWrites.count == 2)
+    }
+
+    /// Focusing table B's field makes AppKit end A's, whose commit arrives second.
+    @Test func committingTheTableLeftBehindKeepsTheNewCell() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        let other = TableCellFocus(column: 0, row: 0, tableLocation: 90)
+        await pipe.send(\.tableIntent, each: [
+            .focusCell(cell),
+            .commitCell(location: 90, next: other, writes: false),
+            .commitCell(location: 8, next: nil, writes: true),
+        ])
+        #expect(pipe.session.table.active == other)
+        #expect(log.tableWrites.last == .writeTable(holdsKeyboard: false, location: 8))
+    }
+
+    @Test func leavingStaysInTransitionUntilTheShellHasLeft() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.tableIntent, each: [.focusCell(cell), .leaveTable(below: true, location: 8)])
+        #expect(pipe.value(\.tableStep)?.writes == [.leaveTable(below: true, location: 8)])
+        #expect(pipe.session.table.isTransitioning)
+        await pipe.send(\.tableIntent, .left)
+        #expect(pipe.session.table == TableSessionStage())
+    }
+
+    @Test func movedTableKeepsFocusButShrinkOrReplacementDoesNot() async {
+        let moved = TableShape(columns: 2, location: 10, rows: 3)
+        for (shape, replaced) in [
+            (TableShape(columns: 1, location: 10, rows: 3), false),
+            (TableShape(columns: 2, location: 10, rows: 2), false),
+            (moved, true),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            await pipe.send(\.tableIntent, each: [.focusCell(cell), .reconcile(moved, from: 8, replaced: false)])
+            #expect(pipe.session.table.active?.tableLocation == 10)
+            #expect(pipe.value(\.tableStep) == nil)
+            await pipe.send(\.tableIntent, .reconcile(shape, from: 10, replaced: replaced))
+            #expect(pipe.session.table == TableSessionStage())
+            #expect(pipe.value(\.tableStep)?.writes == [.closeCell(location: 10)])
+        }
+    }
+
+    @Test func caretEntersAGridFromEitherSide() async {
+        for (previous, row) in [(0, 0), (60, 3)] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.isFocused, true)
+            await pipe.send(\.rebuilt, rebuilt(at: previous))
+            log.actions = []
+            await pipe.send(\.selectionChange, select(10, table: table))
+            // The grid takes over, so the hidden source is neither restyled nor settled.
+            let entered = TableCellFocus(column: 0, row: row, tableLocation: 8)
+            #expect(log.actions == [
+                .writeTable(.editCell(entered)), .present(PresentationWork(controller: true)),
+            ])
+        }
+    }
+
+    @Test func caretStaysOutOfUnrenderedUnfocusedAndRevealedTables() async {
+        let unfocused = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await unfocused.send(\.selectionChange, select(10, table: table))
+        #expect(unfocused.value(\.tableStep) == nil)
+
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.isFocused, true)
+        await pipe.send(\.selectionChange, select(10, table: CaretTable(span: table.span)))
+        #expect(pipe.value(\.tableStep) == nil)
+        await pipe.send(\.tableIntent, each: [.revealTable(location: 8, source: 8), .left])
+        await pipe.send(\.selectionChange, select(12, table: table))
+        #expect(pipe.value(\.tableStep) == nil)
+        #expect(pipe.session.table.revealed == 8)
+
+        await pipe.send(\.selectionChange, select(50))
+        #expect(pipe.session.table.revealed == nil)
+        #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == 8)
+    }
+
+    /// AppKit keeps the caret in the revealed source while another table's cell is edited.
+    /// UIKit ends the text view's editing first, and reports it as `concealTable`.
+    @Test func focusingAnotherGridKeepsTheRevealedTableUntilItIsConcealed() async {
+        let other = TableCellFocus(column: 0, row: 0, tableLocation: 90)
+        for intent in [TableIntent.focusCell(other), .commitCell(location: 90, next: other, writes: false)] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await reveal(in: pipe)
+            log.actions = []
+            await pipe.send(\.tableIntent, intent)
+            #expect(pipe.session.table == TableSessionStage(cell: .editing(other), revealed: 8))
+            #expect(pipe.session.activeTokens == [5, 6])
+            #expect(log.decisions == [.writeTable(.editCell(other))])
+
+            // The caret never left the source, so clicking back into it changes nothing.
+            await pipe.send(\.tableIntent, .commitCell(location: 90, next: nil, writes: false))
+            log.actions = []
+            await pipe.send(\.selectionChange, select(12, table: table))
+            #expect(pipe.session.table == TableSessionStage(revealed: 8))
+            #expect(pipe.value(\.restyleStep)?.plan == nil)
+
+            await pipe.send(\.tableIntent, .concealTable)
+            #expect(pipe.session.table == TableSessionStage())
+            #expect(log.decisions.last == .refreshTable(location: 8))
+        }
+    }
+
+    /// The close is restyled whatever closed it, and before a write can move the source.
+    @Test func everyWayOutOfARevealedTableRestylesIt() async {
+        let grid = CaretTable(gridRows: 2, span: TextSpan(length: 20, location: 90))
+        for (intent, writes) in [
+            (TableIntent.concealTable, []),
+            (.leaveTable(below: true, location: 90), [TableWrite.leaveTable(below: true, location: 90)]),
+            (.revealTable(location: 90, source: 90), [.revealTable(location: 90, source: 90)]),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await reveal(in: pipe)
+            log.actions = []
+            await pipe.send(\.tableIntent, intent)
+            #expect(log.decisions == [.refreshTable(location: 8)] + writes.map(EditorAction.writeTable))
+            await pipe.send(\.restyleChange, .refresh(facts: select(12, table: table).facts, spans: []))
+            #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [])
+        }
+        for change in [
+            select(50), select(50, followsLink: true), select(50, interaction: .drag), select(95, table: grid),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            await reveal(in: pipe)
+            await pipe.send(\.selectionChange, change)
+            #expect(pipe.session.table.revealed == nil)
+            #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == 8)
+            #expect(pipe.session.activeTokens.isEmpty)
+        }
+        // Writing Tools keeps its own edits unstyled, but not a table they closed.
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        await reveal(in: pipe)
+        await pipe.send(\.change, .beginWritingTools(selection: selection))
+        await pipe.send(\.editChange, edited(50))
+        #expect(pipe.value(\.restyleStep) == RestyleStep(refreshedTable: 8))
+    }
+
+    @Test func editsAboveARevealedTableMoveItWithItsCaret() async {
+        let moved = CaretTable(span: TextSpan(length: 30, location: 11), tokens: [7, 8])
+        let gone = select(15).facts
+        for isEdit in [false, true] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+            await reveal(in: pipe)
+            func change(_ facts: RestyleFacts) async {
+                if isEdit {
+                    await pipe.send(\.editChange, .commit(backticks: 0, facts: facts, fallback: TextSpan()))
+                } else {
+                    await pipe.send(\.restyleChange, .refresh(facts: facts, spans: []))
+                }
+            }
+            await change(select(15, table: moved).facts)
+            #expect(pipe.session.table.revealed == 11)
+            #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [7, 8])
+            #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == nil)
+            await change(gone)
+            #expect(pipe.session.table.revealed == nil)
+            #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == 11)
+        }
+    }
+
+    /// AppKit reports the moved caret before it reports the edit that moved it.
+    @Test(arguments: [EditorPlatform.iOS, .macOS])
+    func aCaretThatMovesBeforeItsEditCommitsKeepsTheTableRevealed(platform: EditorPlatform) async {
+        let moved = CaretTable(gridRows: 4, span: TextSpan(length: 30, location: 11), tokens: [7, 8])
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+        let log = ActionLog(pipe)
+        await reveal(in: pipe)
+        log.actions = []
+        await pipe.send(\.editChange, .prepare(activeTokens: [5, 6], span: TextSpan(length: 3, location: 0)))
+        await pipe.send(\.selectionChange, select(15, table: moved))
+        #expect(pipe.session.table == TableSessionStage(revealed: 8))
+        #expect(pipe.value(\.tableStep) == nil)
+        await pipe.send(\.editChange, .commit(
+            backticks: 0, facts: select(15, table: moved).facts, fallback: TextSpan()
+        ))
+        #expect(pipe.session.table == TableSessionStage(revealed: 11))
+        #expect(pipe.session.activeTokens == [7, 8])
+        #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == nil)
+        #expect(log.tableWrites.isEmpty)
+    }
+
+    /// The write that precedes a reveal still finds the caret where it was.
+    @Test func aRevealSurvivesTheEditsThatPrecedeItsCaret() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.tableIntent, .revealTable(location: 8, source: 8))
+        await pipe.send(\.editChange, .commit(backticks: 0, facts: select(50).facts, fallback: TextSpan()))
+        #expect(pipe.session.table == TableSessionStage(cell: .leaving, revealed: 8))
+        await pipe.send(\.selectionChange, select(8, table: table))
+        await pipe.send(\.tableIntent, .left)
+        #expect(pipe.session.table == TableSessionStage(revealed: 8))
+        #expect(pipe.session.activeTokens == [5, 6])
+    }
+
+    @Test func uiKitIgnoresTheCaretWhileAnEditIsPending() async {
+        for platform in [EditorPlatform.iOS, .macOS] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+            await pipe.send(\.isFocused, true)
+            await pipe.send(\.editChange, .prepare(activeTokens: nil, span: TextSpan(length: 1, location: 9)))
+            await pipe.send(\.selectionChange, select(10, table: table))
+            #expect((pipe.value(\.tableStep) != nil) == (platform == .macOS))
+        }
+    }
+
+    // MARK: CaretStage
+
+    @Test func caretRemembersItsLastMoveUntilARebuild() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.selectionChange, select(4))
+        await pipe.send(\.selectionChange, select(9, length: 3))
+        #expect(pipe.value(\.caret) == CaretStage(
+            current: TextSpan(length: 3, location: 9), previous: TextSpan(location: 4)
+        ))
+        await pipe.send(\.editChange, edited(12))
+        #expect(pipe.value(\.caret)?.current == TextSpan(location: 12))
+        await pipe.send(\.rebuilt, rebuilt(at: 2))
+        #expect(pipe.value(\.caret) == CaretStage(current: TextSpan(location: 2)))
+        await pipe.send(\.change, update("a", externalChanged: true))
+        #expect(pipe.value(\.caret) == CaretStage())
+    }
+
+    @Test func aKeyboardMoveIsRevealedFromWhereItStarted() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.selectionChange, select(4, length: 6))
+        for (interaction, reveals) in [
+            (SelectionChange.Interaction.click, false), (.drag, false), (.keyboard, true), (.leftTable, true),
+            (.other, false),
+        ] {
+            await pipe.send(\.selectionChange, select(4, interaction: interaction, length: 6))
+            #expect(pipe.value(\.restyleStep)?.settling == .selection(
+                previous: TextSpan(length: 6, location: 4), revealsCaret: reveals
+            ))
+        }
+        await pipe.send(\.editChange, .prepare(activeTokens: nil, span: TextSpan(length: 1, location: 4)))
+        await pipe.send(\.selectionChange, select(5, interaction: .keyboard))
+        #expect(pipe.value(\.restyleStep)?.settling == .selection(
+            previous: TextSpan(length: 6, location: 4), revealsCaret: false
+        ))
+    }
+
+    // MARK: PendingEditStage
+
+    @Test func aPreparedEditEndsWhenItCommitsIsRefusedOrIsRebuilt() async {
+        let prepared = PreparedEdit(activeTokens: [2], span: selection)
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        func prepare() async {
+            await pipe.send(\.editChange, .prepare(activeTokens: [2], span: selection))
+            #expect(pipe.value(\.pendingEdit) == PendingEditStage(prepared: prepared))
+        }
+        await prepare()
+        await pipe.send(\.editChange, edited(5))
+        #expect(pipe.value(\.finishedEdit)?.prepared == prepared)
+        #expect(pipe.value(\.pendingEdit) == PendingEditStage())
+        await prepare()
+        await pipe.send(\.editChange, .cancel)
+        #expect(pipe.value(\.pendingEdit) == PendingEditStage())
+        await pipe.send(\.editChange, edited(6))
+        #expect(pipe.value(\.finishedEdit)?.prepared == nil)
+        await prepare()
+        await pipe.send(\.rebuilt, rebuilt(at: 0))
+        #expect(pipe.value(\.pendingEdit) == PendingEditStage())
+    }
+
+    // MARK: RestylePlanningStage
+
+    @Test func editConsumesOriginalSpanAndTokensEvenOnFenceChange() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.rebuilt, rebuilt(at: 2, activeTokens: [1], backticks: 2))
+        await pipe.send(\.editChange, .prepare(activeTokens: [2], span: selection))
+        await pipe.send(\.selectionChange, select(4, activeTokens: [3]))
+        #expect(pipe.value(\.restyleStep)?.plan == nil)
+        #expect(pipe.value(\.pendingEdit)?.isPending == true)
+        await pipe.send(\.editChange, edited(5, activeTokens: [4], backticks: 3, generation: 9))
+        #expect(pipe.value(\.restyleStep)?.plan == RestylePlan(
+            activeTokens: [4], caret: 5, editedSpan: selection, previousActiveTokens: [2], previousCaret: 2,
+            scope: .document, showsCaret: true, storageGeneration: 9
+        ))
+        #expect(pipe.value(\.pendingEdit)?.isPending == false)
+        await pipe.send(\.editChange, edited(6, backticks: 3, generation: 10))
+        #expect(pipe.value(\.restyleStep)?.plan == RestylePlan(
+            activeTokens: [], caret: 6, editedSpan: TextSpan(location: 6), previousActiveTokens: [4], previousCaret: 5,
+            scope: .edit, showsCaret: true, storageGeneration: 10
+        ))
+    }
+
+    @Test func caretOnlyRestylesOnChangeAndDragReplaysOnce() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.rebuilt, rebuilt(at: 2, activeTokens: [1]))
+        await pipe.send(\.selectionChange, select(3, activeTokens: [1]))
+        #expect(pipe.value(\.restyleStep)?.plan == nil)
+        await pipe.send(\.selectionChange, select(8, interaction: .drag))
+        #expect(pipe.value(\.restyleStep)?.plan == nil)
+        await pipe.send(\.selectionChange, select(9, activeTokens: [1]))
+        #expect(pipe.value(\.restyleStep)?.plan?.previousCaret == 3)
+        await pipe.send(\.selectionChange, select(9, activeTokens: [1]))
+        #expect(pipe.value(\.restyleStep)?.plan == nil)
+        await pipe.send(\.selectionChange, select(9, activeTokens: [1], task: TextSpan(length: 5, location: 7)))
+        #expect(pipe.value(\.restyleStep)?.plan != nil)
+        await pipe.send(\.isEditable, false)
+        await pipe.send(\.selectionChange, select(9, activeTokens: [1]))
+        #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [])
+        #expect(pipe.value(\.restyleStep)?.plan?.previousActiveTokens == [1])
+    }
+
+    @Test func onlyUIKitRestylesForAnotherParagraph() async {
+        for platform in [EditorPlatform.iOS, .macOS] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+            await pipe.send(\.isFocused, true)
+            await pipe.send(\.rebuilt, rebuilt(at: 2))
+            await pipe.send(\.selectionChange, select(30, paragraph: TextSpan(length: 5, location: 28)))
+            #expect((pipe.value(\.restyleStep)?.plan != nil) == (platform == .iOS))
+        }
+    }
+
+    @Test func uiKitShowsNoCaretWithoutFocus() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        await pipe.send(\.selectionChange, select(3, activeTokens: [1]))
+        #expect(pipe.value(\.restyleStep)?.plan == nil)
+        await pipe.send(\.isFocused, true)
+        await pipe.send(\.restyleChange, .focus(facts: select(3, activeTokens: [1]).facts, spans: []))
+        #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [1])
+        #expect(pipe.value(\.restyleStep)?.plan?.showsCaret == true)
+        await pipe.send(\.isFocused, false)
+        await pipe.send(\.restyleChange, .focus(facts: select(3, activeTokens: [1]).facts, spans: []))
+        #expect(pipe.value(\.restyleStep)?.plan?.previousActiveTokens == [1])
+        #expect(pipe.session.activeTokens.isEmpty)
+    }
+
+    @Test func writingToolsRestylesOnlyRewritesOnMacOS() async {
+        for (platform, length, restyles) in [
+            (EditorPlatform.iOS, 20, false), (.macOS, 3, false), (.macOS, 20, true),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.change, each: [
+                .beginWritingTools(selection: selection), .editWritingTools(length: length),
+            ])
+            await pipe.send(\.editChange, edited(5))
+            #expect((pipe.value(\.restyleStep)?.plan != nil) == restyles)
+            #expect(pipe.value(\.restyleStep)?.plan?.editedSpan == (restyles ? selection : nil))
+            // The session keeps the caret and scroll position, however either one moves.
+            await pipe.send(\.selectionChange, select(6, interaction: .keyboard))
+            #expect(!log.actions.contains { if case .settle = $0 { true } else { false } })
+            await pipe.send(\.change, .endWritingTools(externalChanged: false))
+            await pipe.send(\.editChange, edited(7))
+            #expect(pipe.value(\.restyleStep)?.settling == .edit)
+        }
+    }
+
+    @Test func replacementClearsStyleHistory() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        await pipe.send(\.rebuilt, rebuilt(at: 5, activeTokens: [4], backticks: 2))
+        await pipe.send(\.change, edit(1))
+        #expect(pipe.session.hasStyledDocument)
+        await pipe.send(\.change, update("a", externalChanged: true))
+        #expect(pipe.value(\.restyle) == RestylePlanningStage())
+        #expect(!pipe.session.hasStyledDocument)
+    }
+
+    @Test func widthRestyleWaitsForQuietAndCancelsOnContentReset() async {
+        let clock = TestClock()
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { clock }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, update("a"))
+        await pipe.send(\.widthChanged)
+        clock.advance(by: .milliseconds(100))
+        await pipe.send(\.widthChanged)
+        #expect(clock.sleeperCount == 1)
+        await pipe.send(\.change, each: [edit(1), .baseline, update("a", externalChanged: true, matchesNative: true)])
+        #expect(clock.sleeperCount == 1)
+        clock.advance(by: .milliseconds(149))
+        await pipe.settle()
+        #expect(!log.actions.contains(.restyleWidth))
+        clock.advance(by: .milliseconds(1))
+        await pipe.settle()
+        #expect(log.actions.filter { $0 == .restyleWidth }.count == 1)
+        for change in [update("other"), update("other", externalChanged: true)] {
+            await pipe.send(\.widthChanged)
+            await pipe.send(\.change, change)
+            #expect(clock.sleeperCount == 0)
+        }
+        clock.advance(by: .seconds(1))
+        await pipe.settle()
+        #expect(log.actions.filter { $0 == .restyleWidth }.count == 1)
+    }
+
+    // MARK: CodeBlockDeliveryStage
+
+    @Test func newSubscriberHearsOneMeasurementHoweverOftenItIsRequested() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.codeBlockChange, .request)
+        #expect(log.actions.isEmpty)
+        await pipe.send(\.codeBlockChange, each: [.attach, .request, .replay, .request])
+        #expect(log.actions == [.measureCodeBlocks(ensuresLayout: true)])
+        await pipe.send(\.codeBlockChange, .codeBlocksMeasured(changed: false, ensuredLayout: true))
+        #expect(log.actions.last == .deliverCodeBlocks)
+        log.actions = []
+        await pipe.send(\.codeBlockChange, .request)
+        await pipe.send(\.codeBlockChange, .codeBlocksMeasured(changed: false, ensuredLayout: false))
+        #expect(log.actions == [.measureCodeBlocks(ensuresLayout: false)])
+        await pipe.send(\.codeBlockChange, .codeBlocksMeasured(changed: true, ensuredLayout: false))
+        #expect(log.actions.last == .deliverCodeBlocks)
+        await pipe.send(\.codeBlockChange, .replay)
+        await pipe.send(\.codeBlockChange, .codeBlocksMeasured(changed: false, ensuredLayout: false))
+        #expect(log.actions.last == .deliverCodeBlocks)
+        log.actions = []
+        await pipe.send(\.codeBlockChange, each: [.request, .detach])
+        #expect(log.actions.isEmpty)
+    }
+
+    @Test func writingToolsHoldsMeasurementsUntilItEnds() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.systemWritingTools, true)
+        await pipe.send(\.codeBlockChange, each: [.attach, .measure])
+        #expect(log.actions.isEmpty)
+        await pipe.send(\.systemWritingTools, false)
+        #expect(log.actions == [.measureCodeBlocks(ensuresLayout: true)])
+    }
+
+    @Test func measuringHappensAtOnceUnlessItHasToWait() {
+        for (holdsUpdates, isUpdating) in [(false, false), (false, true), (true, false)] {
+            let waits = holdsUpdates || isUpdating
+            #expect(CodeBlockDeliveryStage(hasSubscriber: true).receiving(
+                .measure, holdsUpdates: holdsUpdates, isDue: false, isUpdating: isUpdating, widthChanged: false
+            ) == (
+                CodeBlockDeliveryStage(hasSubscriber: true, isPending: waits),
+                waits ? nil : .measure(ensuresLayout: true)
+            ))
+        }
+    }
+
+    @Test func contentResetForgetsLayoutButKeepsTheSubscriber() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, update("a"))
+        await pipe.send(\.codeBlockChange, .attach)
+        await pipe.send(\.codeBlockChange, .codeBlocksMeasured(changed: true, ensuredLayout: true))
+        await pipe.send(\.change, update("b"))
+        #expect(pipe.value(\.codeBlocks) == CodeBlockDeliveryStage(hasSubscriber: true))
+        await pipe.send(\.codeBlockChange, .replay)
+        #expect(log.actions.last == .measureCodeBlocks(ensuresLayout: true))
+        await pipe.send(\.codeBlockChange, .layoutEnsured)
+        await pipe.send(\.widthChanged)
+        #expect(log.actions.last == .measureCodeBlocks(ensuresLayout: true))
+    }
+
+    // MARK: PresentationFlushStage
+
+    @Test func presentationRequestsShareOneFlush() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.presentationWork, each: [
+            PresentationWork(annotations: .all), PresentationWork(tables: true),
+            PresentationWork(annotations: .visible, tables: true),
+        ])
+        #expect(log.actions == [.present(PresentationWork(annotations: .all, tables: true))])
+        #expect(pipe.value(\.presentation) == PresentationFlushStage())
+    }
+
+    @Test func theWiderAnnotationRequestWins() {
+        typealias Annotations = PresentationWork.Annotations
+        let requests: [(Annotations, Annotations, Annotations)] = [
+            (.none, .none, .none), (.none, .visible, .visible), (.visible, .visible, .visible),
+            (.none, .all, .all), (.visible, .all, .all), (.all, .all, .all),
+        ]
+        for (first, second, merged) in requests {
+            #expect(first.merging(second) == merged)
+            #expect(second.merging(first) == merged)
+        }
+    }
+
+    @Test func contentResetDropsOverlayWorkButStillTellsTheController() async {
+        #expect(PresentationFlushStage(pending: PresentationWork(annotations: .all, tables: true)).receiving(
+            nil, contentReset: true, isDue: false, isUpdating: true, sessionChanged: false
+        ) == (PresentationFlushStage(pending: PresentationWork(controller: true)), nil))
+
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.change, each: [update("a"), update("b")])
+        #expect(log.actions == [
+            .updateDocument(.keep),
+            .updateDocument(.switchDocument(from: "a")),
+            .present(PresentationWork(controller: true)),
+        ])
+    }
+
+    @Test func sessionReachesTheControllerAfterAViewUpdate() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.isFocused, true)
+        #expect(log.actions == [.present(PresentationWork(controller: true))])
+        log.actions = []
+        var whenItChanged: [EditorAction] = []
+        pipe.observeTurn = { turn in
+            let snapshot = MarkdownEditorPipeline.EffectSnapshot(turn: turn)
+            if snapshot.sessionChange != nil { whenItChanged += snapshot.actions ?? [] }
+            log.actions += snapshot.actions ?? []
+        }
+        await pipe.send(\.isUpdating, true)
+        await pipe.send(\.isFocused, false)
+        await pipe.send(\.isUpdating, false)
+        #expect(whenItChanged.isEmpty)
+        #expect(log.actions == [.present(PresentationWork(controller: true))])
+    }
+
+    /// Telling the controller at once covers what it was still owed, not the overlays.
+    @Test(arguments: [false, true])
+    func aChangedSessionOvertakesPendingOverlays(isUpdating: Bool) {
+        let waiting = PresentationWork(controller: true, tables: true)
+        #expect(PresentationFlushStage(pending: waiting).receiving(
+            nil, contentReset: false, isDue: false, isUpdating: isUpdating, sessionChanged: true
+        ) == (
+            PresentationFlushStage(pending: isUpdating ? waiting : PresentationWork(tables: true)),
+            isUpdating ? nil : PresentationWork(controller: true)
+        ))
+    }
+
+    @Test func actionsKeepOneOrderWithinATurn() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
+        let log = ActionLog(pipe)
+        await pipe.send(\.selectionChange, select(4, activeTokens: [1], interaction: .keyboard))
+        #expect(log.actions.map(\.name) == ["restyle", "settle", "present"])
+        log.actions = []
+        await pipe.send(\.editChange, edited(5, activeTokens: [2]))
+        #expect(log.actions.map(\.name) == ["restyle", "settle", "present"])
+    }
+
+    // MARK: Paragraph selection
+
+    @Test func platformsScopeParagraphsDifferently() {
+        let text = "one\n\nthree $x$\nfour" as NSString
+        let formula = MarkdownToken(
+            kind: .inlineLatex, range: text.range(of: "$x$"), contentRange: text.range(of: "x"), markerRanges: []
+        )
+        func paragraphs(_ caret: Int, from previous: Int, on platform: EditorPlatform) -> Set<NSRange> {
+            Set(restyledParagraphs(in: text, plan: RestylePlan(
+                activeTokens: [], caret: caret, previousActiveTokens: [], previousCaret: previous,
+                scope: .selection, showsCaret: true, storageGeneration: 0
+            ), platform: platform, tokens: [formula]))
+        }
+        let third = text.paragraphRange(for: text.range(of: "three"))
+        let fourth = text.paragraphRange(for: text.range(of: "four"))
+        #expect(paragraphs(fourth.location, from: third.location, on: .iOS) == [third, fourth])
+        // At the end of a text whose last line is empty, AppKit also restyles the line above.
+        let ended = "one\n" as NSString
+        let plan = RestylePlan(
+            activeTokens: [], caret: 4, previousActiveTokens: [], scope: .selection, showsCaret: true, storageGeneration: 0
+        )
+        let above = NSRange(location: 0, length: 4)
+        #expect(restyledParagraphs(in: ended, plan: plan, platform: .macOS, tokens: []).contains(above))
+        #expect(!restyledParagraphs(in: ended, plan: plan, platform: .iOS, tokens: []).contains(above))
+    }
+
+    @Test func editedParagraphsIncludeTheirNeighbors() {
+        let text = "a\nb\nc\nd\ne" as NSString
+        var plan = RestylePlan(
+            activeTokens: [], caret: 4, editedSpan: TextSpan(length: 1, location: 4), previousActiveTokens: [],
+            scope: .edit, showsCaret: true, storageGeneration: 0
+        )
+        let paragraphs = Set(restyledParagraphs(in: text, plan: plan, platform: .macOS, tokens: []))
+        #expect(paragraphs == [2, 4, 6].reduce(into: []) { $0.insert(NSRange(location: $1, length: 2)) })
+        plan.editedSpan = TextSpan(length: 40, location: 90)
+        #expect(restyledParagraphs(in: text, plan: plan, platform: .macOS, tokens: []).allSatisfy {
+            NSMaxRange($0) <= text.length
+        })
+    }
+
+    // MARK: Helpers
+
+    /// Records every action in the order a mounted host would perform them.
+    @MainActor
+    private final class ActionLog {
+        var actions: [EditorAction] = []
+        /// Without the updates the controller hears about as a consequence.
+        var decisions: [EditorAction] {
+            actions.filter {
+                if case .present = $0 { false } else { true }
+            }
+        }
+
+        var publications: [UInt64] {
+            actions.compactMap { if case let .publishBinding(revision) = $0 { revision } else { nil } }
+        }
+
+        var tableWrites: [TableWrite] {
+            actions.compactMap { if case let .writeTable(write) = $0 { write } else { nil } }
+        }
+
+        init(_ pipe: TestPipe<MarkdownEditorPipeline>) {
+            pipe.observeTurn = { [weak self] turn in
+                self?.actions += MarkdownEditorPipeline.EffectSnapshot(turn: turn).actions ?? []
+            }
+        }
+    }
+
+    private func edit(_ revision: UInt64) -> DocumentChange {
+        .native(deferred: true, dirty: true, revision: revision)
+    }
+
+    private func edited(
+        _ caret: Int, activeTokens: Set<Int> = [], backticks: Int = 0, generation: UInt64 = 0
+    ) -> PendingEditStage.Change {
+        .commit(backticks: backticks, facts: RestyleFacts(
+            activeTokens: activeTokens, caret: CaretContext(location: caret), storageGeneration: generation
+        ), fallback: TextSpan(location: caret))
+    }
+
+    /// One sentence without a word or mark that could join a second concept to the first.
+    private func namesOneConcept(_ claim: String) -> Bool {
+        let words = claim.lowercased().split { !$0.isLetter && $0 != "'" }.map(String.init)
+        return !words.isEmpty && claim.dropLast().allSatisfy { $0.isLetter || $0 == " " } && claim.last == "."
+            && Set(words).isDisjoint(with: ["also", "and", "as", "both", "or", "plus", "with"])
+    }
+
+    /// Opens `table` as Markdown the way the shell does.
+    private func reveal(in pipe: TestPipe<MarkdownEditorPipeline>) async {
+        await pipe.send(\.isFocused, true)
+        await pipe.send(\.tableIntent, .revealTable(location: 8, source: 8))
+        await pipe.send(\.selectionChange, select(8, table: table))
+        await pipe.send(\.tableIntent, .left)
+        #expect(pipe.session.table == TableSessionStage(revealed: 8))
+        #expect(pipe.session.activeTokens == [5, 6])
+    }
+
+    private func rebuilt(at caret: Int, activeTokens: Set<Int> = [], backticks: Int = 0) -> RebuiltDocument {
+        RebuiltDocument(
+            activeTokens: activeTokens, backticks: backticks, caret: CaretContext(location: caret),
+            selection: TextSpan(location: caret)
+        )
+    }
+
+    private func select(
+        _ caret: Int,
+        activeTokens: Set<Int> = [],
+        followsLink: Bool = false,
+        interaction: SelectionChange.Interaction = .other,
+        length: Int = 0,
+        paragraph: TextSpan = TextSpan(),
+        table: CaretTable? = nil,
+        task: TextSpan? = nil
+    ) -> SelectionChange {
+        SelectionChange(
+            facts: RestyleFacts(
+                activeTokens: activeTokens,
+                caret: CaretContext(location: caret, paragraph: paragraph, task: task),
+                storageGeneration: 0,
+                table: table
+            ),
+            followsLink: followsLink,
+            interaction: interaction,
+            selection: TextSpan(length: length, location: caret)
+        )
+    }
+
+    private func update(
+        _ documentId: String, externalChanged: Bool = false, matchesNative: Bool = false
+    ) -> DocumentChange {
+        .update(documentId: documentId, externalChanged: externalChanged, matchesNative: matchesNative)
+    }
+}
+
+private extension EditorAction {
+    var name: String { String(String(describing: self).prefix { $0 != "(" }) }
+}
+
+/// In a mounted editor each deferred action takes one main-actor hop, and an
+/// edit made by a callback starts another.
+@MainActor
+func drainEditorCallbacks() async {
+    for _ in 0..<2 {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+}

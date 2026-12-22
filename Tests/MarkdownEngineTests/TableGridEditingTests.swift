@@ -20,6 +20,7 @@ struct TableGridEditingTests {
     final class Box { var text: String; init(_ t: String) { text = t } }
 
     /// The editor hosted in an off-screen window; keep it alive for the test.
+    @MainActor
     struct Harness {
         let window: NSWindow
         let box: Box
@@ -54,11 +55,18 @@ struct TableGridEditingTests {
         }
     }
 
-    private func makeHarness(_ text: String) async -> Harness {
+    private func makeHarness(_ text: String, controller: MarkdownEditorController? = nil) async -> Harness {
+        let harness = mount(text, controller: controller)
+        await harness.spin(0.5)
+        return harness
+    }
+
+    private func mount(_ text: String, controller: MarkdownEditorController? = nil) -> Harness {
         _ = NSApplication.shared
         let box = Box(text)
         let binding = Binding(get: { box.text }, set: { box.text = $0 })
-        let root = NativeTextViewWrapper(text: binding, fontName: "Helvetica", fontSize: 14)
+        var root = NativeTextViewWrapper(text: binding, fontName: "Helvetica", fontSize: 14)
+        root.controller = controller
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 640, height: 480),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false
@@ -66,9 +74,7 @@ struct TableGridEditingTests {
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: root)
         window.orderFrontRegardless()
-        let harness = Harness(window: window, box: box)
-        await harness.spin(0.5)
-        return harness
+        return Harness(window: window, box: box)
     }
 
     /// Writes the window's content to `path` for visual inspection when
@@ -92,11 +98,66 @@ struct TableGridEditingTests {
         snapshot(h, "grid-initial")
     }
 
+    enum Commit: CaseIterable {
+        case leave, move, teardown
+    }
+
+    @Test(arguments: Commit.allCases, [false, true])
+    func tableWriteBackResolvesShiftedOrDeletedTable(commit: Commit, deleted: Bool) async throws {
+        let h = await makeHarness(doc)
+        defer { h.window.close() }
+        let view = try #require(h.textView)
+        let storage = try #require(view.textStorage)
+        let grid = try #require(h.grid)
+        grid.beginEditing(column: 0, row: 1)
+        let editor = try #require(grid.field?.currentEditor() as? NSTextView)
+        editor.string = "edited"
+        var expected = grid.info.table
+        expected[1, 0] = "edited"
+
+        // Commit before the scheduled overlay update, with the stale range still in bounds.
+        let prefix = "Another paragraph 🌍\n"
+        let prose = "This paragraph replaces the table and must survive intact."
+        if deleted {
+            storage.replaceCharacters(in: grid.info.sourceRange, with: prose)
+        } else {
+            storage.insert(NSAttributedString(string: prefix), at: 0)
+        }
+        switch commit {
+        case .leave:
+            editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        case .move:
+            editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+            #expect(view.session.table.pending?.tableLocation == (deleted ? nil : (prefix + "Intro\n\n").utf16.count))
+        case .teardown:
+            view.removeAllWideTableOverlays(commitPendingEdits: true)
+        }
+        let body = deleted ? prose : expected.markdown()
+        #expect(view.string == (deleted ? "" : prefix) + "Intro\n\n" + body + "\n\nOutro")
+    }
+
+    @Test func tableCellCommitSurvivesTypingImmediatelyAboveTable() async throws {
+        let h = await makeHarness(doc.replacingOccurrences(of: "Intro\n\n", with: "Intro\n"))
+        defer { h.window.close() }
+        let view = try #require(h.textView)
+        let grid = try #require(h.grid)
+        h.window.makeFirstResponder(view)
+        view.insertText("!", replacementRange: NSRange(location: "Intro".utf16.count, length: 0))
+        try #require(view.string.hasPrefix("Intro!\n"))
+        grid.beginEditing(column: 0, row: 0)
+        let editor = try #require(grid.field?.currentEditor() as? NSTextView)
+        editor.string = "edited"
+        var expected = grid.info.table
+        expected[0, 0] = "edited"
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        #expect(view.string == "Intro!\n" + expected.markdown() + "\n\nOutro")
+    }
+
     @Test func editingACellRewritesTheMarkdown() async throws {
         let h = await makeHarness(doc)
         defer { h.window.close() }
         let grid = try #require(h.grid)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         await h.spin()
         #expect(h.field?.stringValue == "1")
         snapshot(h, "grid-editing")
@@ -109,10 +170,26 @@ struct TableGridEditingTests {
         snapshot(h, "grid-after-tab")
     }
 
+    @Test func tabFromAnUnchangedCellMovesAtOnceWithoutRewriting() async throws {
+        let h = await makeHarness(doc)
+        defer { h.window.close() }
+        let view = try #require(h.textView)
+        let grid = try #require(h.grid)
+        grid.beginEditing(column: 0, row: 1)
+        let editor = try #require(grid.field?.currentEditor() as? NSTextView)
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        #expect(grid.editingCell?.row == 1)
+        #expect(grid.editingCell?.column == 1)
+        #expect(view.session.table == TableSessionStage(cell: .editing(
+            TableCellFocus(column: 1, row: 1, tableLocation: grid.info.sourceRange.location)
+        )))
+        #expect(view.string == doc)
+    }
+
     @Test func tabPastLastCellAddsARow() async throws {
         let h = await makeHarness(doc)
         defer { h.window.close() }
-        try #require(h.grid).beginEditing(row: 1, column: 1)
+        try #require(h.grid).beginEditing(column: 1, row: 1)
         await h.spin()
         await h.type("", then: #selector(NSResponder.insertTab(_:)))
         let table = try #require(MarkdownTable(source: h.box.text.components(separatedBy: "\n\n")[1]))
@@ -123,7 +200,7 @@ struct TableGridEditingTests {
     @Test func escapeDiscardsTheCellEdit() async throws {
         let h = await makeHarness(doc)
         defer { h.window.close() }
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         await h.type("changed", then: #selector(NSResponder.cancelOperation(_:)))
         #expect(h.box.text == doc)
@@ -133,7 +210,7 @@ struct TableGridEditingTests {
     @Test func editIsOneUndoStep() async throws {
         let h = await makeHarness(doc)
         defer { h.window.close() }
-        try #require(h.grid).beginEditing(row: 0, column: 1)
+        try #require(h.grid).beginEditing(column: 1, row: 0)
         await h.spin()
         await h.type("B", then: #selector(NSResponder.insertNewline(_:)))
         #expect(h.box.text.contains("| a   | bB  |"))
@@ -191,15 +268,200 @@ struct TableGridEditingTests {
         await h.spin()
         let tv = try #require(h.textView)
         let start = (doc as NSString).range(of: "| a").location
-        #expect(tv.coordinator?.revealedTableLocation == start)
+        #expect(tv.session.table.revealed == start)
         #expect(h.grid == nil)   // raw source, no overlay
         #expect(h.window.firstResponder === tv)
         snapshot(h, "edit-as-markdown")
 
         tv.setSelectedRange(NSRange(location: 0, length: 0))
         await h.spin()
-        #expect(tv.coordinator?.revealedTableLocation == nil)
+        #expect(tv.session.table.revealed == nil)
         #expect(h.grid != nil)
+    }
+
+    /// AppKit moves the caret into the table while the deletion is still pending.
+    @Test func deletingBackwardIntoATableOpensItsLastRow() async throws {
+        let h = await makeHarness("| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro")
+        defer { h.window.close() }
+        let tv = try #require(h.textView)
+        h.window.makeFirstResponder(tv)
+        tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "\n\n").location + 1, length: 0))
+        await drainEditorCallbacks()
+        tv.deleteBackward(nil)
+        #expect(tv.string == "| a | b |\n|---|---|\n| 1 | 2 |\nOutro")
+        #expect(tv.session.table.active == TableCellFocus(column: 0, row: 1, tableLocation: 0))
+    }
+
+    private let twoTables = "| a | b |\n|---|---|\n| 1 | 2 |\n\nBetween\n\n| c | d |\n|---|---|\n| 3 | 4 |\n\nOutro"
+
+    /// Mounts without waiting on the clock: the main queue is all an editor needs to settle.
+    private func mountTwoTables() async -> Harness {
+        let h = mount(twoTables)
+        h.window.contentView?.layoutSubtreeIfNeeded()
+        await drainEditorCallbacks()
+        return h
+    }
+
+    /// Presses the mouse in a grid's cell.
+    private func click(_ grid: TableGridView, column: Int, row: Int) throws {
+        let cell = grid.info.layout.cellRect(row: row, column: column)
+        let window = try #require(grid.window)
+        grid.mouseDown(with: try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: grid.convert(CGPoint(x: cell.midX, y: cell.midY), to: nil),
+            modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        )))
+    }
+
+    private func showsGrid(_ tv: NativeTextView, at location: Int) -> Bool {
+        tv.textStorage?.attribute(.tableRenderInfo, at: location, effectiveRange: nil) != nil
+    }
+
+    /// Shows the table with `header` as Markdown and starts editing a cell of the other one.
+    private func editBesideRevealedSource(_ h: Harness, header: String) async throws -> TableGridView {
+        let tv = try #require(h.textView)
+        let start = (tv.string as NSString).range(of: header).location
+        try #require(tv.grids.count == 2)
+        try #require(tv.grid(at: start)).revealSource()
+        await drainEditorCallbacks()
+        try #require(tv.session.table == TableSessionStage(revealed: start))
+        try #require(!showsGrid(tv, at: start))
+        let other = try #require(tv.grids.first)
+        try click(other, column: 0, row: 1)
+        #expect(tv.editingCellField === other.field)
+        #expect(tv.session.table.revealed == start)
+        #expect(!showsGrid(tv, at: start))
+        await drainEditorCallbacks()
+        #expect(tv.grids.count == 1)
+        return other
+    }
+
+    /// Only a caret that leaves the source closes it, and a click on another table leaves the
+    /// caret behind. Editing the table above moves the revealed one without closing it.
+    @Test(arguments: ["| a", "| c"])
+    func clickingAnotherTableKeepsRevealedSourceOpen(header: String) async throws {
+        let h = await mountTwoTables()
+        defer { h.window.close() }
+        let other = try await editBesideRevealedSource(h, header: header)
+        let tv = try #require(h.textView)
+        let editor = try #require(other.field?.currentEditor() as? NSTextView)
+        editor.insertText("0 **bold**", replacementRange: editor.selectedRange())
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        let start = (tv.string as NSString).range(of: header).location
+        #expect(tv.string.contains("0 **bold** |"))
+        #expect(tv.session.table.revealed == start)
+        #expect(!showsGrid(tv, at: start))
+        await drainEditorCallbacks()
+        #expect(tv.session.table.revealed == start)
+        #expect(!showsGrid(tv, at: start))
+        #expect(tv.grids.count == 1)
+
+        // Clicking back into the source keeps it open under the caret.
+        h.window.makeFirstResponder(tv)
+        tv.setSelectedRange(NSRange(location: start + 3, length: 0))
+        await drainEditorCallbacks()
+        #expect(tv.session.table == TableSessionStage(revealed: start))
+        #expect(!showsGrid(tv, at: start))
+
+        tv.setSelectedRange(NSRange(location: (tv.string as NSString).range(of: "Between").location, length: 0))
+        #expect(tv.session.table == TableSessionStage())
+        #expect(showsGrid(tv, at: start))
+        await drainEditorCallbacks()
+        #expect(tv.grids.count == 2)
+    }
+
+    /// Leaving a grid puts the caret beside it, outside the revealed source.
+    @Test(arguments: ["| a", "| c"])
+    func leavingAnotherTableCollapsesRevealedSourceAtOnce(header: String) async throws {
+        let h = await mountTwoTables()
+        defer { h.window.close() }
+        let other = try await editBesideRevealedSource(h, header: header)
+        let tv = try #require(h.textView)
+        let editor = try #require(other.field?.currentEditor() as? NSTextView)
+        editor.insertText("0 **bold**", replacementRange: editor.selectedRange())
+        editor.doCommand(by: #selector(NSResponder.moveDown(_:)))
+        #expect(tv.string.contains("0 **bold** |"))
+        #expect(tv.session.table == TableSessionStage())
+        #expect(showsGrid(tv, at: (tv.string as NSString).range(of: header).location))
+        await drainEditorCallbacks()
+        #expect(tv.grids.count == 2)
+    }
+
+    /// Showing another table as Markdown moves the caret, so only one is ever open.
+    @Test func revealingAnotherTableCollapsesTheFirst() async throws {
+        let h = await mountTwoTables()
+        defer { h.window.close() }
+        let other = try await editBesideRevealedSource(h, header: "| a")
+        let tv = try #require(h.textView)
+        other.revealSource()
+        let start = (tv.string as NSString).range(of: "| c").location
+        #expect(tv.session.table == TableSessionStage(revealed: start))
+        #expect(!showsGrid(tv, at: start))
+        #expect(showsGrid(tv, at: 0))
+        await drainEditorCallbacks()
+        #expect(tv.grids.map(\.info.sourceRange.location) == [0])
+    }
+
+    private struct ReplacedImages: ImageProvider {
+        func fingerprint() -> AnyHashable { "replaced" }
+        func image(for _: ImageRequest) -> PlatformImage? { nil }
+    }
+
+    /// The caret never moves, so nothing else would collapse a table the change left raw.
+    @Test(arguments: [false, true])
+    func appearanceChangeCollapsesRevealedSourceAtOnce(alsoReplacesImages: Bool) async throws {
+        let h = await makeHarness(doc)
+        defer { h.window.close() }
+        try runMenu(h, "Edit as Markdown", row: 1, column: 0)
+        await drainEditorCallbacks()
+        let tv = try #require(h.textView)
+        let start = (doc as NSString).range(of: "| a").location
+        try #require(tv.session.table.revealed == start)
+        try #require(tv.textStorage?.attribute(.tableRenderInfo, at: start, effectiveRange: nil) == nil)
+
+        let host = try #require(h.window.contentView as? NSHostingView<NativeTextViewWrapper>)
+        host.rootView.configuration.appearanceRevision = "dark"
+        if alsoReplacesImages { host.rootView.configuration.services.images = ReplacedImages() }
+        host.layoutSubtreeIfNeeded()
+        #expect(tv.session.table.revealed == nil)
+        #expect(tv.textStorage?.attribute(.tableRenderInfo, at: start, effectiveRange: nil) != nil)
+        await drainEditorCallbacks()
+        #expect(h.grid != nil)
+        #expect(tv.string == doc)
+    }
+
+    /// Both fields are open while focus moves, and neither direction may read the wrong one.
+    @Test func movingToAnotherTableShowsTheNewCellsFormattingAtOnce() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeHarness(
+            "| plain |\n|---|\n| x |\n\nBetween\n\n| **bold** |\n|---|\n| y |\n\nOutro", controller: controller
+        )
+        defer { h.window.close() }
+        let tv = try #require(h.textView)
+        let grids = tv.grids.sorted { $0.info.sourceRange.location < $1.info.sourceRange.location }
+        try #require(grids.count == 2)
+        for (from, to) in [(grids[0], grids[1]), (grids[1], grids[0])] {
+            from.beginEditing(column: 0, row: 0)
+            var seen: [ObjectIdentifier?] = []
+            let watcher = NotificationCenter.default.addObserver(
+                forName: NSControl.textDidEndEditingNotification, object: from.field, queue: nil
+            ) { _ in
+                MainActor.assumeIsolated {
+                    #expect(tv.grids.compactMap(\.field).count == 2)
+                    seen.append(tv.editingCellField.map(ObjectIdentifier.init))
+                }
+            }
+            defer { NotificationCenter.default.removeObserver(watcher) }
+            to.beginEditing(column: 0, row: 0)
+            let field = try #require(to.field)
+            #expect(seen == [ObjectIdentifier(field)])
+            #expect(tv.editingCellField === field)
+            #expect(from.field == nil)
+            let editor = try #require(field.currentEditor() as? NSTextView)
+            #expect(controller.currentInlineStyles == MarkdownFormatting.inlineStyles(
+                for: editor.selectedRange(), inInlineText: editor.string
+            ))
+        }
     }
 }
 #endif

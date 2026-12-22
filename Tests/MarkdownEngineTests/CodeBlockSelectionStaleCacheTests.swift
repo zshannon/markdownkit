@@ -50,14 +50,14 @@ struct CodeBlockSelectionStaleCacheTests {
         let docA = "intro\n```swift\nlet alpha = 1\n```\ntrailing prose that pads the old document out well beyond the next one"
         let docB = "```python\nbeta = 2\n```\n"
         let (coordinator, tv) = makeEditor(docA)
-        coordinator.updateCodeBlockSelection(textView: tv, tokens: coordinator.parsedDocument(for: docA).tokens)
+        coordinator.updateCodeBlockSelection(tokens: coordinator.parsedDocument(for: docA).tokens)
 
         // The programmatic swap `updateNSView` performs, followed by its
         // deferred no-`parsed` refresh (closure #7 in the crash report).
         coordinator.rebuildTextStorageAndStyle(tv, from: docB)
         var received: [CodeBlockSelection]?
         coordinator.onCodeBlockSelectionChange = { received = $0 }
-        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection()
 
         let codes = (received ?? []).map(\.code)
         #expect(codes.contains(where: { $0.contains("beta") }))
@@ -74,12 +74,12 @@ struct CodeBlockSelectionStaleCacheTests {
         let docB = "This is an ordinary prose document with no code block at all. "
             + String(repeating: "More filler so it runs comfortably longer than the last one. ", count: 4)
         let (coordinator, tv) = makeEditor(docA)
-        coordinator.updateCodeBlockSelection(textView: tv, tokens: coordinator.parsedDocument(for: docA).tokens)
+        coordinator.updateCodeBlockSelection(tokens: coordinator.parsedDocument(for: docA).tokens)
 
         coordinator.rebuildTextStorageAndStyle(tv, from: docB)
         var received: [CodeBlockSelection]?
         coordinator.onCodeBlockSelectionChange = { received = $0 }
-        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection()
 
         #expect(received?.isEmpty == true)
     }
@@ -88,17 +88,35 @@ struct CodeBlockSelectionStaleCacheTests {
     func rebuildReplacesTheCache() {
         let docA = "intro\n```swift\nlet alpha = 1\n```\nmore"
         let (coordinator, tv) = makeEditor(docA)
-        coordinator.updateCodeBlockSelection(textView: tv, tokens: coordinator.parsedDocument(for: docA).tokens)
+        coordinator.updateCodeBlockSelection(tokens: coordinator.parsedDocument(for: docA).tokens)
         #expect(coordinator.cachedCodeBlockTokens.count == 1)
 
         coordinator.rebuildTextStorageAndStyle(tv, from: "no code here")
         #expect(coordinator.cachedCodeBlockTokens.isEmpty)
     }
 
-    private func drainMainQueue() async {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { continuation.resume() }
+    @Test func codeBlockSubscriberEditReachesTheBinding() async throws {
+        let controller = MarkdownEditorController()
+        let original = "intro\n```swift\nlet alpha = 1\n```\n"
+        var text = original
+        var editor = NativeTextViewWrapper(text: Binding(get: { text }, set: { text = $0 }))
+        editor.controller = controller
+        var inserted = false
+        editor.onCodeBlockSelectionChange = { blocks in
+            guard !inserted, !blocks.isEmpty else { return }
+            inserted = true
+            controller.insertText("Inserted ")
         }
+        let host = NSHostingView(rootView: editor)
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host.layoutSubtreeIfNeeded()
+        let view = try #require(controller.textView)
+        view.setSelectedRange(NSRange(location: 0, length: 0))
+        // The selection replay triggers a second effect for the native edit.
+        await drainEditorCallbacks()
+        await drainEditorCallbacks()
+        #expect(view.string == "Inserted " + original)
+        #expect(host.rootView.text == "Inserted " + original)
     }
 
     @Test(arguments: [false, true])
@@ -109,7 +127,7 @@ struct CodeBlockSelectionStaleCacheTests {
         let host = NSHostingView(rootView: original)
         host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
         host.layoutSubtreeIfNeeded()
-        await drainMainQueue()
+        await drainEditorCallbacks()
         let tv = try #require(controller.textView)
         try #require(tv.coordinator?.cachedCodeBlockTokens.count == 1)
 
@@ -126,7 +144,7 @@ struct CodeBlockSelectionStaleCacheTests {
         #expect(controller.textView === tv)
         #expect(tv.string == replacement.text)
         #expect(deliveries.isEmpty)
-        await drainMainQueue()
+        await drainEditorCallbacks()
         #expect(deliveries == [["let new = 2"]])
     }
 
@@ -137,7 +155,7 @@ struct CodeBlockSelectionStaleCacheTests {
         let host = NSHostingView(rootView: original)
         host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
         host.layoutSubtreeIfNeeded()
-        await drainMainQueue()
+        await drainEditorCallbacks()
         let tv = try #require(controller.textView)
         try #require(tv.string.utf16.elementsEqual(original.text.utf16))
 
@@ -150,7 +168,7 @@ struct CodeBlockSelectionStaleCacheTests {
         }
         host.rootView = replacement
         host.layoutSubtreeIfNeeded()
-        await drainMainQueue()
+        await drainEditorCallbacks()
         #expect(controller.textView === tv)
         #expect(tv.string.utf16.elementsEqual(replacement.text.utf16))
         #expect(received.count == 1)
@@ -169,7 +187,7 @@ struct CodeBlockSelectionStaleCacheTests {
         let host = NSHostingView(rootView: original)
         host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
         host.layoutSubtreeIfNeeded()
-        await drainMainQueue()
+        await drainEditorCallbacks()
         let tv = try #require(controller.textView)
         try #require(deliveries.last == ["let old = 1"])
         deliveries.removeAll()
@@ -182,7 +200,52 @@ struct CodeBlockSelectionStaleCacheTests {
         host.layoutSubtreeIfNeeded()
         #expect(controller.textView === tv)
         #expect(deliveries.isEmpty)
-        await drainMainQueue()
+        await drainEditorCallbacks()
+        #expect(deliveries == [["let new = 2"]])
+    }
+
+    /// Taking the toolbar away removes its bottom inset, which scrolls the outgoing document in the same update.
+    @Test func detachingTheToolbarDuringADocumentSwitchOnlyDeliversNewBlocks() async throws {
+        let controller = MarkdownEditorController()
+        let filler = String(repeating: "More text\n\n", count: 60)
+        var original = NativeTextViewWrapper(text: .constant(filler + "```swift\nlet old = 1\n```\n"))
+            .toolbar { _ in Format(.bold) }
+        original.configuration.overscroll.percent = 0
+        original.configuration.overscroll.minPoints = 0
+        original.controller = controller
+        original.documentId = "A"
+        let host = NSHostingView(rootView: original)
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.titled], backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        await drainEditorCallbacks()
+        let tv = try #require(controller.textView)
+        try #require(window.makeFirstResponder(tv))
+        await drainEditorCallbacks()
+        try #require(tv.toolbarBottomInset > 0)
+        let clipView = try #require(tv.enclosingScrollView?.contentView)
+        clipView.scroll(to: CGPoint(x: 0, y: CGFloat.greatestFiniteMagnitude))
+        await drainEditorCallbacks()
+
+        var deliveries: [[String]] = []
+        var replacement = NativeTextViewWrapper(text: .constant("intro\n```swift\nlet new = 2\n```\n"))
+        replacement.controller = controller
+        replacement.documentId = "B"
+        replacement.onCodeBlockSelectionChange = { blocks in
+            deliveries.append(blocks.map { $0.code.trimmingCharacters(in: .newlines) })
+        }
+        host.rootView = replacement
+        host.layoutSubtreeIfNeeded()
+        #expect(controller.textView === tv)
+        #expect(tv.string == replacement.text)
+        #expect(tv.toolbarBottomInset == 0)
+        #expect(deliveries.isEmpty)
+        await drainEditorCallbacks()
         #expect(deliveries == [["let new = 2"]])
     }
 
@@ -204,18 +267,18 @@ struct CodeBlockSelectionStaleCacheTests {
         host.layoutSubtreeIfNeeded()
         let tv = try #require(controller.textView)
         let coordinator = try #require(tv.coordinator)
-        await drainMainQueue()
+        await drainEditorCallbacks()
         try #require(deliveries.last == "A")
         deliveries.removeAll()
         host.rootView = editor("B")
         host.layoutSubtreeIfNeeded()
-        await drainMainQueue()
+        await drainEditorCallbacks()
         #expect(controller.textView === tv)
         #expect(deliveries == ["B"])
         host.rootView = editor("B")
         host.layoutSubtreeIfNeeded()
-        coordinator.updateCodeBlockSelection(textView: tv)
-        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection()
+        coordinator.updateCodeBlockSelection()
         #expect(deliveries == ["B"])
 
         var disconnected = editor("B")
@@ -225,7 +288,7 @@ struct CodeBlockSelectionStaleCacheTests {
         host.rootView = editor("B")
         host.layoutSubtreeIfNeeded()
         #expect(deliveries == ["B"])
-        await drainMainQueue()
+        await drainEditorCallbacks()
         #expect(deliveries == ["B", "B"])
 
         var counts: [Int] = []
@@ -234,28 +297,46 @@ struct CodeBlockSelectionStaleCacheTests {
         coordinator.onCodeBlockSelectionChange = nil
         coordinator.onCodeBlockSelectionChange = { counts.append($0.count) }
         #expect(counts == [1, 1])
-        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection()
         #expect(counts == [1, 1])
         coordinator.rebuildTextStorageAndStyle(tv, from: text)
-        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection()
         #expect(counts == [1, 1, 1])
+    }
+
+    @Test func scrollingMovesCopyButtonsInTheSameTurn() async throws {
+        let controller = MarkdownEditorController()
+        var deliveries: [CGFloat] = []
+        let text = "intro\n```swift\nlet alpha = 1\n```\n" + String(repeating: "More text\n\n", count: 100)
+        var editor = NativeTextViewWrapper(text: .constant(text))
+        editor.controller = controller
+        editor.onCodeBlockSelectionChange = { deliveries += $0.map(\.rect.minY) }
+        let host = NSHostingView(rootView: editor)
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host.layoutSubtreeIfNeeded()
+        await drainEditorCallbacks()
+        let scrollView = try #require(controller.textView?.enclosingScrollView)
+        let before = try #require(deliveries.last)
+        deliveries = []
+        let y = scrollView.contentView.bounds.origin.y
+        scrollView.contentView.scroll(to: CGPoint(x: 0, y: y + 60))
+        let moved = scrollView.contentView.bounds.origin.y - y
+        try #require(moved > 0)
+        #expect(deliveries.last == before - moved)
     }
 
     @Test func unchangedSelectionsAreDeliveredOnlyOnce() {
         let text = "intro\n```swift\nlet alpha = 1\n```\n"
         let (coordinator, tv) = makeEditor(text)
         let tokens = coordinator.parsedDocument(for: text).tokens
-        coordinator.didEnsureLayoutForCurrentDocument = false
-        coordinator.updateCodeBlockSelection(textView: tv, tokens: tokens)
-        #expect(coordinator.didEnsureLayoutForCurrentDocument == false)
+        coordinator.updateCodeBlockSelection(tokens: tokens)
         #expect(coordinator.cachedCodeBlockTokens.count == 1)
         var counts: [Int] = []
         coordinator.onCodeBlockSelectionChange = { counts.append($0.count) }
-        coordinator.activeTokenIndices = []
-        coordinator.updateCodeBlockSelection(textView: tv)
-        coordinator.updateCodeBlockSelection(textView: tv)
-        coordinator.updateCodeBlockSelection(textView: tv, tokens: [])
-        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection()
+        coordinator.updateCodeBlockSelection()
+        coordinator.updateCodeBlockSelection(tokens: [])
+        coordinator.updateCodeBlockSelection()
         #expect(counts == [1, 0])
     }
 
@@ -275,7 +356,7 @@ struct CodeBlockSelectionStaleCacheTests {
         )]
         var received: [CodeBlockSelection]?
         coordinator.onCodeBlockSelectionChange = { received = $0 }
-        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection()
         #expect(received?.isEmpty == true)
     }
 }

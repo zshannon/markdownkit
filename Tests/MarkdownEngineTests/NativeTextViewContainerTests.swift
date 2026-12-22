@@ -103,6 +103,12 @@ struct NativeTextViewContainerTests {
         window.isReleasedWhenClosed = false
         defer { window.close() }
         window.contentView = stack.scrollView
+        let coordinator = NativeTextViewCoordinator(
+            text: .constant(""), fontName: "Helvetica", fontSize: 14, onLinkClick: nil
+        )
+        defer { withExtendedLifetime(coordinator) {} }
+        stack.textView.delegate = coordinator
+        coordinator.textView = stack.textView
         let controller = MarkdownEditorController()
         controller.attachTextView(stack.textView)
         controller.setToolbarConfiguration(MarkdownToolbarConfiguration(items: { _ in [Format(.bold)] }, style: nil))

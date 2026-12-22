@@ -73,7 +73,7 @@ struct ParseCacheGenerationTests {
         let generation = c.cachedParseGeneration
 
         let ns = tv.string as NSString
-        c.restyleTextView(tv, paragraphCandidates: [NSRange(location: 0, length: ns.length)])
+        c.restyleParagraphs([NSRange(location: 0, length: ns.length)], in: tv)
         tv.textStorage?.addAttribute(.foregroundColor, value: NSColor.red, range: NSRange(location: 0, length: 3))
         _ = c.parsedDocument(for: tv.string)
 

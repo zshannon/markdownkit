@@ -5,7 +5,7 @@
 //  Ported from swift-markdown-engine #107.
 //
 //  A document rebuild suppresses the re-entrant textViewDidChangeSelection
-//  (isRebuildingDocument) that `textView.string =` and the styled-string transfer
+//  (isMutatingStorage) that `textView.string =` and the styled-string transfer
 //  fire synchronously. These prove the rebuild still leaves the selection-derived
 //  state that suppressed handler used to produce: the spell/grammar toggles for the
 //  loaded caret, and the previous* bookkeeping the next selection change diffs
@@ -35,6 +35,44 @@ struct RebuildSelectionReplayTests {
         return (coordinator, textView)
     }
 
+    @Test func undoRecoveryThenImmediateEditPublishesOnlyTheFinalStorage() async {
+        let (coordinator, view) = makeEditor()
+        var value = "Initial"
+        var writes: [String] = []
+        coordinator.updateTextBinding(Binding(get: { value }, set: { value = $0; writes.append($0) }))
+        coordinator.rebuildTextStorageAndStyle(view, from: value)
+        coordinator.textViewWritingToolsWillBegin(view)
+        coordinator.recordWritingToolsUndo("Restored")
+        view.string = "Stale acceptance"
+        coordinator.textViewWritingToolsDidEnd(view)
+        #expect(view.string == "Restored")
+        view.mdReplace(NSRange(location: 8, length: 0), with: "!")
+        #expect(writes.isEmpty)
+        await drainEditorCallbacks()
+        #expect(writes == ["Restored!"])
+        #expect(coordinator.lastSyncedText == "Restored!")
+    }
+
+    @Test func pendingEditUsesNewSetterAndRespectsLiteralExternalText() async {
+        let (coordinator, view) = makeEditor()
+        let original = "\u{e9}"
+        var first = original
+        var second = original
+        let binding = Binding(get: { second }, set: { second = $0 })
+        coordinator.updateTextBinding(Binding(get: { first }, set: { first = $0 }))
+        coordinator.rebuildTextStorageAndStyle(view, from: original)
+        view.mdReplace(NSRange(location: 1, length: 0), with: "!")
+        coordinator.receiveBinding(binding, documentId: "same", in: view, systemWritingTools: false)
+        await drainEditorCallbacks()
+        #expect(first == original)
+        #expect(second == original + "!")
+        view.mdReplace(NSRange(location: 2, length: 0), with: "?")
+        second = "e\u{301}!"
+        await drainEditorCallbacks()
+        #expect((second as NSString).isEqual(to: "e\u{301}!"))
+        #expect((coordinator.lastSyncedText as NSString).isEqual(to: original + "!"))
+    }
+
     @Test(arguments: [false, true])
     func menuRestylesInteriorParagraphsAndUndoesInOneStep(unwrap: Bool) throws {
         let (coordinator, tv) = makeEditor()
@@ -62,7 +100,6 @@ struct RebuildSelectionReplayTests {
         let middle = (expected as NSString).range(of: "middle").location
         let font = try #require(storage.attribute(.font, at: middle, effectiveRange: nil) as? NSFont)
         #expect(font.fontDescriptor.symbolicTraits.contains(.bold) == !unwrap)
-        #expect(coordinator.pendingEditedRange == nil)
         try #require(undo.canUndo)
         undo.undo()
         #expect(tv.string == original)
@@ -128,9 +165,7 @@ struct RebuildSelectionReplayTests {
             #expect(tv.selectedRange() == selection)
             #expect(writes == 0)
             if externalWrite { value = "external" }
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
+            await drainEditorCallbacks()
             #expect(value == (externalWrite ? "external" : expected))
             #expect(writes == (externalWrite ? 0 : 1))
             #expect(coordinator.lastSyncedText == (externalWrite ? original : expected))
@@ -143,14 +178,19 @@ struct RebuildSelectionReplayTests {
     // stale caret mis-scopes its restyle. Poisoned here as a prior document would.
     @Test func rebuildSeedsSelectionBookkeeping() {
         let (coord, tv) = makeEditor()
-        coord.previousCaretLocation = 9_999
-        coord.previousActiveTokenIndices = [7, 8, 9]
+        coord.runtime.send(RebuiltDocument(
+            activeTokens: [7, 8, 9], backticks: 2, caret: CaretContext(location: 9_999),
+            selection: TextSpan(location: 9_999)
+        ))
 
         coord.rebuildTextStorageAndStyle(tv, from: "Hello **world** and `code`.\n")
 
-        #expect(coord.isRebuildingDocument == false)   // defer cleared it
-        #expect(coord.previousCaretLocation == tv.selectedRange().location)
-        #expect(coord.previousActiveTokenIndices == coord.activeTokenIndices)
+        #expect(coord.isMutatingStorage == false)   // defer cleared it
+        let parsed = coord.parsedDocument(for: tv.string)
+        let expected = coord.activeIndices(
+            in: tv.string as NSString, revealed: nil, selection: tv.selectedRange(), tokens: parsed.tokens
+        )
+        #expect(coord.session.activeTokens == expected)
     }
 
     // updateAutocorrectSettings is the one side effect nothing else runs after a
@@ -200,7 +240,7 @@ struct RebuildSelectionReplayTests {
     @Test func selectionChangeAfterRebuildStillRuns() {
         let (coord, tv) = makeEditor()
         coord.rebuildTextStorageAndStyle(tv, from: "prose\n```\ncode line\n```\n")
-        #expect(coord.isRebuildingDocument == false)
+        #expect(coord.isMutatingStorage == false)
 
         let ns = tv.string as NSString
         let codeInner = ns.range(of: "code line")

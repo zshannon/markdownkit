@@ -196,13 +196,7 @@ struct MarkdownToolbarDSLTests {
             .outdent, .indent, .insertTable, .insertDivider,
         ])
 
-        #if os(macOS)
-        let field = NSTextField(frame: .zero)
-        controller.tableCellDidBeginEditing(field, column: 1, row: 1)
-        #else
-        let field = UITextField(frame: .zero)
-        controller.tableCellDidBeginEditing(field, column: 1, row: 1)
-        #endif
+        controller.apply(editing(TableCellFocus(column: 1, row: 1, tableLocation: 0)))
 
         let dataCellItems = MarkdownToolbarItem.expandedDefaultFormatting(for: controller)
         if case let .badge(address) = dataCellItems.first?.kind {
@@ -223,7 +217,7 @@ struct MarkdownToolbarDSLTests {
         #expect(cellButtons.map(\.displayText) == ["SUM", "AVG", "COUNT", ":"])
         #expect(cellButtons.allSatisfy { $0.isTextOnly })
 
-        controller.tableCellDidBeginEditing(field, column: 0, row: 0)
+        controller.apply(editing(TableCellFocus(column: 0, row: 0, tableLocation: 0)))
         let headerCellItems = MarkdownToolbarItem.expandedDefaultFormatting(for: controller)
         if case .badge = headerCellItems.first?.kind {
             Issue.record("Header row cell should not emit an address badge")
@@ -252,13 +246,7 @@ struct MarkdownToolbarDSLTests {
         #expect(context.activeAnnotations == [clampedAlpha])
 
         // Table cell editing hides active annotations and clears selection.
-        #if os(macOS)
-        let field = NSTextField(frame: .zero)
-        controller.tableCellDidBeginEditing(field, column: 0, row: 1)
-        #else
-        let field = UITextField(frame: .zero)
-        controller.tableCellDidBeginEditing(field, column: 0, row: 1)
-        #endif
+        controller.apply(editing(TableCellFocus(column: 0, row: 1, tableLocation: 0)))
         #expect(!context.hasSelection)
         #expect(controller.selection == NSRange(location: 0, length: 0))
         #expect(controller.activeAnnotations(for: NSRange(location: 2, length: 3)).isEmpty)
@@ -321,6 +309,11 @@ struct MarkdownToolbarDSLTests {
     }
 }
 
+/// A committed session with one table cell being edited.
+private func editing(_ cell: TableCellFocus) -> EditorSession {
+    EditorSession(table: TableSessionStage(cell: .editing(cell)))
+}
+
 #if os(macOS)
 @MainActor
 @Suite("MarkdownToolbar AppKit integration", .serialized)
@@ -343,6 +336,14 @@ struct MarkdownToolbarAppKitTests {
             }
             return matches
         }
+    }
+
+    /// Types into the grid's last cell and tabs, so the hop has to wait for the table to render again.
+    private func tabOutOfAnEditedCell(in grid: TableGridView) throws {
+        grid.beginEditing(column: 0, row: 1)
+        let editor = try #require(grid.field?.currentEditor() as? NSTextView)
+        editor.insertText("!", replacementRange: editor.selectedRange())
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
     }
 
     private func makeHarness(
@@ -501,15 +502,17 @@ struct MarkdownToolbarAppKitTests {
         let h = try await makeHarness(doc, controller: controller)
         defer { h.window.close() }
 
-        controller.beginTableCellTransition()
-        h.textView.pendingTableFocus = TableCellFocus(tableLocation: 9999, row: 0, column: 0)
+        let edited = try #require(h.findAll(TableGridView.self, in: h.textView).first)
+        try tabOutOfAnEditedCell(in: edited)
         #expect(controller.isEditingAnything)
-        h.textView.performWideTableOverlayUpdate()
-        #expect(h.textView.pendingTableFocus == nil)
+        // Typing above the table before it renders again makes the hop stale.
+        h.textView.mdReplace(NSRange(location: 0, length: 0), with: "!")
+        h.textView.performTableOverlayUpdate()
+        #expect(h.textView.session.table.pending == nil)
         #expect(!controller.isEditingAnything)
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         #expect(controller.tableCell != nil)
 
@@ -559,7 +562,7 @@ struct MarkdownToolbarAppKitTests {
         defer { h.window.close() }
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(200))
 
         #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
@@ -582,16 +585,15 @@ struct MarkdownToolbarAppKitTests {
 
     @Test func rapidDetachThenAttachClearsStaleTableCellAndTransition() async throws {
         let controller = MarkdownEditorController()
-        let h = try await makeHarness("Reattach test", controller: controller)
+        let h = try await makeHarness("| a | b |\n|---|---|\n| 1 | 2 |", controller: controller)
         defer { h.window.close() }
 
-        let dummyField = NSTextField(frame: .zero)
-        controller.tableCellDidBeginEditing(dummyField, column: 1, row: 1)
-        controller.beginTableCellTransition()
+        try #require(h.findAll(TableGridView.self, in: h.textView).first).beginEditing(column: 1, row: 1)
         #expect(controller.tableCell != nil)
         #expect(controller.isEditingAnything)
 
         controller.detachTextView(h.textView, deferUpdates: true)
+        h.textView.removeAllWideTableOverlays()
         controller.attachTextView(h.textView, deferUpdates: true)
         try? await Task.sleep(for: .milliseconds(100))
 
@@ -606,14 +608,16 @@ struct MarkdownToolbarAppKitTests {
         defer { h.window.close() }
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         let field = try #require(h.findAll(TableCellField.self, in: grid).first)
         let editor = try #require(field.currentEditor() as? NSTextView)
         editor.insertText("DIRTY", replacementRange: editor.selectedRange())
         #expect(controller.tableCell != nil)
 
-        h.textView.removeAllWideTableOverlays(deferControllerUpdates: true)
+        try #require(h.textView.coordinator).runtime.withDeferredPresentation {
+            h.textView.removeAllWideTableOverlays()
+        }
         // Deferred: tableCell is not mutated synchronously during view update.
         #expect(controller.tableCell != nil)
         // Stale modified cell text must NOT be committed back to the document.
@@ -835,7 +839,7 @@ struct MarkdownToolbarAppKitTests {
         let binding = Binding(get: { h.box.text }, set: { h.box.text = $0 })
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         let field = try #require(grid.field)
         let editor = try #require(field.currentEditor() as? NSTextView)
@@ -860,7 +864,7 @@ struct MarkdownToolbarAppKitTests {
         #expect(h.box.text.contains("DIRTY"))
 
         let gridAfter = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        gridAfter.beginEditing(row: 1, column: 0)
+        gridAfter.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         let fieldAfter = try #require(gridAfter.field)
         let editorAfter = try #require(fieldAfter.currentEditor() as? NSTextView)
@@ -894,7 +898,7 @@ struct MarkdownToolbarAppKitTests {
         let binding = Binding(get: { h.box.text }, set: { h.box.text = $0 })
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 2, column: 2)
+        grid.beginEditing(column: 2, row: 2)
         try? await Task.sleep(for: .milliseconds(150))
         #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 2, column: 2))
 
@@ -925,7 +929,7 @@ struct MarkdownToolbarAppKitTests {
         let binding = Binding(get: { h.box.text }, set: { h.box.text = $0 })
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         #expect(controllerA.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
 
@@ -959,7 +963,8 @@ struct MarkdownToolbarAppKitTests {
         defer { h.window.close() }
 
         h.textView.setSelectedRange(NSRange(location: 0, length: 5))
-        controller.beginTableCellTransition()
+        try tabOutOfAnEditedCell(in: #require(h.findAll(TableGridView.self, in: h.textView).first))
+        #expect(h.textView.session.table.pending != nil)
         let before = h.textView.string
         controller.toggle(.bold)
         controller.setBlockStyle(.title)
@@ -967,11 +972,9 @@ struct MarkdownToolbarAppKitTests {
         #expect(h.textView.string == before)
         #expect(!controller.hasSelection)
 
-        let tableLoc = (doc as NSString).range(of: "| a").location
-        h.textView.pendingTableFocus = TableCellFocus(tableLocation: tableLoc, row: 0, column: 0)
         controller.endEditing()
-        #expect(h.textView.pendingTableFocus == nil)
-        h.textView.performWideTableOverlayUpdate()
+        #expect(h.textView.session.table.pending == nil)
+        h.textView.performTableOverlayUpdate()
         #expect(controller.tableCell == nil)
         #expect(!controller.isEditingAnything)
     }
@@ -1078,7 +1081,7 @@ struct MarkdownToolbarAppKitTests {
         defer { h.window.close() }
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 0, column: 0)
+        grid.beginEditing(column: 0, row: 0)
         try? await Task.sleep(for: .milliseconds(150))
         let field = try #require(grid.field)
         let editor = try #require(field.currentEditor() as? NSTextView)
@@ -1135,13 +1138,12 @@ struct MarkdownToolbarAppKitTests {
 
     @Test func tableCellStartedAfterDeferredAttachSurvivesStateSync() async throws {
         let controller = MarkdownEditorController()
-        let h = try await makeHarness("Table sync test", controller: controller)
+        let h = try await makeHarness("| a | b |\n|---|---|\n| 1 | 2 |", controller: controller)
         defer { h.window.close() }
 
         controller.detachTextView(h.textView, deferUpdates: true)
         controller.attachTextView(h.textView, deferUpdates: true)
-        let field = NSTextField(frame: .zero)
-        controller.tableCellDidBeginEditing(field, column: 1, row: 1)
+        try #require(h.findAll(TableGridView.self, in: h.textView).first).beginEditing(column: 1, row: 1)
 
         try? await Task.sleep(for: .milliseconds(100))
         #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 1, column: 1))
@@ -1184,7 +1186,7 @@ struct MarkdownToolbarAppKitTests {
         }
         let textView = try #require(findFirst(NativeTextView.self, in: host))
         let grid = try #require(findFirst(TableGridView.self, in: textView))
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         let editor = try #require(grid.field?.currentEditor() as? NSTextView)
         editor.insertText("DIRTY", replacementRange: editor.selectedRange())
@@ -1238,7 +1240,7 @@ struct MarkdownToolbarAppKitTests {
         }
         let textView = try #require(findFirst(NativeTextView.self, in: host))
         let grid = try #require(findFirst(TableGridView.self, in: textView))
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         let editor = try #require(grid.field?.currentEditor() as? NSTextView)
         editor.insertText("DIRTY", replacementRange: editor.selectedRange())
@@ -1292,7 +1294,7 @@ struct MarkdownToolbarAppKitTests {
         }
         let textView = try #require(findFirst(NativeTextView.self, in: host))
         let grid = try #require(findFirst(TableGridView.self, in: textView))
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         writes.removeAll()
         let editor = try #require(grid.field?.currentEditor() as? NSTextView)
@@ -1321,11 +1323,12 @@ struct MarkdownToolbarAppKitTests {
         defer { h.window.close() }
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         #expect(controller.tableCell != nil)
 
-        controller.clearTableCellState(deferred: true)
+        try #require(h.textView.coordinator).runtime.withDeferredPresentation { h.textView.sendTable(.dismiss) }
+        #expect(controller.tableCell != nil)
         controller.endEditing()
         #expect(controller.tableCell == nil)
         #expect(!controller.isEditingAnything)
@@ -1342,7 +1345,7 @@ struct MarkdownToolbarAppKitTests {
         defer { h.window.close() }
 
         let grid = try #require(h.findAll(TableGridView.self, in: h.textView).first)
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
 
         let changes = OSAllocatedUnfairLock(initialState: 0)
@@ -1393,7 +1396,7 @@ struct MarkdownToolbarAppKitTests {
         }
         let textView = try #require(findFirst(NativeTextView.self, in: host))
         let grid = try #require(findFirst(TableGridView.self, in: textView))
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         writes.removeAll()
         let editor = try #require(grid.field?.currentEditor() as? NSTextView)
@@ -1452,7 +1455,7 @@ struct MarkdownToolbarAppKitTests {
         }
         let textView = try #require(findFirst(NativeTextView.self, in: host))
         let grid = try #require(findFirst(TableGridView.self, in: textView))
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         let editor = try #require(grid.field?.currentEditor() as? NSTextView)
         editor.insertText("STALE", replacementRange: editor.selectedRange())
@@ -1508,7 +1511,7 @@ struct MarkdownToolbarAppKitTests {
         }
         let textView = try #require(findFirst(NativeTextView.self, in: host))
         let grid = try #require(findFirst(TableGridView.self, in: textView))
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         writes.removeAll()
         let editor = try #require(grid.field?.currentEditor() as? NSTextView)
@@ -1582,7 +1585,7 @@ struct MarkdownToolbarAppKitTests {
         }
         let textView = try #require(findFirst(NativeTextView.self, in: host))
         let grid = try #require(findFirst(TableGridView.self, in: textView))
-        grid.beginEditing(row: 1, column: 0)
+        grid.beginEditing(column: 0, row: 1)
         try? await Task.sleep(for: .milliseconds(150))
         let editor = try #require(grid.field?.currentEditor() as? NSTextView)
         editor.insertText("DIRTYB", replacementRange: editor.selectedRange())
@@ -1655,8 +1658,7 @@ struct MarkdownToolbarAppKitTests {
         let coordinator = try #require(h.textView.delegate as? NativeTextViewCoordinator)
 
         coordinator.textViewWritingToolsWillBegin(h.textView)
-        coordinator.wtUndoneDuringSession = true
-        coordinator.wtPostUndoSnapshot = "Post-undo snapshot"
+        coordinator.recordWritingToolsUndo("Post-undo snapshot")
         coordinator.textViewWritingToolsDidEnd(h.textView)
 
         try? await Task.sleep(for: .milliseconds(250))

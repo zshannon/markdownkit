@@ -74,6 +74,28 @@ struct EditorUIKitTests {
 
     private let doc = "Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro"
 
+    @Test func writingToolsUndoThenImmediateEditCancelsDeferredPublication() async {
+        let tv = MarkdownUITextView()
+        var value = "Initial"
+        var writes: [String] = []
+        let binding = Binding(get: { value }, set: { value = $0; writes.append($0) })
+        let coordinator = NativeTextViewWrapper(text: binding).makeCoordinator()
+        tv.delegate = coordinator
+        coordinator.load(value, into: tv)
+        coordinator.textViewWritingToolsWillBegin(tv)
+        coordinator.recordWritingToolsUndo("Restored")
+        tv.text = "Stale acceptance"
+        coordinator.textViewDidChange(tv)
+        coordinator.textViewWritingToolsDidEnd(tv)
+        #expect(tv.string == "Restored")
+        #expect(writes.isEmpty)
+        tv.mdReplace(NSRange(location: 8, length: 0), with: "!")
+        coordinator.textViewDidChange(tv)
+        #expect(writes == ["Restored!"])
+        await drainMainQueue()
+        #expect(writes == ["Restored!"])
+    }
+
     @Test func tableCellCommitSurvivesTypingImmediatelyAboveTable() throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = try #require(scene.keyWindow)
@@ -169,7 +191,7 @@ struct EditorUIKitTests {
             tv.removeAllTableOverlays(commitPendingEdits: true)
         } else {
             _ = field.delegate?.textFieldShouldReturn?(field)
-            #expect(tv.pendingTableFocus?.tableLocation == (removeAnchor ? nil : shifted.location))
+            #expect(tv.session.table.pending?.tableLocation == (removeAnchor ? nil : shifted.location))
         }
         let expectedPrefix = teardown ? "paragraph 🌍\n" : prefix
         let expectedBody = removeAnchor ? doc : "Intro\n\n" + expectedTable.markdown() + "\n\nOutro"
@@ -180,6 +202,12 @@ struct EditorUIKitTests {
         await withCheckedContinuation { continuation in
             DispatchQueue.main.async { continuation.resume() }
         }
+    }
+
+    /// One hop for the pipe's deferred work, and one for what that work defers.
+    private func settleEditor() async {
+        await drainMainQueue()
+        await drainMainQueue()
     }
 
     @Test func updateUIViewLoadsLiterallyDifferentUnicode() async throws {
@@ -340,6 +368,14 @@ struct EditorUIKitTests {
         #expect(tv.annotationOverlays.hasDeferredOffscreenEntries == false)
     }
 
+    /// Changes a header cell and presses Return, so the hop has to wait for the table to render again.
+    private func returnFromAnEditedCell(in grid: TableGridUIView) throws {
+        grid.beginEditing(column: 0, row: 0)
+        let field = try #require(grid.field)
+        field.text = "edited"
+        _ = field.delegate?.textFieldShouldReturn?(field)
+    }
+
     @Test func everyTableGetsAGrid() async throws {
         let h = await makeHarness(doc)
         let grid = try #require(h.grid)
@@ -387,6 +423,106 @@ struct EditorUIKitTests {
         await h.spin()
         #expect(h.grid?.editingCell?.row == 0)
         #expect(h.field != nil)
+    }
+
+    /// The caret never moves, so nothing else would collapse a table the change left raw.
+    @Test func appearanceChangeCollapsesRevealedSourceAtOnce() async throws {
+        let h = await makeHarness(doc)
+        try #require(h.grid).revealSource()
+        await settleEditor()
+        let tv = try #require(h.textView)
+        let start = (doc as NSString).range(of: "| a").location
+        try #require(tv.isFirstResponder)
+        try #require(tv.session.table.revealed == start)
+        try #require(tv.textStorage.attribute(.tableRenderInfo, at: start, effectiveRange: nil) == nil)
+
+        let host = try #require(h.window.rootViewController as? UIHostingController<NativeTextViewWrapper>)
+        host.rootView.configuration.appearanceRevision = "dark"
+        host.view.layoutIfNeeded()
+        #expect(tv.session.table.revealed == nil)
+        #expect(tv.textStorage.attribute(.tableRenderInfo, at: start, effectiveRange: nil) != nil)
+        await settleEditor()
+        #expect(h.grid != nil)
+        #expect(tv.string == doc)
+    }
+
+    /// A cell's field takes first responder, which ends the text view's editing and the reveal with it.
+    @Test(arguments: ["| a", "| c"])
+    func tappingAnotherTableCollapsesRevealedSourceAtOnce(header: String) async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        window.rootViewController = UIHostingController(rootView: NativeTextViewWrapper(
+            text: .constant("| a | b |\n|---|---|\n| 1 | 2 |\n\nBetween\n\n| c | d |\n|---|---|\n| 3 | 4 |\n\nOutro")
+        ))
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        await settleEditor()
+        let tv = try #require(Harness.find(MarkdownUITextView.self, in: window))
+        let start = (tv.string as NSString).range(of: header).location
+        try #require(tv.grids.count == 2)
+        try #require(tv.grid(at: start)).revealSource()
+        await settleEditor()
+        try #require(tv.session.table == TableSessionStage(revealed: start))
+        try #require(tv.textStorage.attribute(.tableRenderInfo, at: start, effectiveRange: nil) == nil)
+
+        let other = try #require(tv.grids.first)
+        other.beginEditing(column: 0, row: 1)
+        #expect(tv.editingCellField === other.field)
+        #expect(tv.session.table.revealed == nil)
+        #expect(tv.textStorage.attribute(.tableRenderInfo, at: start, effectiveRange: nil) != nil)
+        await settleEditor()
+        #expect(tv.grids.count == 2)
+        #expect(other.editingCell?.row == 1)
+    }
+
+    @Test func mountingLeavesTheControllerAloneUntilSwiftUIIsDone() async throws {
+        let controller = MarkdownEditorController()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        window.rootViewController = UIHostingController(rootView: NativeTextViewWrapper(
+            text: .constant("# Heading"), controller: controller
+        ))
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        try #require(controller.textView?.string == "# Heading")
+        #expect(controller.currentBlockStyle == .body)
+        await drainMainQueue()
+        await drainMainQueue()
+        #expect(controller.currentBlockStyle == .title)
+    }
+
+    /// The written table only reaches its rendered height once it is restyled.
+    @Test func leavingAnEditedTableKeepsTheCaretOnScreen() async throws {
+        let rows = (0..<60).map { "| \($0) | x |" }.joined(separator: "\n")
+        let h = await makeHarness("| a | b |\n|---|---|\n\(rows)\n\nOutro")
+        let tv = try #require(h.textView)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
+        await settleEditor()
+        let grid = try #require(h.grid)
+        let field = try #require(grid.field)
+        field.text = "edited"
+        // UIKit animates the scroll to the caret, and the test asks where it ends.
+        UIView.performWithoutAnimation { grid.leaveTable(below: true, commits: true) }
+        await settleEditor()
+        #expect(tv.string.contains("| edited |"))
+        #expect(tv.isFirstResponder)
+        let caret = try #require(tv.selectedTextRange.map { tv.caretRect(for: $0.start) })
+        let visible = tv.bounds.inset(by: tv.adjustedContentInset)
+        #expect(visible.insetBy(dx: 0, dy: -1).contains(CGPoint(x: visible.midX, y: caret.midY)))
+    }
+
+    @Test func endEditingClosesAnOpenCell() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeHarness(doc, controller: controller)
+        try #require(h.grid).beginEditing(column: 1, row: 0)
+        await settleEditor()
+        try #require(h.field?.isFirstResponder == true)
+        controller.endEditing()
+        #expect(h.field == nil)
+        #expect(controller.tableCell == nil)
+        #expect(!controller.isEditingAnything)
     }
 
     @Test func cellEditIsOneUndoStep() async throws {
@@ -814,12 +950,17 @@ struct EditorUIKitTests {
         let h = await makeToolbarHarness(doc, controller: controller)
         let tv = try #require(h.textView)
 
-        controller.beginTableCellTransition()
-        tv.pendingTableFocus = TableCellFocus(tableLocation: 9999, row: 0, column: 0)
+        try returnFromAnEditedCell(in: #require(h.grid))
         #expect(controller.isEditingAnything)
+        #expect(tv.keyboardKeeper.isFirstResponder)
+        // Typing above the table before it renders again makes the hop stale.
+        tv.mdReplace(NSRange(location: 0, length: 0), with: "!")
         tv.performTableOverlayUpdate()
-        #expect(tv.pendingTableFocus == nil)
-        #expect(!controller.isEditingAnything)
+        #expect(tv.session.table.pending == nil)
+        #expect(!tv.keyboardKeeper.isFirstResponder)
+        // UIKit hands focus back to the text view once the keeper lets go.
+        #expect(controller.isEditingAnything == tv.isFirstResponder)
+        #expect(!controller.isEditingTableCell)
 
         // Removing overlays while a cell is focused clears tableCell and keeps controller.isEditing synced with UIKit focus.
         try #require(h.grid).beginEditing(column: 1, row: 0)
@@ -827,7 +968,6 @@ struct EditorUIKitTests {
         #expect(controller.tableCell != nil)
         #expect(!controller.isEditing)
 
-        controller.beginTableCellTransition()
         tv.removeAllTableOverlays()
         #expect(controller.tableCell == nil)
         #expect(controller.isEditing == tv.isFirstResponder)
@@ -1074,11 +1214,11 @@ struct EditorUIKitTests {
         let h = await makeToolbarHarness(doc, controller: controller)
         let tv = try #require(h.textView)
 
-        let tableLoc = (doc as NSString).range(of: "| a").location
-        tv.pendingTableFocus = TableCellFocus(tableLocation: tableLoc, row: 0, column: 0)
-        controller.beginTableCellTransition()
+        try returnFromAnEditedCell(in: #require(h.grid))
+        #expect(tv.session.table.pending != nil)
         controller.endEditing()
-        #expect(tv.pendingTableFocus == nil)
+        #expect(tv.session.table.pending == nil)
+        #expect(!tv.keyboardKeeper.isFirstResponder)
 
         tv.performTableOverlayUpdate()
         #expect(controller.tableCell == nil)
