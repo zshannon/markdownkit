@@ -23,6 +23,39 @@ extension NativeTextView {
         max(ceil(baseContentHeight + activeBottomOverscroll), 0)
     }
 
+    /// Whether the parent took the height it was told, so that there is nothing to scroll.
+    var showsAllText: Bool {
+        guard let fittedSize, let scrollView = enclosingScrollView else { return false }
+        return scrollView.frame.height >= fittedSize.height - 0.5
+    }
+
+    /// The height of all of the text in a column of `width`, for a parent that gives the editor what it needs.
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        guard let scrollView = enclosingScrollView else { return 0 }
+        // Before the measurement, which must not ask for another one.
+        fittedSize = nil
+        if abs(scrollView.frame.width - width) > 0.5 {
+            scrollView.setFrameSize(CGSize(width: width, height: scrollView.frame.height))
+        }
+        recalcOverscroll(for: scrollView)
+        let height = heightOfText(in: scrollView)
+        fittedSize = CGSize(width: width, height: height)
+        return height
+    }
+
+    /// Without overscroll, which only makes sense where the text scrolls.
+    private func heightOfText(in scrollView: NSScrollView) -> CGFloat {
+        let header = (superview as? NativeTextViewContainer)?.headerHeight ?? 0
+        return ceil(header + baseContentHeight + scrollView.contentInsets.top + scrollView.contentInsets.bottom)
+    }
+
+    /// Asks SwiftUI to measure again once the text has outgrown the size it was given.
+    private func refitIfNeeded(in scrollView: NSScrollView) {
+        guard let fittedSize, abs(scrollView.frame.width - fittedSize.width) <= 0.5,
+              abs(heightOfText(in: scrollView) - fittedSize.height) > 0.5 else { return }
+        scrollView.invalidateIntrinsicContentSize()
+    }
+
     func applyBottomContentInset(on scrollView: NSScrollView) {
         let desiredBottom = configuration.safeAreaInsets.bottom + max(0, toolbarBottomInset)
         let previousBottom = scrollView.contentInsets.bottom
@@ -63,6 +96,7 @@ extension NativeTextView {
             activeBottomOverscroll = resolvedOverscroll
             needsFullLayoutOnClamp = !forceFullLayout
             applyManagedFrameSize(width: targetWidth ?? frame.size.width)
+            refitIfNeeded(in: scrollView)
         } else if forceFullLayout {
             needsFullLayoutOnClamp = false
         }
@@ -90,6 +124,7 @@ extension NativeTextView {
         lineHeight: CGFloat,
         visibleHeight: CGFloat
     ) -> CGFloat {
+        guard !showsAllText else { return 0 }
         let headerHeight = (superview as? NativeTextViewContainer)?.headerHeight ?? 0
         let policy = BottomOverscrollPolicy(
             overscrollPercent: overscrollPercent,
@@ -239,7 +274,7 @@ extension NativeTextView {
         if abs(delta) > 0.5 {
             setFrameOrigin(CGPoint(x: originX, y: frame.origin.y))
             repositionWideTableOverlaysForWidthChange(insetDelta: delta)
-            shiftAnnotationOverlays(by: CGPoint(x: delta, y: 0))
+            shiftOverlays(by: CGPoint(x: delta, y: 0))
         }
     }
 
@@ -265,21 +300,22 @@ extension NativeTextView {
 
         recalcOverscroll(for: scrollView, forceFullLayout: widthChanged, targetWidth: newSize.width)
 
-        // Width change → only wide-table paragraphs need restyling (their kern bakes in displayWidth).
+        // Width change → only wide-table and component paragraphs need restyling (their kern bakes in displayWidth).
         if widthChanged {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
                 if self.configuration.readingWidth == nil {
-                    self.restyleWideTableParagraphsForWidthChange()
+                    self.restyleWidthBoundParagraphs()
                 }
+                self.scheduleComponentOverlayUpdate()
                 self.updateWideTableOverlays()
                 self.scheduleAnnotationOverlayReposition()
             }
         }
     }
 
-    /// Restyle only wide-table paragraphs via stamped anchor ranges; avoids re-tokenizing the doc.
-    private func restyleWideTableParagraphsForWidthChange() {
+    /// Restyle only wide-table and component paragraphs via stamped anchor ranges; avoids re-tokenizing the doc.
+    private func restyleWidthBoundParagraphs() {
         guard let storage = textStorage,
               let coord = delegate as? NativeTextViewCoordinator else { return }
         var ranges: [NSRange] = []
@@ -290,6 +326,12 @@ extension NativeTextView {
             let r = v.rangeValue
             let key = "\(r.location):\(r.length)"
             if seen.insert(key).inserted { ranges.append(r) }
+        }
+        // Measuring live views at every step of a resize would hold it up. They follow once the width settles.
+        if !inLiveResize {
+            storage.enumerateAttribute(.componentID, in: fullRange, options: []) { value, range, _ in
+                if value != nil { ranges.append(range) }
+            }
         }
         guard !ranges.isEmpty else { return }
         coord.restyleParagraphs(ranges, in: self)

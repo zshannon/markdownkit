@@ -70,6 +70,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             let pad = max(0, textLayoutManager?.mdHost?.mdHighlightConfig.padding ?? 0) + 1
             bounds = bounds.insetBy(dx: -pad, dy: -pad)
         }
+        if let width = componentErrorWidth { bounds.size.width += width }
         // Extend bounds to cover block images that render below the text line
         // (visibleSource mode uses paragraphSpacing to create space for the image).
         for rect in blockImageRects(at: .zero) {
@@ -105,6 +106,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
         // 6. Blockquote bars (left gutter, behind nothing — text is indented)
         drawBlockquoteBars(at: point, in: context)
+
+        // 7. Why a directive isn't shown as its component (behind its source)
+        drawComponentErrors(at: point, in: context)
     }
 
     // MARK: - Helpers
@@ -564,6 +568,43 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                     )).fill()
                 }
             }
+        }
+    }
+
+    // MARK: - Component errors
+
+    /// The room a message takes behind the last character of its line, which TextKit doesn't count as text.
+    private var componentErrorWidth: CGFloat? {
+        guard let ts = textStorage, let range = fragmentNSRange else { return nil }
+        var width: CGFloat?
+        ts.enumerateAttribute(.componentError, in: range) { value, attrRange, _ in
+            guard value is String, let kern = ts.attribute(.kern, at: attrRange.location, effectiveRange: nil) as? CGFloat
+            else { return }
+            width = max(width ?? 0, kern)
+        }
+        return width
+    }
+
+    private func drawComponentErrors(at point: CGPoint, in context: CGContext) {
+        guard let ts = textStorage, let range = fragmentNSRange, range.length > 0,
+              let baseFont = textLayoutManager?.mdHost?.baseFont else { return }
+        // The size the styler has measured it at, also in a heading.
+        let font = MarkdownStyler.componentErrorFont(baseFont)
+        ts.enumerateAttribute(.componentError, in: range) { [weak self] value, attrRange, _ in
+            guard let self, let message = value as? String,
+                  let pos = drawPosition(forDocumentCharAt: attrRange.location, point: point),
+                  let sourceFont = ts.attribute(.font, at: attrRange.location, effectiveRange: nil) as? PlatformFont
+            else { return }
+            let last = (ts.string as NSString).substring(with: attrRange)
+            mdPushGraphicsContext(context)
+            defer { mdPopGraphicsContext() }
+            message.draw(
+                at: CGPoint(
+                    x: pos.x + HeadingHelpers.textWidth(last, font: sourceFont) + MarkdownStyler.componentErrorGap,
+                    y: pos.baselineY - font.ascender
+                ),
+                withAttributes: [.font: font, .foregroundColor: MarkdownStyler.componentErrorColor]
+            )
         }
     }
 

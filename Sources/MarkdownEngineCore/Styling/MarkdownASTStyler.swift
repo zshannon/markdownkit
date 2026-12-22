@@ -333,6 +333,8 @@ enum MarkdownASTStyler {
             styleThematicBreak(range: range, ctx: ctx, into: &attrs)
         case .blockLatex, .table, .blank, .frontmatter:
             break   // rendered by the image passes (frontmatter: MarkdownStyler+Frontmatter)
+        case .containerDirective, .leafDirective:
+            break   // plain text, unless this editor has a component for it
         }
     }
 
@@ -481,6 +483,8 @@ enum MarkdownASTStyler {
 
             case .image, .inlineLatex, .escape:
                 break   // ported in later increments
+            case .textDirective:
+                break   // plain text, unless this editor has a component for it
             }
         }
     }
@@ -531,7 +535,7 @@ enum MarkdownASTStyler {
             case .list(_, let items):
                 // Phase A: shrink only inline markers; the list marker is hidden by the bullet/task pass.
                 for item in items { shrinkInlineMarkers(item.inlines, ctx: ctx, into: &attrs) }
-            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontmatter:
+            case .codeBlock, .blockLatex, .table, .thematicBreak, .blank, .frontmatter, .containerDirective, .leafDirective:
                 break
             }
         }
@@ -568,7 +572,7 @@ enum MarkdownASTStyler {
                 if !(forceReveal || ctx.isActive(range)) { shrink(markers, ctx: ctx, into: &attrs) }
             case .escape(let range, _, let marker):
                 if !(forceReveal || ctx.isActive(range)) { shrink([marker], ctx: ctx, into: &attrs) }
-            case .text, .code, .inlineLatex:
+            case .text, .code, .inlineLatex, .textDirective:
                 break   // own marker handling / not shrunk
             }
         }

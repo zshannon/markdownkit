@@ -60,6 +60,7 @@ struct TextStylingService {
         caretLocation: Int,
         activeTokenIndices: Set<Int>,
         precomputedTokens: [MarkdownToken]? = nil,
+        components: [Int: StyledComponent] = [:],
         configuration: MarkdownEditorConfiguration = .default
     ) {
         let paragraphs = normalize(paragraphCandidates)
@@ -84,6 +85,7 @@ struct TextStylingService {
             activeTokenIndices: activeTokenIndices,
             precomputedTokens: precomputedTokens,
             scopedRanges: paragraphs,
+            components: components,
             configuration: configuration
         )
 

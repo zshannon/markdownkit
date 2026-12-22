@@ -12,6 +12,8 @@
 //   - MarkdownStyler+Latex.swift   (block + inline LaTeX rendering)
 //   - MarkdownStyler+Images.swift  (image links)
 //   - MarkdownStyler+Tables.swift  (rendered tables)
+// Components (MarkdownStyler+Components.swift) collapse the same way, and leave the
+// space to a live view instead of an image.
 #if os(macOS)
 import AppKit
 #else
@@ -32,6 +34,8 @@ extension MarkdownStyler {
         let baseDefaultLineHeight: CGFloat
         let codeBackgroundColor: PlatformColor
         let latexMarkerFont: PlatformFont
+        /// The directives in reach that the editor has a component for, by token index.
+        var components: [Int: StyledComponent] = [:]
         let configuration: MarkdownEditorConfiguration
         /// Bounding range of the restyle's scoped paragraphs; nil = whole document.
         var scopeBounds: NSRange? = nil
@@ -142,6 +146,7 @@ enum MarkdownStyler {
         activeTokenIndices: Set<Int>,
         precomputedTokens: [MarkdownToken]? = nil,
         scopedRanges: [NSRange]? = nil,
+        components: [Int: StyledComponent] = [:],
         configuration: MarkdownEditorConfiguration = .default
     ) -> [StyledRange] {
         let tokens = precomputedTokens ?? MarkdownTokenizer.parseTokensViaAST(in: text)
@@ -170,6 +175,7 @@ enum MarkdownStyler {
             baseDefaultLineHeight: baseDefaultLineHeight,
             codeBackgroundColor: codeBackgroundColor,
             latexMarkerFont: PlatformFont.md(named: fontName, size: hiddenMarkerSize),
+            components: components,
             configuration: configuration,
             scopeBounds: scopeBounds(of: scopedRanges, documentLength: nsText.length)
         )
@@ -189,6 +195,7 @@ enum MarkdownStyler {
         result += styleTables(ctx)
         result += styleDiagrams(ctx)
         result += styleFrontmatter(ctx)
+        result += styleComponents(ctx, over: result)
         return result
     }
 }
@@ -317,6 +324,51 @@ extension MarkdownStyler {
         return true
     }
 
+    /// Makes the anchor's line `lineHeight` tall and every other line of a collapsed block next to nothing.
+    static func appendCollapsedParagraphs(
+        anchorLocation: Int,
+        attrs: inout [StyledRange],
+        ctx: StylingContext,
+        lineHeight: CGFloat,
+        para: NSMutableParagraphStyle,
+        paragraphSpacing: CGFloat,
+        paraRange: NSRange
+    ) {
+        para.minimumLineHeight = max(para.minimumLineHeight, lineHeight)
+        para.maximumLineHeight = max(para.maximumLineHeight, para.minimumLineHeight)
+        para.paragraphSpacing = max(para.paragraphSpacing, paragraphSpacing)
+        para.lineBreakMode = .byClipping
+
+        let collapsedPara = NSMutableParagraphStyle()
+        collapsedPara.maximumLineHeight = 1
+        collapsedPara.paragraphSpacing = 0
+        collapsedPara.paragraphSpacingBefore = 0
+
+        var paragraphAttributes: [StyledRange] = []
+        ctx.nsText.enumerateSubstrings(in: paraRange, options: .byParagraphs) { _, _, enclosingRange, _ in
+            let isAnchor = NSLocationInRange(anchorLocation, enclosingRange)
+            paragraphAttributes.append((enclosingRange, [.paragraphStyle: isAnchor ? para : collapsedPara]))
+        }
+        attrs.append(contentsOf: paragraphAttributes)
+    }
+
+    /// The invisible character that keeps `advanceWidth` free for what stands in for the source.
+    static func collapsedAnchor(
+        advanceWidth: CGFloat,
+        at location: Int,
+        attributes: [NSAttributedString.Key: Any],
+        ctx: StylingContext,
+        font: PlatformFont? = nil
+    ) -> StyledRange {
+        let range = NSRange(location: location, length: 1)
+        let font = font ?? ctx.latexMarkerFont
+        let width = HeadingHelpers.textWidth(ctx.nsText.substring(with: range), font: font)
+        let base: [NSAttributedString.Key: Any] = [
+            .font: font, .foregroundColor: PlatformColor.clear, .kern: advanceWidth - width
+        ]
+        return (range, base.merging(attributes) { $1 })
+    }
+
     /// Shared body for collapsed-source modes; hides raw source, plants image on anchor.
     private static func emitCollapsedAttrs(
         token: MarkdownToken,
@@ -333,18 +385,6 @@ extension MarkdownStyler {
         ctx: StylingContext,
         attrs: inout [StyledRange]
     ) {
-        let baseLineHeight = layoutBridgeDefaultLineHeight(for: ctx.baseFont, using: ctx.layoutBridge)
-        let resolved = max(para.minimumLineHeight, neededLineHeight, baseLineHeight)
-        para.minimumLineHeight = resolved
-        para.maximumLineHeight = max(para.maximumLineHeight, resolved)
-        para.paragraphSpacing = max(para.paragraphSpacing, paragraphSpacing)
-        para.lineBreakMode = .byClipping
-
-        let collapsedPara = NSMutableParagraphStyle()
-        collapsedPara.maximumLineHeight = 1
-        collapsedPara.paragraphSpacing = 0
-        collapsedPara.paragraphSpacingBefore = 0
-
         let leadingWhitespaceUnits = rawContent.utf16.prefix { codeUnit in
             guard let scalar = UnicodeScalar(UInt32(codeUnit)) else { return false }
             return CharacterSet.whitespacesAndNewlines.contains(scalar)
@@ -352,15 +392,16 @@ extension MarkdownStyler {
         let contentEnd = NSMaxRange(token.contentRange)
         let anchorLocation = min(token.contentRange.location + leadingWhitespaceUnits, contentEnd - 1)
 
-        var paragraphAttributes: [StyledRange] = []
-        ctx.nsText.enumerateSubstrings(in: paraRange, options: .byParagraphs) { _, _, enclosingRange, _ in
-            if NSLocationInRange(anchorLocation, enclosingRange) {
-                paragraphAttributes.append((enclosingRange, [.paragraphStyle: para]))
-            } else {
-                paragraphAttributes.append((enclosingRange, [.paragraphStyle: collapsedPara]))
-            }
-        }
-        attrs.append(contentsOf: paragraphAttributes)
+        let baseLineHeight = layoutBridgeDefaultLineHeight(for: ctx.baseFont, using: ctx.layoutBridge)
+        appendCollapsedParagraphs(
+            anchorLocation: anchorLocation,
+            attrs: &attrs,
+            ctx: ctx,
+            lineHeight: max(neededLineHeight, baseLineHeight),
+            para: para,
+            paragraphSpacing: paragraphSpacing,
+            paraRange: paraRange
+        )
 
         if leadingWhitespaceUnits > 0 {
             let leadingRange = NSRange(location: token.contentRange.location, length: leadingWhitespaceUnits)
@@ -372,18 +413,17 @@ extension MarkdownStyler {
             ]))
         }
 
-        let anchorRange = NSRange(location: anchorLocation, length: 1)
-        let anchorChar = ctx.nsText.substring(with: anchorRange)
-        var anchorAttrs: [NSAttributedString.Key: Any] = [
+        let imageAttrs: [NSAttributedString.Key: Any] = [
             .latexImage: image,
             .latexBounds: NSValue(mdRect: imageBounds),
-            .latexIsBlock: true,
-            .foregroundColor: PlatformColor.clear,
-            .font: ctx.latexMarkerFont,
-            .kern: advanceWidth - HeadingHelpers.textWidth(anchorChar, font: ctx.latexMarkerFont)
+            .latexIsBlock: true
         ]
-        for (key, value) in extraAnchorAttrs { anchorAttrs[key] = value }
-        attrs.append((anchorRange, anchorAttrs))
+        attrs.append(collapsedAnchor(
+            advanceWidth: advanceWidth,
+            at: anchorLocation,
+            attributes: imageAttrs.merging(extraAnchorAttrs) { $1 },
+            ctx: ctx
+        ))
 
         let trailingStart = anchorLocation + 1
         let trailingLength = contentEnd - trailingStart

@@ -40,6 +40,9 @@ final class NativeTextViewContainer: NSView {
             if let textView, textView.annotationOverlays.hasDeferredOffscreenEntries {
                 textView.scheduleAnnotationOverlayReposition(forceAll: false)
             }
+            if let textView, textView.componentOverlays.hasDeferredOffscreenEntries {
+                textView.scheduleComponentOverlayUpdate()
+            }
         }
     }
     /// Flipped (top-left origin) to match `NSTextView`, so `y = headerHeight` means
@@ -89,7 +92,7 @@ final class NativeTextViewContainer: NSView {
             // Breakout wide-table overlays are siblings whose frames bake in the
             // text view's offset — keep them glued to their anchor paragraphs.
             textView.shiftWideTableOverlays(byY: deltaY)
-            textView.shiftAnnotationOverlays(by: CGPoint(x: deltaX, y: deltaY))
+            textView.shiftOverlays(by: CGPoint(x: deltaX, y: deltaY))
         }
         let viewportH = enclosingScrollView?.contentView.bounds.height ?? 0
         let totalH = max(headerHeight + textView.frame.height, viewportH)

@@ -111,7 +111,7 @@ enum MarkdownSourceStyler {
         case .thematicBreak(let range):
             attrs.append((trimmedLine(range, ctx.ns), ctx.muted))
 
-        case .blank, .frontmatter:
+        case .blank, .containerDirective, .frontmatter, .leafDirective:
             break   // frontmatter: from its token, shared with formatted mode
         }
     }
@@ -208,7 +208,7 @@ enum MarkdownSourceStyler {
     private static func styleInlines(_ nodes: [InlineNode], font: PlatformFont, ctx: Ctx, into attrs: inout [StyledRange]) {
         for node in nodes {
             switch node {
-            case .text:
+            case .text, .textDirective:
                 break
 
             case .emphasis(let kind, let range, let markers, let children):

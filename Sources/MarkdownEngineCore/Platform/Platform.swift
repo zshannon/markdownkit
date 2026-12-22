@@ -163,6 +163,9 @@ extension PlatformTextView {
             tv.mdReplace(inserted, with: previous)
             // Undo/redo isn't a coordinator-driven edit: let it sync and restyle.
             tv.delegate?.textViewDidChange?(tv)
+            // Without a typed edit's range that restyles around the caret, wherever that is.
+            let restored = NSRange(location: range.location, length: (previous as NSString).length)
+            tv.mdEditTracker?.restyleParagraphs([restored], in: tv)
         }
         let caret = selectedRange
         storage.replaceCharacters(in: range, with: string)

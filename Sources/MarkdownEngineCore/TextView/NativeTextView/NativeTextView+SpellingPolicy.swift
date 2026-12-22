@@ -34,6 +34,11 @@ extension NativeTextView {
             if inSpellcheckSuppressedToken {
                 return
             }
+            // The words of a component's source are hidden, or no prose.
+            if charRange.location < (textStorage?.length ?? 0),
+               textStorage?.attribute(.componentID, at: charRange.location, effectiveRange: nil) != nil {
+                return
+            }
         }
         super.setSpellingState(value, range: charRange)
     }

@@ -301,14 +301,20 @@ extension MarkdownStyler {
                     appendPlain(range, font)   // renderer unavailable → keep raw `$…$`
                 }
             case .link(let range, _, _, _, _),
-                 .image(let range, _, _, _):
+                 .image(let range, _, _, _),
+                 .textDirective(_, let range):
                 appendPlain(range, font)
             }
         }
     }
 
     static func effectiveContainerWidth(for ctx: StylingContext) -> CGFloat {
-        if let container = ctx.layoutBridge?.firstTextContainer {
+        containerWidth(of: ctx.layoutBridge)
+    }
+
+    /// The width of the text column, or a guess before there is one.
+    static func containerWidth(of layoutBridge: LayoutBridge?) -> CGFloat {
+        if let container = layoutBridge?.firstTextContainer {
             let raw = container.size.width
             if raw.isFinite, raw > 0, raw < 100_000 { return raw }
             if let textView = Self.hostTextView(container) {

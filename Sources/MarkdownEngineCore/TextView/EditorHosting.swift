@@ -43,6 +43,8 @@ extension PlatformEditorCoordinator: EditorHost {
             present(work, in: view)
         case let .publishBinding(revision):
             publishBinding(revision: revision, from: view)
+        case let .refreshComponent(location):
+            refreshComponent(at: location, in: view)
         case let .refreshTable(location):
             refreshTable(at: location, in: view)
         case let .restyle(plan):
@@ -74,6 +76,8 @@ extension PlatformEditorCoordinator: EditorHost {
     }
 
     private func present(_ work: PresentationWork, in view: PlatformEditorTextView) {
+        // First, since a component that takes another size moves everything below it.
+        if work.components { view.performComponentOverlayUpdate() }
         if work.tables { view.performTableOverlayUpdate() }
         if work.annotations != .none {
             view.annotationOverlays.reposition(forceAll: work.annotations == .all, in: view)

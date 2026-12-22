@@ -15,13 +15,13 @@ import AppKit
 
 extension NativeTextViewCoordinator {
     /// Atomically rebuilds contents + base attrs + Markdown styling from `text`.
-    /// `revealed` is the table to keep showing as Markdown. Callers pass it because
+    /// `revealed` is what to keep showing as Markdown. Callers pass it because
     /// a change they just sent may still be queued behind the turn that called them.
     func rebuildTextStorageAndStyle(
         _ textView: NSTextView,
         from text: String,
         invalidateLayout: Bool = false,
-        revealed: Int? = nil,
+        revealed: RevealedSource = RevealedSource(),
         syncsBindingBaseline: Bool = true
     ) {
         if syncsBindingBaseline {
@@ -35,7 +35,7 @@ extension NativeTextViewCoordinator {
     func reload(_ text: String, in view: NativeTextView, syncsBindingBaseline: Bool) {
         if syncsBindingBaseline { view.discardWideTableOverlays() }
         rebuildTextStorageAndStyle(
-            view, from: text, revealed: session.table.revealed, syncsBindingBaseline: syncsBindingBaseline
+            view, from: text, revealed: session.revealed, syncsBindingBaseline: syncsBindingBaseline
         )
         if let scrollView = view.enclosingScrollView {
             view.recalcOverscroll(for: scrollView)
@@ -46,12 +46,18 @@ extension NativeTextViewCoordinator {
     }
 
     private func applyStyledDocument(
-        _ displayText: String, invalidateLayout: Bool, revealed: Int?, to textView: NSTextView
+        _ displayText: String, invalidateLayout: Bool, revealed: RevealedSource, to textView: NSTextView
     ) {
         (textView as? NativeTextView)?.needsFullLayoutOnClamp = true
         let textChanged = !(textView.string as NSString).isEqual(to: displayText)
         if textChanged {
-            withStorageMutation { textView.string = displayText }
+            withStorageMutation {
+                textView.string = displayText
+                // The new text takes on the attributes of the old one's first character.
+                textView.textStorage?.removeAttribute(
+                    .componentID, range: NSRange(location: 0, length: textView.textStorage?.length ?? 0)
+                )
+            }
         }
         let nsDisplay = displayText as NSString
         let fullRange = NSRange(location: 0, length: nsDisplay.length)
@@ -94,6 +100,9 @@ extension NativeTextViewCoordinator {
             caretLocation: caretLocation,
             activeTokenIndices: activeTokenIndices,
             precomputedTokens: tokens,
+            components: (textView as? NativeTextView).map {
+                styledComponents(active: activeTokenIndices, in: $0, tokens: tokens)
+            } ?? [:],
             configuration: configuration
         )
         // Per-key `addAttribute` on the live storage interns a short-lived
@@ -148,9 +157,9 @@ extension NativeTextViewCoordinator {
         observe(textView)
         runtime.send(RebuiltDocument(
             activeTokens: activeTokenIndices,
-            backticks: MarkdownDetection.tripleBacktickCount(in: nsDisplay),
             caret: textView.isEditable
                 ? CaretContext(location: finalSelection.location, string: displayText) : nil,
+            fences: FenceCensus(in: nsDisplay),
             selection: TextSpan(finalSelection)
         ))
         if !session.writingTools.isActive {
@@ -167,21 +176,27 @@ extension NativeTextViewCoordinator {
 
         runtime.send(.replay)
         if let native = textView as? NativeTextView {
+            native.scheduleComponentOverlayUpdate()
             native.scheduleTableOverlayUpdate()
             native.scheduleAnnotationOverlayReposition()
         }
         runtime.present(PresentationWork(controller: true))
     }
 
-    /// Image and preview-card sizes and alignment depend on the column width;
+    /// Image, preview-card and component sizes and alignment depend on the column width;
     /// restyle those paragraphs once the width has settled (debounced for live resize).
     func restyleWidthDependentParagraphs(in textView: NSTextView) {
         let text = textView.string
         let tokens = parsedDocument(for: text).tokens
         let ns = text as NSString
-        let paragraphs = tokens
-            .filter { $0.kind == .imageLink || $0.kind == .frontmatter || ($0.kind == .link && $0.markerRanges.count > 4) }
-            .map { ns.paragraphRange(for: $0.range) }
+        let paragraphs = tokens.indices
+            .filter { index in
+                let token = tokens[index]
+                return token.kind == .imageLink || token.kind == .frontmatter
+                    || (token.kind == .link && token.markerRanges.count > 4)
+                    || (token.kind.isDirective && registeredComponent(at: index, in: ns, tokens: tokens) != nil)
+            }
+            .map { ns.paragraphRange(for: tokens[$0].range) }
         guard !paragraphs.isEmpty else { return }
         restyleParagraphs(paragraphs, in: textView)
     }
@@ -210,9 +225,11 @@ extension NativeTextViewCoordinator {
             caretLocation: showsCaret ? textView.selectedRange().location : -1,
             activeTokenIndices: activeTokens,
             precomputedTokens: tokens,
+            components: styledComponents(active: activeTokens, in: textView, paragraphs: paragraphs, tokens: tokens),
             configuration: configuration
         )
-        // Reconcile wide-table overlays after layout settles.
+        // Reconcile overlays after layout settles.
+        textView.scheduleComponentOverlayUpdate()
         textView.scheduleTableOverlayUpdate()
         textView.scheduleAnnotationOverlayReposition()
     }

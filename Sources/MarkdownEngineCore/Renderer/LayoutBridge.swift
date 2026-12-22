@@ -81,6 +81,25 @@ final class LayoutBridge {
         return highlightBoundingRect(forCharacterRange: range)
     }
 
+    /// The first segment of the character at `location`, and how far below its top the baseline is.
+    func segment(at location: Int) -> (baseline: CGFloat, rect: CGRect)? {
+        guard let range = textRange(for: NSRange(location: location, length: 1)) else { return nil }
+        textLayoutManager.ensureLayout(for: range)
+        var segment: (CGFloat, CGRect)?
+        textLayoutManager.enumerateTextSegments(in: range, type: .standard, options: []) { _, rect, baseline, _ in
+            segment = (baseline, rect)
+            return false
+        }
+        return segment
+    }
+
+    /// The top of the paragraph that holds `location`.
+    func paragraphTop(at location: Int) -> CGFloat? {
+        guard let range = textRange(for: NSRange(location: location, length: 0)) else { return nil }
+        textLayoutManager.ensureLayout(for: range)
+        return textLayoutManager.textLayoutFragment(for: range.location)?.layoutFragmentFrame.minY
+    }
+
     func characterIndex(
         for point: CGPoint,
         in textContainer: NSTextContainer,

@@ -38,6 +38,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
     public var annotations: [MarkdownAnnotation]
     /// Corner radius and padding applied when painting behind-text highlights.
     public var highlightConfig: MarkdownHighlightConfig
+    var componentRegistry: MarkdownComponentRegistry?
     var toolbarConfiguration: MarkdownToolbarConfiguration?
 
     public init(
@@ -86,7 +87,9 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
     }
 
     public func makeCoordinator() -> MarkdownUICoordinator {
-        MarkdownUICoordinator(text: $text, fontName: fontName, fontSize: fontSize)
+        let coordinator = MarkdownUICoordinator(text: $text, fontName: fontName, fontSize: fontSize)
+        coordinator.componentRegistry = componentRegistry
+        return coordinator
     }
 
     public func makeUIView(context: Context) -> UIView {
@@ -149,6 +152,14 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         }
     }
 
+    /// A parent that leaves the height open gets that of the text, so an editor inside a component
+    /// or a `ScrollView` grows with what is typed.
+    public func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIView, context: Context) -> CGSize? {
+        guard proposal.height == nil, let width = proposal.width, width.isFinite, width > 0,
+              let container = uiView as? MarkdownEditorUIContainerView else { return nil }
+        return CGSize(width: width, height: container.textView.fittingHeight(width: width))
+    }
+
     /// Finishes an update once the pipe has decided what it means for the document.
     func apply(_ write: DocumentWrite, coordinator: Coordinator) {
         guard let tv = coordinator.editorView else { return }
@@ -163,12 +174,16 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         coordinator.fontName = fontName
         coordinator.fontSize = fontSize
         coordinator.configuration = configuration
+        let componentsChanged = coordinator.updateComponents(
+            in: tv, isEditable: isEditable, registry: componentRegistry
+        )
         tv.isEditable = isEditable
         apply(configuration, to: tv)
 
         if documentChanged || write == .replace {
             if documentChanged {
                 tv.undoManager?.removeAllActions(withTarget: tv)
+                tv.componentOverlays.removeAll()
                 tv.removeAllAnnotationOverlays()
             }
             tv.discardTableOverlays()
@@ -178,17 +193,18 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
             // Keep the line at the top of the viewport in place across the font change.
             let top = tv.closestPosition(to: CGPoint(x: tv.textContainerInset.left + 1, y: tv.contentOffset.y + tv.textContainerInset.top + 1))
             let topOffset = top.map { tv.caretRect(for: $0).minY - tv.contentOffset.y } ?? 0
-            coordinator.runtime.send(.concealTable)
+            coordinator.runtime.send(ComponentIntent.conceal)
+            coordinator.runtime.send(TableIntent.concealTable)
             tv.removeAllTableOverlays(commitPendingEdits: true)
-            coordinator.rebuildAll(tv, revealed: nil)
+            coordinator.rebuildAll(tv, revealed: RevealedSource())
             if let top {
                 tv.layoutIfNeeded()
                 let y = tv.caretRect(for: top).minY - topOffset
                 let maxY = max(-tv.adjustedContentInset.top, tv.contentSize.height - tv.bounds.height + tv.adjustedContentInset.bottom)
                 tv.setContentOffset(CGPoint(x: tv.contentOffset.x, y: min(max(y, -tv.adjustedContentInset.top), maxY)), animated: false)
             }
-        } else if fontChanged || editableChanged || contentChanged {
-            coordinator.rebuildAll(tv, revealed: coordinator.session.table.revealed)
+        } else if componentsChanged || contentChanged || editableChanged || fontChanged {
+            coordinator.rebuildAll(tv, revealed: coordinator.session.revealed)
         }
         tv.reconcileAnnotations(annotations)
     }

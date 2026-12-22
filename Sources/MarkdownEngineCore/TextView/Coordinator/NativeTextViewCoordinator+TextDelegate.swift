@@ -64,9 +64,9 @@ extension NativeTextViewCoordinator {
         )
         observe(tv)
         runtime.send(.commit(
-            backticks: MarkdownDetection.tripleBacktickCount(in: nsText),
             facts: restyleFacts(in: tv, selection: caret, tokens: parsed.tokens),
-            fallback: TextSpan(edited.flatMap { $0.location == NSNotFound ? nil : $0 } ?? caret)
+            fallback: TextSpan(edited.flatMap { $0.location == NSNotFound ? nil : $0 } ?? caret),
+            fences: FenceCensus(in: nsText)
         ))
     }
 
@@ -132,9 +132,11 @@ extension NativeTextViewCoordinator {
             runtime.send(.prepare(activeTokens: nil, span: span))
             return true
         }
+        if let native = textView as? NativeTextView,
+           !native.permitsEditAroundComponents(affectedCharRange, replacement: replacementString ?? "") { return false }
         let parsed = parsedDocument(for: text)
         let activeTokens = activeIndices(
-            in: nsText, revealed: session.table.revealed, selection: textView.selectedRange(), tokens: parsed.tokens
+            in: nsText, revealed: session.revealed, selection: textView.selectedRange(), tokens: parsed.tokens
         )
         runtime.send(.prepare(activeTokens: activeTokens, span: span))
 
@@ -156,7 +158,19 @@ extension NativeTextViewCoordinator {
         if commandSelector == #selector(NSResponder.insertBacktab(_:)) {
             return handleBacktab(textView)
         }
-        return false
+        guard let native = textView as? NativeTextView else { return false }
+        return switch commandSelector {
+        case #selector(NSResponder.moveLeft(_:)): native.stepIntoComponent(.left)
+        case #selector(NSResponder.moveRight(_:)): native.stepIntoComponent(.right)
+        case #selector(NSResponder.moveUp(_:)): native.stepIntoComponent(.up)
+        default: false
+        }
+    }
+
+    /// An editor inside a component keeps its own history. The window's belongs to the text around it,
+    /// which undoes what the component wrote by replacing this editor's contents.
+    public func undoManager(for view: NSTextView) -> UndoManager? {
+        (view as? NativeTextView)?.isInComponent == true ? ownUndoManager : view.nextResponder?.undoManager
     }
 
     public func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {

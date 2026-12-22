@@ -89,6 +89,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     /// Two-way binding to the document text, exactly as stored on disk.
     @Binding public var text: String
 
+    var componentRegistry: MarkdownComponentRegistry?
     var toolbarConfiguration: MarkdownToolbarConfiguration?
 
     public init(
@@ -301,6 +302,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 if textView.annotationOverlays.hasDeferredOffscreenEntries {
                     textView.scheduleAnnotationOverlayReposition(forceAll: false)
                 }
+                if textView.componentOverlays.hasDeferredOffscreenEntries {
+                    textView.scheduleComponentOverlayUpdate()
+                }
             }
             // Only react with overscroll recalc when the viewport itself resizes
             // (window resize). Without this guard, TextKit-induced frame changes echo
@@ -322,6 +326,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             }
             textView.ensureVisibleLayout()
             MainActor.assumeIsolated {
+                // In this turn, or their space scrolls in empty.
+                textView.componentOverlays.place(in: textView)
                 textView.scheduleAnnotationOverlayReposition(forceAll: false)
                 if coordinator.session.writingTools.isActive {
                     coordinator.fixWritingToolsChildWindowIfNeeded(textView: textView)
@@ -384,6 +390,14 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 $text, documentId: documentId, in: textView, systemWritingTools: textView.isWritingToolsActive
             )
         }
+    }
+
+    /// A parent that leaves the height open gets that of the text, so an editor inside a component
+    /// or a `ScrollView` grows with what is typed.
+    public func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        guard proposal.height == nil, let width = proposal.width, width.isFinite, width > 0,
+              let textView = nsView.nativeTextView else { return nil }
+        return CGSize(width: width, height: textView.fittingHeight(width: width))
     }
 
     /// Finishes an update once the pipe has decided what it means for the document.
@@ -457,6 +471,9 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 coordinator.restyleParagraphs([fullRange], in: textView)
             }
         }
+        let componentsChanged = coordinator.updateComponents(
+            in: textView, isEditable: isEditable, registry: componentRegistry
+        )
         if modeChanged {
             if isNodeSwitch || externalTextChanged {
                 coordinator.configuration = configuration
@@ -478,6 +495,10 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             && !externalTextChanged
             && coordinator.session.hasStyledDocument
             && !fontChanged {
+            if componentsChanged, !modeChanged {
+                let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
+                coordinator.restyleParagraphs([fullRange], in: textView)
+            }
             textView.reconcileAnnotations(annotations)
             return
         }
@@ -490,7 +511,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 coordinator.scrollOffsets[outgoingId] = nsView.contentView.bounds.origin.y
             }
             textView.undoManager?.removeAllActions()
-            // Drop old document's wide-table and annotation overlays synchronously.
+            // Drop old document's component, wide-table and annotation overlays synchronously.
+            textView.componentOverlays.removeAll()
             textView.discardWideTableOverlays()
             textView.removeAllAnnotationOverlays()
             // Park at top during the rebuild; the new document's own saved offset
@@ -500,6 +522,8 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             (nsView as? ClampedScrollView)?.clampToInsets()
         } else if externalTextChanged {
             textView.discardWideTableOverlays()
+            // The history of an editor in a component is about the contents this replaces.
+            if textView.isInComponent { textView.undoManager?.removeAllActions() }
         }
 
         let font = PlatformFont.md(named: fontName, size: fontSize)
@@ -516,7 +540,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             textView,
             from: rebuildSource,
             invalidateLayout: isNodeSwitch,
-            revealed: coordinator.session.table.revealed,
+            revealed: coordinator.session.revealed,
             syncsBindingBaseline: syncsBaseline
         )
         textView.recalcOverscroll(for: nsView)
@@ -548,6 +572,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
             fontSize: fontSize,
             onLinkClick: onLinkClick
         )
+        coordinator.componentRegistry = componentRegistry
         coordinator.configuration = configuration
         coordinator.lastImageFingerprint = configuration.services.contentFingerprint
         coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
@@ -582,7 +607,8 @@ private extension NativeTextViewWrapper {
             native.configuration = configuration
             native.removeAllWideTableOverlays(commitPendingEdits: true)
         }
-        coordinator.runtime.send(.concealTable)
+        coordinator.runtime.send(ComponentIntent.conceal)
+        coordinator.runtime.send(TableIntent.concealTable)
         // Before the rebuild: assigning `font` re-fonts the whole storage.
         let font = TextStylingService.makeBaseFontAndStyle(
             fontName: fontName, fontSize: fontSize, configuration: coordinator.configuration
@@ -595,7 +621,7 @@ private extension NativeTextViewWrapper {
             textView,
             from: textView.string,
             invalidateLayout: true,
-            revealed: nil,
+            revealed: RevealedSource(),
             syncsBindingBaseline: false
         )
         (textView as? NativeTextView)?.recalcOverscroll(for: scrollView)

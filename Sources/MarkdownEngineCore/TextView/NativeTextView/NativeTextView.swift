@@ -33,6 +33,7 @@ final class NativeTextView: NSTextView {
         }
     }
     var caretIndicatorObservation: NSKeyValueObservation?
+    let componentOverlays = ComponentOverlayController()
     var configuration: MarkdownEditorConfiguration = .default {
         didSet {
             if configuration.renderingMode != oldValue.renderingMode
@@ -46,6 +47,8 @@ final class NativeTextView: NSTextView {
     }
     var dragStartMouseScreenLoc: CGPoint?
     weak var editorController: MarkdownEditorController?
+    /// The size last given to a parent that left the height to the text.
+    var fittedSize: CGSize?
     var highlightConfig = MarkdownHighlightConfig() {
         didSet {
             guard highlightConfig != oldValue else { return }
@@ -129,8 +132,9 @@ final class NativeTextView: NSTextView {
         annotationOverlays.reconcile(annotations, in: self)
     }
 
-    func shiftAnnotationOverlays(by delta: CGPoint) {
+    func shiftOverlays(by delta: CGPoint) {
         annotationOverlays.shiftOverlays(by: delta)
+        componentOverlays.shift(by: delta)
     }
 
     func removeAllAnnotationOverlays() {

@@ -14,6 +14,7 @@ import UIKit
 
 @MainActor
 public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
+    var componentRegistry: MarkdownComponentRegistry?
     var configuration: MarkdownEditorConfiguration = .default
     var editorView: MarkdownUITextView? { textView }
     var fallbackController: MarkdownEditorController?
@@ -101,9 +102,11 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
             withStorageMutation {
                 tv.text = text
                 tv.selectedRange = NSRange(location: 0, length: 0)
+                // The new text takes on the attributes of the old one's first character.
+                tv.textStorage.removeAttribute(.componentID, range: NSRange(location: 0, length: tv.textStorage.length))
             }
         }
-        rebuildAll(tv, revealed: changed ? nil : session.table.revealed)
+        rebuildAll(tv, revealed: changed ? RevealedSource() : session.revealed)
         runtime.present(PresentationWork(controller: true))
     }
 
@@ -112,14 +115,15 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
     func reload(_ text: String, in view: MarkdownUITextView, syncsBindingBaseline: Bool) {
         if !(view.string as NSString).isEqual(to: text) {
             view.removeAllTableOverlays()
-            runtime.send(.concealTable)
+            runtime.send(ComponentIntent.conceal)
+            runtime.send(TableIntent.concealTable)
         }
         load(text, into: view, syncsBindingBaseline: syncsBindingBaseline)
     }
 
-    /// `revealed` is the table to keep showing as Markdown. Callers pass it because
+    /// `revealed` is what to keep showing as Markdown. Callers pass it because
     /// a change they just sent may still be queued behind the turn that called them.
-    func rebuildAll(_ tv: MarkdownUITextView, revealed: Int?) {
+    func rebuildAll(_ tv: MarkdownUITextView, revealed: RevealedSource) {
         let (baseFont, paragraph) = baseFontAndStyle(tv)
         tv.baseFont = baseFont
         tv.configuration = configuration
@@ -145,6 +149,7 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
             caretLocation: active ? tv.selectedRange.location : -1,
             activeTokenIndices: activeTokens,
             precomputedTokens: tokens,
+            components: styledComponents(active: activeTokens, in: tv, tokens: tokens),
             configuration: configuration
         )
         // Write each character range once, left to right, with one complete
@@ -172,11 +177,12 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
         observe(tv)
         runtime.send(RebuiltDocument(
             activeTokens: activeTokens,
-            backticks: MarkdownDetection.tripleBacktickCount(in: ns),
             caret: active ? CaretContext(location: tv.selectedRange.location, string: string) : nil,
+            fences: FenceCensus(in: ns),
             selection: TextSpan(tv.selectedRange)
         ))
         tv.setNeedsLayout()
+        tv.scheduleComponentOverlayUpdate()
         tv.scheduleTableOverlayUpdate()
         tv.scheduleAnnotationOverlayReposition()
     }
@@ -200,8 +206,10 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
             caretLocation: showsCaret ? tv.selectedRange.location : -1,
             activeTokenIndices: activeTokens,
             precomputedTokens: tokens,
+            components: styledComponents(active: activeTokens, in: tv, paragraphs: paragraphs, tokens: tokens),
             configuration: configuration
         )
+        tv.scheduleComponentOverlayUpdate()
         tv.scheduleTableOverlayUpdate()
         tv.scheduleAnnotationOverlayReposition()
     }
@@ -226,10 +234,11 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
             runtime.send(.prepare(activeTokens: nil, span: span))
             return true
         }
+        guard tv.permitsEditAroundComponents(range, replacement: replacementText) else { return false }
         let string = tv.string
         let tokens = tokens(for: string, in: tv)
         let activeTokens = activeIndices(
-            in: string as NSString, revealed: session.table.revealed, selection: tv.selectedRange, tokens: tokens
+            in: string as NSString, revealed: session.revealed, selection: tv.selectedRange, tokens: tokens
         )
         runtime.send(.prepare(activeTokens: activeTokens, span: span))
         if MarkdownInputHandler.handleBlockLatexAutoWrap(
@@ -267,17 +276,17 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
     }
 
     /// Syncs and restyles after any text mutation (typed, programmatic, or undo).
-    func textChanged(_ tv: MarkdownUITextView) {
+    func textChanged(_ tv: MarkdownUITextView, defersPublication: Bool = false) {
         guard tv.markedTextRange == nil else { return }
-        syncNative(deferred: false, in: tv)
+        syncNative(deferred: defersPublication, in: tv)
 
         let ns = tv.string as NSString
         let caret = NSRange(location: min(tv.selectedRange.location, ns.length), length: 0)
         observe(tv)
         runtime.send(.commit(
-            backticks: MarkdownDetection.tripleBacktickCount(in: ns),
             facts: restyleFacts(in: tv, selection: caret, tokens: documentTokens(in: tv)),
-            fallback: TextSpan(caret)
+            fallback: TextSpan(caret),
+            fences: FenceCensus(in: ns)
         ))
     }
 
@@ -300,7 +309,8 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
         runtime.observe(isFocused: false)
         guard let tv = textView as? MarkdownUITextView else { return }
         tv.markerBar.hide()
-        runtime.send(.concealTable)
+        runtime.send(ComponentIntent.conceal)
+        runtime.send(TableIntent.concealTable)
         focusChanged(in: tv)
     }
 
@@ -330,8 +340,10 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate {
 
     /// Syncs and restyles after the engine itself changed `range` (a table
     /// write-back, a file drop): those edits carry no typed edited range.
-    func programmaticEditDidChange(in tv: MarkdownUITextView, range: NSRange) {
-        textChanged(tv)
+    func programmaticEditDidChange(
+        defersPublication: Bool = false, in tv: MarkdownUITextView, range: NSRange
+    ) {
+        textChanged(tv, defersPublication: defersPublication)
         // Formulas in other tables may read the edited one.
         restyleParagraphs(
             [range] + MarkdownFormulas.dependentTableParagraphs(in: tv.string, excluding: range), in: tv

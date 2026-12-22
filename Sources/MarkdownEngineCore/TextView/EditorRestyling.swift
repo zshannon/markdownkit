@@ -8,12 +8,20 @@ extension PlatformEditorCoordinator {
 
     /// The tokens to style as active when the shell styles text itself, with `revealed` as Markdown.
     func activeIndices(
-        in text: NSString, revealed: Int?, selection: NSRange, tokens: [MarkdownToken]
+        in text: NSString, revealed: RevealedSource, selection: NSRange, tokens: [MarkdownToken]
     ) -> Set<Int> {
-        MarkdownDetection.computeActiveTokenIndices(
+        let indices = MarkdownDetection.computeActiveTokenIndices(
             selectionRange: selection, tokens: tokens, in: text,
-            tableReveal: showsTableGrids ? .only(revealed) : .caret
+            tableReveal: showsTableGrids ? .only(revealed.table) : .caret
         )
+        return indices.union(tokens.indices.filter {
+            tokens[$0].kind.isDirective && tokens[$0].range.location == revealed.component
+        })
+    }
+
+    /// Reads a switched directive's source again, wherever its turn left the caret.
+    func refreshComponent(at location: Int, in view: PlatformTextView) {
+        restyleParagraphs([documentTokens(in: view).directiveRange(at: location)], in: view)
     }
 
     /// Reads a closed table's source again, wherever its turn left the caret.
@@ -25,18 +33,21 @@ extension PlatformEditorCoordinator {
         let string = view.string
         let text = string as NSString
         return RestyleFacts(
-            activeTokens: activeIndices(in: text, revealed: nil, selection: selection, tokens: tokens),
+            activeTokens: activeIndices(in: text, revealed: RevealedSource(), selection: selection, tokens: tokens),
             caret: CaretContext(location: min(selection.location, text.length), string: string),
+            component: caretComponent(at: selection.location, in: text, tokens: tokens),
             storageGeneration: storageGeneration(of: view),
             table: caretTable(at: selection.location, tokens: tokens)
         )
     }
 
-    /// Restyles `ranges` with the tokens the live selection activates.
-    func restyleParagraphs(_ ranges: [NSRange], in view: PlatformTextView) {
+    /// Restyles `ranges` with the tokens the live selection activates. `keepsTopLine` is for text that
+    /// takes another height without the user having touched it.
+    func restyleParagraphs(_ ranges: [NSRange], in view: PlatformTextView, keepsTopLine: Bool = false) {
         observe(view)
         runtime.send(.refresh(
             facts: restyleFacts(in: view, selection: view.mdSelectedRange, tokens: documentTokens(in: view)),
+            keepsTopLine: keepsTopLine,
             spans: ranges.map(TextSpan.init)
         ))
     }
@@ -56,23 +67,28 @@ extension PlatformEditorCoordinator {
         )
     }
 
+    func restyle(_ plan: RestylePlan, in view: PlatformEditorTextView) {
+        guard plan.keepsTopLine else { return apply(plan, to: view) }
+        view.keepingTopLine {
+            apply(plan, to: view)
+            #if os(macOS)
+            if let scrollView = view.enclosingScrollView {
+                view.recalcOverscroll(for: scrollView, forceFullLayout: false)
+            }
+            #endif
+        }
+        // The components move with the text at once, instead of with the next update.
+        _ = view.componentOverlays.update(in: view)
+    }
+
     /// The plan names spans of the storage it was made for. If an edit from another
     /// callback got there first, restyle everything instead of the wrong paragraphs.
-    func restyle(_ plan: RestylePlan, in view: PlatformEditorTextView) {
+    private func apply(_ plan: RestylePlan, to view: PlatformEditorTextView) {
         let text = view.string as NSString
-        let tokens = documentTokens(in: view)
         guard plan.storageGeneration == storageGeneration(of: view) else {
-            applyRestyle(
-                activeTokens: plan.showsCaret ? activeIndices(
-                    in: text, revealed: session.table.revealed, selection: view.mdSelectedRange, tokens: tokens
-                ) : [],
-                paragraphs: [NSRange(location: 0, length: text.length)],
-                showsCaret: plan.showsCaret,
-                tokens: tokens,
-                to: view
-            )
-            return
+            return restyle([NSRange(location: 0, length: text.length)], in: view, showsCaret: plan.showsCaret)
         }
+        let tokens = documentTokens(in: view)
         applyRestyle(
             activeTokens: plan.activeTokens,
             paragraphs: restyledParagraphs(in: text, plan: plan, platform: .current, tokens: tokens),
@@ -88,6 +104,33 @@ extension PlatformEditorCoordinator {
         if let content { view.setSelectedRange(content) }
     }
 
+    /// Restyles `paragraphs` with the tokens the live selection activates, for a plan whose own are outdated.
+    private func restyle(_ paragraphs: [NSRange], in view: PlatformEditorTextView, showsCaret: Bool) {
+        let tokens = documentTokens(in: view)
+        applyRestyle(
+            activeTokens: showsCaret ? activeIndices(
+                in: view.string as NSString, revealed: session.revealed, selection: view.mdSelectedRange, tokens: tokens
+            ) : [],
+            paragraphs: paragraphs,
+            showsCaret: showsCaret,
+            tokens: tokens,
+            to: view
+        )
+    }
+
+    private func caretComponent(at location: Int, in text: NSString, tokens: [MarkdownToken]) -> CaretComponent? {
+        guard let index = tokens.directiveIndex(containing: location),
+              registeredComponent(at: index, in: text, tokens: tokens) != nil else { return nil }
+        let token = tokens[index]
+        let position: CaretComponent.Position = switch location {
+        case NSMaxRange(token.range): .behind
+        // A line of its own opens from its first character on, except where a note opens.
+        case token.range.location where token.kind == .textDirective || location == 0: .before
+        default: .inside
+        }
+        return CaretComponent(location: token.range.location, position: position, token: index)
+    }
+
     private func caretTable(at location: Int, tokens: [MarkdownToken]) -> CaretTable? {
         guard showsTableGrids, let table = tokens.table(containing: location)?.range else { return nil }
         return CaretTable(
@@ -101,6 +144,16 @@ extension PlatformEditorCoordinator {
 }
 
 extension [MarkdownToken] {
+    /// The directive whose source contains `location` (its end included).
+    func directiveIndex(containing location: Int) -> Int? {
+        firstIndex { $0.kind.isDirective && location >= $0.range.location && location <= NSMaxRange($0.range) }
+    }
+
+    /// The whole directive at `location`, or just the caret position if none is left there.
+    func directiveRange(at location: Int) -> NSRange {
+        directiveIndex(containing: location).map { self[$0].range } ?? NSRange(location: location, length: 0)
+    }
+
     /// The table whose lines contain `location` (end of its last line included).
     func table(containing location: Int) -> MarkdownToken? {
         first { $0.kind == .table && location >= $0.range.location && location <= NSMaxRange($0.range) }
@@ -138,7 +191,8 @@ func restyledParagraphs(
     }
 
     let affected = paragraphs(in: text, indices: plan.activeTokens.union(plan.previousActiveTokens), of: tokens)
-    let spans = (plan.spans + (plan.closedReveal.map { [TextSpan(tokens.tableRange(at: $0))] } ?? []))
+    let closed = [plan.closedComponent.map(tokens.directiveRange), plan.closedReveal.map(tokens.tableRange)]
+    let spans = (plan.spans + closed.compactMap { $0.map(TextSpan.init) })
         .map { text.paragraphRange(for: clamped($0)) }
     let current = paragraph(at: plan.caret)
     var result = spans

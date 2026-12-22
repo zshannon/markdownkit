@@ -15,6 +15,27 @@ import UIKit
 import Foundation
 import SwiftUI
 
+#if os(macOS)
+typealias PlatformHostingController = NSHostingController
+typealias PlatformView = NSView
+#else
+typealias PlatformHostingController = UIHostingController
+typealias PlatformView = UIView
+#endif
+
+/// Hosts a view on top of the text, whose layout alone decides where it goes.
+@MainActor
+func makeOverlayHostingController<Content: View>(rootView: Content) -> PlatformHostingController<Content> {
+    let host = PlatformHostingController(rootView: rootView)
+    host.safeAreaRegions = []
+    host.sizingOptions = []
+    #if !os(macOS)
+    host.view.backgroundColor = .clear
+    #endif
+    host.view.clipsToBounds = false
+    return host
+}
+
 @MainActor
 final class AnnotationOverlayController {
     enum AnnotationKey: Hashable {
@@ -37,21 +58,13 @@ final class AnnotationOverlayController {
         let range: NSRange
     }
 
-    #if os(macOS)
-    private typealias PlatformHostingController = NSHostingController<AnyView>
-    private typealias PlatformView = NSView
-    #else
-    private typealias PlatformHostingController = UIHostingController<AnyView>
-    private typealias PlatformView = UIView
-    #endif
-
     private final class HostedEntry {
         var alignment: Alignment
-        let host: PlatformHostingController
+        let host: PlatformHostingController<AnyView>
         var isDeferredOffscreen = false
         var range: NSRange
 
-        init(alignment: Alignment, host: PlatformHostingController, range: NSRange) {
+        init(alignment: Alignment, host: PlatformHostingController<AnyView>, range: NSRange) {
             self.alignment = alignment
             self.host = host
             self.range = range
@@ -79,19 +92,6 @@ final class AnnotationOverlayController {
             occurrences[id] = count + 1
             return .explicit(id, occurrence: count)
         }
-    }
-
-    private func makeHostingController(rootView: AnyView) -> PlatformHostingController {
-        let host = PlatformHostingController(rootView: rootView)
-        host.safeAreaRegions = []
-        host.sizingOptions = []
-        #if os(macOS)
-        host.view.clipsToBounds = false
-        #else
-        host.view.backgroundColor = .clear
-        host.view.clipsToBounds = false
-        #endif
-        return host
     }
 
     private static func frameDiffers(_ a: CGRect, _ b: CGRect) -> Bool {
@@ -138,7 +138,7 @@ final class AnnotationOverlayController {
                     hostView.addSubview(entry.host.view)
                 }
             } else {
-                let host = makeHostingController(rootView: content)
+                let host = makeOverlayHostingController(rootView: content)
                 host.view.isHidden = true
                 hostView.addSubview(host.view)
                 entries[key] = HostedEntry(alignment: annotation.alignment, host: host, range: clamped)
@@ -162,11 +162,10 @@ final class AnnotationOverlayController {
 
     #if os(macOS)
     func reconcile(_ annotations: [MarkdownAnnotation], in textView: NativeTextView) {
-        let hostView: NSView = (textView.superview as? NativeTextViewContainer) ?? textView
         reconcile(
             annotations,
             docLength: textView.textStorage?.length ?? 0,
-            hostView: hostView,
+            hostView: textView.overlayHost,
             applyHighlights: { textView.annotationHighlights = $0 },
             reposition: { textView.scheduleAnnotationOverlayReposition() }
         )
@@ -198,36 +197,14 @@ final class AnnotationOverlayController {
     func reposition(forceAll: Bool = true, in textView: PlatformEditorTextView) {
         guard !entries.isEmpty, let bridge = textView.layoutBridge else { return }
         let docLength = textView.mdTextStorage?.length ?? 0
+        let origin = textView.overlayOrigin
         #if os(macOS)
-        let hostView: NSView = (textView.superview as? NativeTextViewContainer) ?? textView
-        let offset = hostView === textView ? CGPoint.zero : textView.frame.origin
-        let origin = CGPoint(x: offset.x + textView.textContainerOrigin.x, y: offset.y + textView.textContainerOrigin.y)
+        let hostView = textView.overlayHost
         let isRTL = textView.userInterfaceLayoutDirection == .rightToLeft
         #else
-        let origin = CGPoint(x: textView.textContainerInset.left, y: textView.textContainerInset.top)
         let isRTL = textView.effectiveUserInterfaceLayoutDirection == .rightToLeft
         #endif
-
-        let visibleCharRange: ClosedRange<Int>? = {
-            #if os(macOS)
-            let viewport = textView.visibleRect
-            guard docLength > 2000, viewport.height > 1 else { return nil }
-            let x = textView.textContainerOrigin.x + 8
-            let first = textView.characterIndexForInsertion(at: CGPoint(x: x, y: viewport.minY))
-            let last = textView.characterIndexForInsertion(at: CGPoint(x: x, y: viewport.maxY))
-            guard first != NSNotFound, last != NSNotFound else { return nil }
-            #else
-            guard docLength > 2000, textView.bounds.height > 1,
-                  let top = textView.closestPosition(to: CGPoint(x: textView.textContainerInset.left + 8, y: textView.contentOffset.y)),
-                  let bottom = textView.closestPosition(to: CGPoint(x: textView.textContainerInset.left + 8, y: textView.contentOffset.y + textView.bounds.height))
-            else { return nil }
-            let first = textView.offset(from: textView.beginningOfDocument, to: top)
-            let last = textView.offset(from: textView.beginningOfDocument, to: bottom)
-            #endif
-            let low = min(first, last) - 500
-            let high = max(first, last) + 500
-            return low...high
-        }()
+        let visibleCharRange = textView.nearbyCharacters
 
         for entry in entries.values {
             #if os(macOS)
@@ -290,8 +267,49 @@ final class AnnotationOverlayController {
     #endif
 }
 
+/// Where views on top of the text go.
 @MainActor
 extension PlatformEditorTextView {
+    /// The characters on screen and some beyond, or nil if the text is too short to hide what isn't.
+    var nearbyCharacters: ClosedRange<Int>? {
+        let docLength = mdTextStorage?.length ?? 0
+        #if os(macOS)
+        let viewport = visibleRect
+        guard docLength > 2000, viewport.height > 1 else { return nil }
+        let x = textContainerOrigin.x + 8
+        let first = characterIndexForInsertion(at: CGPoint(x: x, y: viewport.minY))
+        let last = characterIndexForInsertion(at: CGPoint(x: x, y: viewport.maxY))
+        guard first != NSNotFound, last != NSNotFound else { return nil }
+        #else
+        guard docLength > 2000, bounds.height > 1,
+              let top = closestPosition(to: CGPoint(x: textContainerInset.left + 8, y: contentOffset.y)),
+              let bottom = closestPosition(to: CGPoint(x: textContainerInset.left + 8, y: contentOffset.y + bounds.height))
+        else { return nil }
+        let first = offset(from: beginningOfDocument, to: top)
+        let last = offset(from: beginningOfDocument, to: bottom)
+        #endif
+        return min(first, last) - 500...max(first, last) + 500
+    }
+
+    /// On the Mac a sibling of the text view, which then never sees the events meant for the overlay.
+    var overlayHost: PlatformView {
+        #if os(macOS)
+        (superview as? NativeTextViewContainer) ?? self
+        #else
+        self
+        #endif
+    }
+
+    /// The text container's origin in `overlayHost`.
+    var overlayOrigin: CGPoint {
+        #if os(macOS)
+        let offset = overlayHost === self ? .zero : frame.origin
+        return CGPoint(x: offset.x + textContainerOrigin.x, y: offset.y + textContainerOrigin.y)
+        #else
+        CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+        #endif
+    }
+
     func scheduleAnnotationOverlayReposition(forceAll: Bool = true) {
         guard !annotationOverlays.isEmpty else { return }
         guard let runtime = mdEditTracker?.runtime else {

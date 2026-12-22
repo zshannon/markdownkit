@@ -30,6 +30,7 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var cachedParsedText: String?
     // Skip spellcheck property setters when the state wouldn't change.
     var cachedSpellingDisabled: Bool?
+    var componentRegistry: MarkdownComponentRegistry?
     var configuration: MarkdownEditorConfiguration = .default {
         didSet {
             subscribeToBusNotifications(replacing: oldValue.services.bus)
@@ -106,6 +107,9 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate {
     var wtInitialChildOrigin: CGPoint?
     var wtPostUndoSnapshot: String?
     var wtUndoObserver: NSObjectProtocol?
+
+    /// The history of an editor inside a component, see ``undoManager(for:)``.
+    private(set) lazy var ownUndoManager = UndoManager()
 
     private var busObservers: [NSObjectProtocol] = []
     private var codeBlockSelectionHandler: (([CodeBlockSelection]) -> Void)?

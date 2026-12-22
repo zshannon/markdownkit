@@ -23,9 +23,15 @@ final class MarkdownUITextView: UITextView {
     override var bounds: CGRect {
         willSet { noteWidthChange(to: newValue.width) }
     }
+    let componentOverlays = ComponentOverlayController()
     var configuration: MarkdownEditorConfiguration = .default
+    override var contentSize: CGSize {
+        didSet { refitIfNeeded() }
+    }
     /// Told when the selection moves (formatting bar state).
     weak var editorController: MarkdownEditorController?
+    /// The size last given to a parent that left the height to the text.
+    private(set) var fittedSize: CGSize?
     override var frame: CGRect {
         willSet { noteWidthChange(to: newValue.width) }
     }
@@ -97,6 +103,22 @@ final class MarkdownUITextView: UITextView {
     private var lastAnnotationLayoutWidth: CGFloat = 0
     private var lastLayoutWidth: CGFloat = 0
     private var shiftingHighlights = false
+
+    /// The height of all of the text in a column of `width`, for a parent that gives the editor what it needs.
+    func fittingHeight(width: CGFloat) -> CGFloat {
+        // A swipe across text that is all on show scrolls what is around the editor.
+        alwaysBounceVertical = false
+        let height = sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height.rounded(.up)
+        fittedSize = CGSize(width: width, height: height)
+        return height
+    }
+
+    /// Asks SwiftUI to measure again once the text has outgrown the size it was given.
+    private func refitIfNeeded() {
+        guard let fittedSize, abs(bounds.width - fittedSize.width) <= 0.5,
+              abs(contentSize.height - fittedSize.height) > 1 else { return }
+        superview?.invalidateIntrinsicContentSize()
+    }
 
     private func noteWidthChange(to width: CGFloat) {
         guard anchorBeforeResize == nil, lastLayoutWidth > 0, abs(width - bounds.width) > 0.5,
@@ -187,13 +209,15 @@ final class MarkdownUITextView: UITextView {
         // Wide-table decisions and overlay frames depend on the column width.
         if abs(bounds.width - lastLayoutWidth) > 0.5 {
             lastLayoutWidth = bounds.width
-            markdownCoordinator?.rebuildAll(self, revealed: session.table.revealed)
+            markdownCoordinator?.rebuildAll(self, revealed: session.revealed)
             restoreAnchorAfterResize()
         }
         // Text above a table can change height without a restyle of the table
         // (an image switching to its source line, lazy layout finishing), which
         // left grids floating over the wrong text until the next tap.
         if !tableOverlays.isEmpty { repositionTableOverlays() }
+        // Also what brings the ones that scroll into view.
+        componentOverlays.place(in: self)
         if !annotationOverlays.isEmpty {
             let widthChanged = abs(bounds.width - lastAnnotationLayoutWidth) > 0.5
             if widthChanged { lastAnnotationLayoutWidth = bounds.width }
@@ -207,7 +231,7 @@ final class MarkdownUITextView: UITextView {
         if let name = configuration.services.syntaxHighlighter.appearanceDidChangeNotification {
             NotificationCenter.default.post(name: name, object: self)
         }
-        markdownCoordinator?.rebuildAll(self, revealed: session.table.revealed)
+        markdownCoordinator?.rebuildAll(self, revealed: session.revealed)
     }
 
     /// Range of the `[ ]` / `[x]` under `point` (view coordinates), if any.
@@ -246,6 +270,9 @@ final class MarkdownUITextView: UITextView {
 
 extension MarkdownUITextView: UIGestureRecognizerDelegate {
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Only scrolling reaches through a component. The caret, the loupe and the menus belong to the text.
+        if gestureRecognizer !== panGestureRecognizer,
+           componentOverlays.containsOverlay(at: gestureRecognizer.location(in: self), in: self) { return false }
         if gestureRecognizer === checkboxTap {
             if annotationOverlays.containsOverlay(at: gestureRecognizer.location(in: self), in: self) {
                 return false

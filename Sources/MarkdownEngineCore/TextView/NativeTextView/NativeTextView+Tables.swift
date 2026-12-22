@@ -16,6 +16,16 @@ extension NativeTextView {
 
     var coordinator: NativeTextViewCoordinator? { delegate as? NativeTextViewCoordinator }
 
+    /// Whether the editor is part of a view on top of another editor's text.
+    var isInComponent: Bool {
+        var ancestor = enclosingScrollView?.superview
+        while let view = ancestor {
+            if view is NativeTextViewContainer { return true }
+            ancestor = view.superview
+        }
+        return false
+    }
+
     /// The rendered range can be stale until the next overlay pass. Follow
     /// the anchor in storage, then verify the entire live table before editing.
     func tableSourceRange(for grid: TableGridView) -> NSRange? {

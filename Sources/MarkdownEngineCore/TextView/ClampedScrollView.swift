@@ -30,6 +30,11 @@ final class ClampedScrollView: NSScrollView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        // With all of the text on show, the wheel is for what is around the editor.
+        if nativeTextView?.showsAllText == true {
+            nextResponder?.scrollWheel(with: event)
+            return
+        }
         super.scrollWheel(with: event)
         // At a non-elastic bottom AppKit may not change the clip bounds at all.
         if event.scrollingDeltaY < 0 || event.deltaY < 0,

@@ -7,7 +7,7 @@
 //
 //  Toggles AppKit's auto-correct, spell-check, grammar-check and quote
 //  substitution off when the caret enters tokens where those features are
-//  unwanted (code blocks, LaTeX, links). The decision is cached so it only
+//  unwanted (code blocks, LaTeX, links, the attributes of a directive). The decision is cached so it only
 //  fires when the state actually changes.
 //
 
@@ -43,7 +43,9 @@ extension NativeTextViewCoordinator {
         } else {
             inSpellcheckSuppressedToken = isInsideSpellcheckSuppressedToken(location: caretLocation, in: textView.string)
         }
-        let shouldDisableSpelling = inCode || inLatex || inSpellcheckSuppressedToken
+        // Curly quotes would end up in the value of `{title="x"}`, which isn't a token until its brace closes.
+        let inAttributes = MarkdownDirective.isInAttributes(at: caretLocation, in: textView.string as NSString)
+        let shouldDisableSpelling = inAttributes || inCode || inLatex || inSpellcheckSuppressedToken
 
         if cachedSpellingDisabled == shouldDisableSpelling {
             return

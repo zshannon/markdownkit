@@ -13,6 +13,7 @@ import AppKit
 
 extension NativeTextView {
     override func mouseDown(with event: NSEvent) {
+        defer { leaveHiddenSource() }
         if let toggled = toggleTaskCheckboxIfHit(event: event), toggled {
             return
         }
