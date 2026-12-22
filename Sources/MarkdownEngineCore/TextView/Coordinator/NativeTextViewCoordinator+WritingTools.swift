@@ -42,28 +42,33 @@ extension NativeTextViewCoordinator {
         wtStartDocumentId = nil
 
         // Cmd+Z mid-session: Apple's stale accept-action corrupts text + contaminates attrs with 0.1pt marker font; the post-undo snapshot is the authoritative state.
-        let sourceText: String
-        let undoDuringSession: Bool
+        let storage: String
         if wtUndoneDuringSession, let snapshot = wtPostUndoSnapshot {
-            sourceText = snapshot
-            undoDuringSession = true
+            storage = snapshot
         } else {
-            sourceText = textView.string
-            undoDuringSession = false
+            storage = textView.string
         }
         wtUndoneDuringSession = false
         wtPostUndoSnapshot = nil
 
-        let storage = sourceText
-
-        // Binding is already equal to `storage` after undo so SwiftUI won't re-render — rebuild the textView directly.
-        if undoDuringSession {
-            rebuildTextStorageAndStyle(textView, from: storage)
+        let externalChangedDuringSession = !(text as NSString).isEqual(to: lastSyncedText)
+        let resolvedText = externalChangedDuringSession ? text : storage
+        rebuildTextStorageAndStyle(
+            textView,
+            from: resolvedText,
+            syncsBindingBaseline: externalChangedDuringSession
+        )
+        if let native = textView as? NativeTextView {
+            if let scrollView = textView.enclosingScrollView {
+                native.recalcOverscroll(for: scrollView)
+                (scrollView as? ClampedScrollView)?.clampToInsets()
+            }
+            native.refreshPlaceholderVisibility()
+            native.repositionAnnotationOverlays()
         }
-        // Don't pre-set `lastSyncedText` — leaving it stale lets updateNSView do its
-        // normal rebuild (restyle + re-measure) so the accepted WT result stays visible.
-        DispatchQueue.main.async { [self] in
-            text = storage
+        updateCodeBlockSelection(textView: textView)
+        if !externalChangedDuringSession {
+            scheduleBindingPublish(storage, for: textView)
         }
     }
 

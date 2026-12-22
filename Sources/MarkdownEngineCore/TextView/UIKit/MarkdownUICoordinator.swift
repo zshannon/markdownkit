@@ -13,34 +13,36 @@ import SwiftUI
 import UIKit
 
 public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, ProgrammaticEditTracking {
-    @Binding var text: String
     var configuration: MarkdownEditorConfiguration = .default
+    var documentId: String?
+    var fallbackController: MarkdownEditorController?
     var fontName: String
     var fontSize: CGFloat
-    var onLinkClick: ((String) -> Void)?
-    var documentId: String?
-
     var isProgrammaticEdit = false
+    /// Images and link previews last styled; a change restyles the document.
+    var lastContentFingerprint: AnyHashable?
+    var lastSyncedText: String
+    var onLinkClick: ((String) -> Void)?
     /// Start of the table shown as raw markdown ("Edit as Markdown"); nil
     /// while every table is a grid.
     var revealedTableLocation: Int?
-    /// Images and link previews last styled; a change restyles the document.
-    var lastContentFingerprint: AnyHashable?
-    private var tableRevealPolicy: MarkdownDetection.TableRevealPolicy {
-        configuration.renderingMode == .formatted ? .only(revealedTableLocation) : .caret
-    }
-    private var lastSyncedText: String
-    private var lastStyledActiveCaret = false
+    @Binding var text: String
+
     private var activeTokenIndices: Set<Int> = []
-    private var previousCaretLocation: Int?
+    private var bindingPublishGeneration = 0
+    private var cachedTokens: (text: String, length: Int, generation: UInt64, tokens: [MarkdownToken])?
+    private var lastStyledActiveCaret = false
     private var pendingEditedRange: NSRange?
     private var pendingPreEditActiveTokenIndices: Set<Int>?
     private var previousBacktickCount = 0
-    private var cachedTokens: (text: String, length: Int, generation: UInt64, tokens: [MarkdownToken])?
+    private var previousCaretLocation: Int?
     /// Character-edit generation of the text view's storage: token-cache hits
     /// in O(1) instead of an O(doc) string compare per call (several per
     /// keystroke). (Adapted from swift-markdown-engine #96.)
     private let storageEdits = TextStorageEditCounter()
+    private var tableRevealPolicy: MarkdownDetection.TableRevealPolicy {
+        configuration.renderingMode == .formatted ? .only(revealedTableLocation) : .caret
+    }
 
     init(text: Binding<String>, fontName: String, fontSize: CGFloat) {
         _text = text
@@ -84,20 +86,26 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
     // MARK: Full rebuild
 
     /// Replaces the contents with `text` (if different) and styles the whole document.
-    func load(_ text: String, into tv: MarkdownUITextView) {
+    func load(_ text: String, deferControllerUpdates: Bool = false, into tv: MarkdownUITextView) {
         isProgrammaticEdit = true
         defer { isProgrammaticEdit = false }
         if tv.text != text {
+            tv.removeAllTableOverlays(commitPendingEdits: false, deferControllerUpdates: deferControllerUpdates)
             tv.text = text
             tv.selectedRange = NSRange(location: 0, length: 0)
             previousCaretLocation = nil
             tv.pendingTableFocus = nil
             revealedTableLocation = nil
         }
+        bindingPublishGeneration &+= 1
         lastSyncedText = text
         previousBacktickCount = MarkdownDetection.tripleBacktickCount(in: text as NSString)
         rebuildAll(tv)
-        tv.editorController?.refreshBlockStyle()
+        if deferControllerUpdates {
+            tv.editorController?.scheduleRefreshBlockStyle()
+        } else {
+            tv.editorController?.refreshBlockStyle()
+        }
     }
 
     func rebuildAll(_ tv: MarkdownUITextView) {
@@ -252,11 +260,42 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
         textChanged(tv)
     }
 
+    func updateTextBinding(_ binding: Binding<String>) {
+        _text = binding
+    }
+
+    func syncBaseline(_ text: String) {
+        bindingPublishGeneration &+= 1
+        lastSyncedText = text
+    }
+
+    func scheduleBindingPublish(_ nextText: String, for textView: MarkdownUITextView) {
+        let expectedDocumentId = documentId
+        let expectedSyncedText = lastSyncedText
+        bindingPublishGeneration &+= 1
+        let generation = bindingPublishGeneration
+        DispatchQueue.main.async { [weak self, weak textView] in
+            guard let self,
+                  let textView,
+                  self.bindingPublishGeneration == generation,
+                  self.documentId == expectedDocumentId,
+                  (self.lastSyncedText as NSString).isEqual(to: expectedSyncedText),
+                  (self.text as NSString).isEqual(to: expectedSyncedText),
+                  (textView.string as NSString).isEqual(to: nextText),
+                  !(nextText as NSString).isEqual(to: self.lastSyncedText) else {
+                return
+            }
+            self.lastSyncedText = nextText
+            self.text = nextText
+        }
+    }
+
     /// Restyles after any text mutation (typed, programmatic, or undo).
     func textChanged(_ tv: MarkdownUITextView) {
         guard tv.markedTextRange == nil else { return }
         let string = tv.string
         if !(string as NSString).isEqual(to: lastSyncedText) {
+            bindingPublishGeneration &+= 1
             lastSyncedText = string
             text = string
         }
@@ -351,12 +390,13 @@ public final class MarkdownUICoordinator: NSObject, UITextViewDelegate, Programm
     }
 
     public func textViewDidChangeSelection(_ textView: UITextView) {
-        (textView as? MarkdownUITextView)?.markerBar.selectionDidChange()
-        (textView as? MarkdownUITextView)?.editorController?.refreshBlockStyle()
+        guard let tv = textView as? MarkdownUITextView else { return }
+        tv.markerBar.selectionDidChange()
+        guard !isProgrammaticEdit else { return }
+        tv.editorController?.refreshBlockStyle()
         // Revealing / collapsing source above a table moves it.
-        (textView as? MarkdownUITextView)?.updateTableOverlays()
-        guard let tv = textView as? MarkdownUITextView, !isProgrammaticEdit,
-              tv.markedTextRange == nil, pendingEditedRange == nil else { return }
+        tv.updateTableOverlays()
+        guard tv.markedTextRange == nil, pendingEditedRange == nil else { return }
         if routeSelectionThroughTableGrid(tv) { return }
         let active = hasActiveCaret(tv)
         if !active && !lastStyledActiveCaret {

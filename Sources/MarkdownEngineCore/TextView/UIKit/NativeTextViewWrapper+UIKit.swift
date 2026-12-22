@@ -38,6 +38,7 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
     public var annotations: [MarkdownAnnotation]
     /// Corner radius and padding applied when painting behind-text highlights.
     public var highlightConfig: MarkdownHighlightConfig
+    var toolbarConfiguration: MarkdownToolbarConfiguration?
 
     public init(
         text: Binding<String>,
@@ -74,6 +75,16 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         return copy
     }
 
+    /// Declares a styled (or default when `nil`) toolbar driven by the editor.
+    public func toolbar(
+        style: (any MarkdownToolbarStyle)? = nil,
+        @MarkdownToolbarBuilder _ items: @escaping @MainActor (MarkdownToolbarContext) -> [MarkdownToolbarItem]
+    ) -> Self {
+        var copy = self
+        copy.toolbarConfiguration = MarkdownToolbarConfiguration(items: items, style: style)
+        return copy
+    }
+
     public func makeCoordinator() -> MarkdownUICoordinator {
         MarkdownUICoordinator(text: $text, fontName: fontName, fontSize: fontSize)
     }
@@ -91,17 +102,35 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         tv.onPasteImage = onPasteImage
         tv.highlightConfig = highlightConfig
         tv.isEditable = isEditable
-        controller?.textView = tv
+        let effectiveController = syncEditorController(
+            annotations: annotations,
+            deferUpdates: true,
+            explicit: controller,
+            fallback: &coordinator.fallbackController,
+            textView: tv,
+            toolbarConfiguration: toolbarConfiguration
+        )
         apply(configuration, to: tv)
-        coordinator.load(text, into: tv)
+        coordinator.load(text, deferControllerUpdates: true, into: tv)
         tv.reconcileAnnotations(annotations)
-        return tv
+        let container = MarkdownEditorUIContainerView(textView: tv)
+        container.attach(controller: effectiveController)
+        return container
     }
 
     public func updateUIView(_ view: UIView, context: Context) {
-        guard let tv = view as? MarkdownUITextView else { return }
+        guard let container = view as? MarkdownEditorUIContainerView else { return }
+        let tv = container.textView
         let coordinator = context.coordinator
-        controller?.textView = tv
+        coordinator.updateTextBinding($text)
+        let effectiveController = syncEditorController(
+            annotations: annotations,
+            deferUpdates: true,
+            explicit: controller,
+            fallback: &coordinator.fallbackController,
+            textView: tv,
+            toolbarConfiguration: toolbarConfiguration
+        )
         coordinator.onLinkClick = onLinkClick
         tv.onDropFiles = onDropFiles
         tv.onPasteImage = onPasteImage
@@ -122,16 +151,24 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         tv.isEditable = isEditable
         apply(configuration, to: tv)
 
-        if documentChanged || tv.string != text {
-            if documentChanged { tv.removeAllAnnotationOverlays() }
-            coordinator.load(text, into: tv)
+        if !documentChanged && tv.string == text && coordinator.lastSyncedText != text {
+            coordinator.syncBaseline(text)
+        }
+        let externalTextChanged = tv.string != text && coordinator.lastSyncedText != text
+        if documentChanged || externalTextChanged {
+            if documentChanged {
+                tv.undoManager?.removeAllActions(withTarget: tv)
+                tv.removeAllAnnotationOverlays()
+                tv.removeAllTableOverlays(commitPendingEdits: false, deferControllerUpdates: true)
+            }
+            coordinator.load(text, deferControllerUpdates: true, into: tv)
             if documentChanged { tv.setContentOffset(.zero, animated: false) }
         } else if modeChanged {
             // Keep the line at the top of the viewport in place across the font change.
             let top = tv.closestPosition(to: CGPoint(x: tv.textContainerInset.left + 1, y: tv.contentOffset.y + tv.textContainerInset.top + 1))
             let topOffset = top.map { tv.caretRect(for: $0).minY - tv.contentOffset.y } ?? 0
             coordinator.revealedTableLocation = nil
-            tv.removeAllTableOverlays()
+            tv.removeAllTableOverlays(commitPendingEdits: true, deferControllerUpdates: true)
             coordinator.rebuildAll(tv)
             if let top {
                 tv.layoutIfNeeded()
@@ -143,6 +180,13 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
             coordinator.rebuildAll(tv)
         }
         tv.reconcileAnnotations(annotations)
+        container.attach(controller: effectiveController)
+    }
+
+    public static func dismantleUIView(_ uiView: UIView, coordinator: Coordinator) {
+        guard let container = uiView as? MarkdownEditorUIContainerView else { return }
+        container.detach()
+        container.textView.editorController?.detachTextView(container.textView, deferUpdates: true)
     }
 
     private func apply(_ configuration: MarkdownEditorConfiguration, to tv: MarkdownUITextView) {

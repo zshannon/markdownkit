@@ -18,7 +18,8 @@ extension NativeTextViewCoordinator {
     func rebuildTextStorageAndStyle(
         _ textView: NSTextView,
         from text: String,
-        invalidateLayout: Bool = false
+        invalidateLayout: Bool = false,
+        syncsBindingBaseline: Bool = true
     ) {
         // Suppress the re-entrant textViewDidChangeSelection that `textView.string =`
         // and the setAttributedString transfer below fire synchronously (71ms of
@@ -39,7 +40,10 @@ extension NativeTextViewCoordinator {
         if textChanged {
             textView.string = displayText
         }
-        lastSyncedText = text
+        if syncsBindingBaseline {
+            bindingPublishGeneration &+= 1
+            lastSyncedText = text
+        }
         let nsDisplay = displayText as NSString
         // Fresh document baseline for the fence census: a stale count from the
         // previous document forced a spurious full-document restyle on the

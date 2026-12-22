@@ -92,6 +92,7 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     public var annotations: [MarkdownAnnotation]
     /// Corner radius and padding applied when painting behind-text highlights.
     public var highlightConfig: MarkdownHighlightConfig
+    var toolbarConfiguration: MarkdownToolbarConfiguration?
 
     public init(
         text: Binding<String>,
@@ -139,6 +140,16 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
     public func annotations(@MarkdownAnnotationsBuilder _ annotations: () -> [MarkdownAnnotation]) -> Self {
         var copy = self
         copy.annotations = annotations()
+        return copy
+    }
+
+    /// Declares a styled (or default when `nil`) toolbar driven by the editor.
+    public func toolbar(
+        style: (any MarkdownToolbarStyle)? = nil,
+        @MarkdownToolbarBuilder _ items: @escaping @MainActor (MarkdownToolbarContext) -> [MarkdownToolbarItem]
+    ) -> Self {
+        var copy = self
+        copy.toolbarConfiguration = MarkdownToolbarConfiguration(items: items, style: style)
         return copy
     }
 
@@ -248,7 +259,14 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         scrollView.reflectScrolledClipView(scrollView.contentView)
 
         context.coordinator.textView = textView
-        controller?.textView = textView
+        let effectiveController = syncEditorController(
+            annotations: annotations,
+            deferUpdates: true,
+            explicit: controller,
+            fallback: &context.coordinator.fallbackController,
+            textView: textView,
+            toolbarConfiguration: toolbarConfiguration
+        )
         context.coordinator.subscribeToUndoNotifications()
         context.coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
 
@@ -306,12 +324,34 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         }
         reconcileHeader(textView: textView, context: context)
         textView.reconcileAnnotations(annotations)
+        if toolbarConfiguration != nil {
+            let toolbarHost = MarkdownToolbarAppKitHost(scrollView: scrollView, textView: textView)
+            context.coordinator.toolbarHost = toolbarHost
+            toolbarHost.attach(controller: effectiveController)
+        }
         return scrollView
     }
 
     public func updateNSView(_ nsView: NSScrollView, context: Context) {
         guard let textView = nsView.nativeTextView else { return }
-        controller?.textView = textView
+        context.coordinator.updateTextBinding($text)
+        let effectiveController = syncEditorController(
+            annotations: annotations,
+            deferUpdates: true,
+            explicit: controller,
+            fallback: &context.coordinator.fallbackController,
+            textView: textView,
+            toolbarConfiguration: toolbarConfiguration
+        )
+        if toolbarConfiguration != nil {
+            if context.coordinator.toolbarHost == nil {
+                context.coordinator.toolbarHost = MarkdownToolbarAppKitHost(scrollView: nsView, textView: textView)
+            }
+            context.coordinator.toolbarHost?.attach(controller: effectiveController)
+        } else if let toolbarHost = context.coordinator.toolbarHost {
+            toolbarHost.detach()
+            context.coordinator.toolbarHost = nil
+        }
         reconcileHeader(textView: textView, context: context)
 
         let isNodeSwitch = context.coordinator.documentId != documentId
@@ -360,12 +400,20 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         }
         // Safe-area insets can change after creation (e.g. a bar shown above the text).
         let safeArea = configuration.safeAreaInsets
+        if abs(textView.configuration.safeAreaInsets.top - safeArea.top) > 0.5
+            || abs(textView.configuration.safeAreaInsets.bottom - safeArea.bottom) > 0.5
+            || abs(textView.configuration.safeAreaInsets.leading - safeArea.leading) > 0.5
+            || abs(textView.configuration.safeAreaInsets.trailing - safeArea.trailing) > 0.5 {
+            textView.configuration.safeAreaInsets = safeArea
+            context.coordinator.configuration.safeAreaInsets = safeArea
+        }
         let current = nsView.contentInsets
-        if abs(current.top - safeArea.top) > 0.5 || abs(current.bottom - safeArea.bottom) > 0.5
+        let desiredBottom = safeArea.bottom + max(0, textView.toolbarBottomInset)
+        if abs(current.top - safeArea.top) > 0.5 || abs(current.bottom - desiredBottom) > 0.5
             || abs(current.left - safeArea.leading) > 0.5 || abs(current.right - safeArea.trailing) > 0.5 {
             let wasAtTop = nsView.contentView.bounds.origin.y <= -current.top + 0.5
             nsView.contentInsets = NSEdgeInsets(top: safeArea.top, left: safeArea.leading,
-                                                bottom: safeArea.bottom, right: safeArea.trailing)
+                                                bottom: desiredBottom, right: safeArea.trailing)
             if wasAtTop { nsView.contentView.scroll(to: CGPoint(x: 0, y: -safeArea.top)) }
             nsView.reflectScrolledClipView(nsView.contentView)
             textView.recalcOverscroll(for: nsView)
@@ -398,22 +446,35 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 context.coordinator.restyleParagraphs([fullRange], in: textView)
             }
         }
-        if configuration.renderingMode != context.coordinator.configuration.renderingMode
-            || configuration.appearanceRevision != context.coordinator.configuration.appearanceRevision,
-           context.coordinator.didInitialFormatting {
-            Self.applyChrome(configuration, to: textView, in: nsView)
-            switchRenderingMode(to: configuration, textView: textView, scrollView: nsView, coordinator: context.coordinator)
+        let externalTextChanged = context.coordinator.lastSyncedText != text
+        let modeChanged = configuration.renderingMode != context.coordinator.configuration.renderingMode
+            || configuration.appearanceRevision != context.coordinator.configuration.appearanceRevision
+        if modeChanged {
+            if isNodeSwitch || externalTextChanged {
+                context.coordinator.configuration = configuration
+                context.coordinator.lastImageFingerprint = configuration.services.contentFingerprint
+                textView.configuration = configuration
+                context.coordinator.revealedTableLocation = nil
+                Self.applyChrome(configuration, to: textView, in: nsView)
+            } else if context.coordinator.didInitialFormatting {
+                context.coordinator.fontName = fontName
+                context.coordinator.fontSize = fontSize
+                Self.applyChrome(configuration, to: textView, in: nsView)
+                switchRenderingMode(to: configuration, textView: textView, scrollView: nsView, coordinator: context.coordinator)
+            }
         }
         textView.isEditable = isEditable
         textView.isSelectable = true
         textView.insertionPointColor = isEditable ? context.coordinator.configuration.theme.caretColor : .clear
         let fontChanged = (context.coordinator.fontName != fontName) || (context.coordinator.fontSize != fontSize)
-        if context.coordinator.didInitialFormatting
-            && context.coordinator.lastSyncedText == text
+        if !isNodeSwitch
+            && !externalTextChanged
+            && context.coordinator.didInitialFormatting
             && !fontChanged {
             textView.reconcileAnnotations(annotations)
             return
         }
+        let wasInitiallyFormatted = context.coordinator.didInitialFormatting
         if fontChanged {
             context.coordinator.didInitialFormatting = false
         }
@@ -425,17 +486,20 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
                 context.coordinator.scrollOffsets[outgoingId] = nsView.contentView.bounds.origin.y
             }
             context.coordinator.documentId = documentId
+            context.coordinator.bindingPublishGeneration &+= 1
             textView.undoManager?.removeAllActions()
             context.coordinator.didInitialFormatting = false
             context.coordinator.didEnsureLayoutForCurrentDocument = false
             // Drop old document's wide-table and annotation overlays synchronously.
-            textView.removeAllWideTableOverlays()
+            textView.removeAllWideTableOverlays(commitPendingEdits: false, deferControllerUpdates: true)
             textView.removeAllAnnotationOverlays()
             // Park at top during the rebuild; the new document's own saved offset
             // (if any) is restored after its height is known (see below).
             nsView.contentView.scroll(to: CGPoint(x: 0, y: -nsView.contentInsets.top))
             nsView.reflectScrolledClipView(nsView.contentView)
             (nsView as? ClampedScrollView)?.clampToInsets()
+        } else if externalTextChanged {
+            textView.removeAllWideTableOverlays(commitPendingEdits: false, deferControllerUpdates: true)
         }
 
         let font = PlatformFont.md(named: fontName, size: fontSize)
@@ -455,10 +519,13 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
         // reads the current values from the View struct.
         context.coordinator.fontName = fontName
         context.coordinator.fontSize = fontSize
+        let rebuildSource = (isNodeSwitch || externalTextChanged) ? text : textView.string
+        let syncsBaseline = isNodeSwitch || externalTextChanged || !wasInitiallyFormatted
         context.coordinator.rebuildTextStorageAndStyle(
             textView,
-            from: text,
-            invalidateLayout: isNodeSwitch
+            from: rebuildSource,
+            invalidateLayout: isNodeSwitch,
+            syncsBindingBaseline: syncsBaseline
         )
         textView.recalcOverscroll(for: nsView)
         (nsView as? ClampedScrollView)?.clampToInsets()
@@ -478,6 +545,13 @@ public struct NativeTextViewWrapper: NSViewRepresentable {
 
         context.coordinator.onCodeBlockSelectionChange = onCodeBlockSelectionChange
         context.coordinator.didInitialFormatting = true
+    }
+
+    public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+        coordinator.toolbarHost?.detach()
+        if let textView = nsView.nativeTextView {
+            textView.editorController?.detachTextView(textView, deferUpdates: true)
+        }
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -520,7 +594,7 @@ private extension NativeTextViewWrapper {
         coordinator.lastImageFingerprint = configuration.services.contentFingerprint
         if let native = textView as? NativeTextView {
             native.configuration = configuration
-            native.removeAllWideTableOverlays()
+            native.removeAllWideTableOverlays(commitPendingEdits: true, deferControllerUpdates: true)
         }
         coordinator.revealedTableLocation = nil
         // Before the rebuild: assigning `font` re-fonts the whole storage.
@@ -530,7 +604,12 @@ private extension NativeTextViewWrapper {
         textView.font = font
         (textView as? NativeTextView)?.baseFont = font
         let selection = textView.selectedRanges
-        coordinator.rebuildTextStorageAndStyle(textView, from: textView.string, invalidateLayout: true)
+        coordinator.rebuildTextStorageAndStyle(
+            textView,
+            from: textView.string,
+            invalidateLayout: true,
+            syncsBindingBaseline: false
+        )
         textView.selectedRanges = selection
         (textView as? NativeTextView)?.recalcOverscroll(for: scrollView)
         (textView as? NativeTextView)?.repositionAnnotationOverlays()

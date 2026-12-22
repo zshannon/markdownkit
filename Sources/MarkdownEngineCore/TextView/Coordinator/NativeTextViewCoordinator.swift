@@ -19,19 +19,44 @@ import SwiftUI
 /// in extensions (Autocorrect, CodeBlocks, Find,
 /// Notifications, Restyling, TextDelegate, WritingTools).
 public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, ProgrammaticEditTracking {
-    var documentId: String?
-    /// Remembered scroll offset (`bounds.origin.y`) per `documentId` — saved on
-    /// switch-away, restored on switch-back.
-    var scrollOffsets: [String: CGFloat] = [:]
-    @Binding var text: String
-    var fontName: String
-    var fontSize: CGFloat
+    enum WTMode { case proofread, rewrite, unknown }
+
+    var activeTokenIndices: Set<Int> = []
+    var bindingPublishGeneration = 0
+    var cachedCodeBlockTokens: [(index: Int, token: MarkdownToken)] = []
+    /// Character-edit generation of the text view's storage; lets
+    /// `parsedDocument` return cache hits in O(1) instead of an O(doc) string
+    /// compare per call (several per keystroke). (Adapted from swift-markdown-engine #96.)
+    var cachedParseGeneration: UInt64 = .max
+    var cachedParsedDocument: ParsedDocument?
+    var cachedParsedLength: Int = -1
+    var cachedParsedText: String?
+    // Skip spellcheck property setters when the state wouldn't change.
+    var cachedSpellingDisabled: Bool?
     var configuration: MarkdownEditorConfiguration = .default {
         didSet {
             subscribeToBusNotifications(replacing: oldValue.services.bus)
             subscribeToAppearanceNotification()
         }
     }
+    /// One-shot guard so `updateCodeBlockSelection` only forces a full-document layout once per document.
+    var didEnsureLayoutForCurrentDocument: Bool = false
+    var didInitialFormatting: Bool = false
+    var documentId: String?
+    var fallbackController: MarkdownEditorController?
+    var fontName: String
+    var fontSize: CGFloat
+    /// Owns the scroll-away header (build, content refresh, collapse/expand,
+    /// teardown). Created on first reconcile with a non-nil header.
+    var headerController: ScrollingHeaderController?
+    var isProgrammaticEdit: Bool = false
+    /// True only while `rebuildTextStorageAndStyle` runs. Assigning `textView.string`
+    /// and transferring the styled string both re-enter `textViewDidChangeSelection`
+    /// synchronously; the rebuild already produces the full styling + selection state,
+    /// so that re-entrant pass is pure waste (measured 71ms on a 346k note). Mirrors
+    /// the `didEnsureLayoutForCurrentDocument` suppression pattern.
+    var isRebuildingDocument = false
+    var isWritingToolsActive: Bool = false
     /// Last `ImageProvider.fingerprint()` value we've reflected in
     /// the textView's attributes. We cache it here because embedders that
     /// MUTATE the same provider over time (async URL fetches, etc.) would
@@ -39,78 +64,54 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
     /// fingerprint" check — re-reading the same object twice always
     /// returns the current value, regardless of when state changed.
     var lastImageFingerprint: AnyHashable?
-    private var busObservers: [NSObjectProtocol] = []
-    private var undoObservers: [NSObjectProtocol] = []
-    private var registeredAppearanceObserverName: Notification.Name?
-    weak var textView: NSTextView?
-    /// Owns the scroll-away header (build, content refresh, collapse/expand,
-    /// teardown). Created on first reconcile with a non-nil header.
-    var headerController: ScrollingHeaderController?
+    var lastSyncedText: String
     var layoutBridge: LayoutBridge?
     var layoutDelegate: MarkdownLayoutManagerDelegate?
-    var onLinkClick: ((String) -> Void)?
-    var onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)?
-    var didInitialFormatting: Bool = false
-    /// One-shot guard so `updateCodeBlockSelection` only forces a full-document layout once per document.
-    var didEnsureLayoutForCurrentDocument: Bool = false
-    /// True only while `rebuildTextStorageAndStyle` runs. Assigning `textView.string`
-    /// and transferring the styled string both re-enter `textViewDidChangeSelection`
-    /// synchronously; the rebuild already produces the full styling + selection state,
-    /// so that re-entrant pass is pure waste (measured 71ms on a 346k note). Mirrors
-    /// the `didEnsureLayoutForCurrentDocument` suppression pattern.
-    var isRebuildingDocument = false
-    var lastSyncedText: String
-    var isProgrammaticEdit: Bool = false
-    /// Start location of the table shown as raw markdown ("Edit as Markdown");
-    /// nil while every table is a grid. See `+Tables.swift`.
-    var revealedTableLocation: Int?
-    /// Pending restyle of width-dependent images after the column width changes.
-    var widthRestyleWork: DispatchWorkItem?
-    var isWritingToolsActive: Bool = false
-    var wtStartDocumentId: String?
-    weak var wtChildWindow: NSWindow?
-    var wtInitialChildOrigin: CGPoint?
-    var wtInitialSelectionRange: NSRange?
-    enum WTMode { case unknown, proofread, rewrite }
-    var wtDetectedMode: WTMode = .unknown
-    var wtUndoObserverTokens: [NSObjectProtocol] = []
-    var wtUndoneDuringSession: Bool = false
-    var wtPostUndoSnapshot: String?
-    var activeTokenIndices: Set<Int> = []
-    var previousActiveTokenIndices: Set<Int> = []
-    var previousBacktickCount: Int = 0
-
-    var pendingEditedRange: NSRange? = nil
-    var pendingPreEditActiveTokenIndices: Set<Int>? = nil
-    var previousCaretLocation: Int? = nil
-    /// The previous selection, so a keyboard move knows which edge of a selection moved.
-    var previousRevealSelection: NSRange? = nil
     /// Drag-select suppressed a restyle; replayed on the next non-drag selection change.
     var needsRestyleAfterDrag = false
-
-    var cachedCodeBlockTokens: [(index: Int, token: MarkdownToken)] = []
-    var cachedParsedText: String?
-    var cachedParsedDocument: ParsedDocument?
-    /// Character-edit generation of the text view's storage; lets
-    /// `parsedDocument` return cache hits in O(1) instead of an O(doc) string
-    /// compare per call (several per keystroke). (Adapted from swift-markdown-engine #96.)
-    let storageEdits = TextStorageEditCounter()
-    var cachedParseGeneration: UInt64 = .max
-    var cachedParsedLength: Int = -1
-    // Skip spellcheck property setters when the state wouldn't change.
-    var cachedSpellingDisabled: Bool?
-
-    // Mirrors the user's last-known preference for each spell/grammar toggle.
-    // `updateAutocorrectSettings` reads these when restoring outside a
-    // suppress zone, so caret movement no longer clobbers a manual "off".
-    var userPrefersContinuousSpellChecking: Bool = true
-    var userPrefersGrammarChecking: Bool = true
-    var userPrefersAutomaticSpellingCorrection: Bool = true
-
+    var onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)?
+    var onLinkClick: ((String) -> Void)?
     /// Fires after the user toggles a spell/grammar/auto-correction menu item.
     /// Embedders persist the returned policy (e.g. to `UserDefaults`) and feed
     /// it back via ``MarkdownEditorConfiguration/spellChecking`` on next launch.
     var onSpellCheckingPolicyChanged: ((SpellCheckingPolicy) -> Void)?
+    var pendingEditedRange: NSRange? = nil
+    var pendingPreEditActiveTokenIndices: Set<Int>? = nil
+    var previousActiveTokenIndices: Set<Int> = []
+    var previousBacktickCount: Int = 0
+    var previousCaretLocation: Int? = nil
+    /// The previous selection, so a keyboard move knows which edge of a selection moved.
+    var previousRevealSelection: NSRange? = nil
+    /// Start location of the table shown as raw markdown ("Edit as Markdown");
+    /// nil while every table is a grid. See `+Tables.swift`.
+    var revealedTableLocation: Int?
+    /// Remembered scroll offset (`bounds.origin.y`) per `documentId` — saved on
+    /// switch-away, restored on switch-back.
+    var scrollOffsets: [String: CGFloat] = [:]
+    let storageEdits = TextStorageEditCounter()
+    @Binding var text: String
+    weak var textView: NSTextView?
+    var toolbarHost: MarkdownToolbarAppKitHost?
+    // Mirrors the user's last-known preference for each spell/grammar toggle.
+    // `updateAutocorrectSettings` reads these when restoring outside a
+    // suppress zone, so caret movement no longer clobbers a manual "off".
+    var userPrefersAutomaticSpellingCorrection: Bool = true
+    var userPrefersContinuousSpellChecking: Bool = true
+    var userPrefersGrammarChecking: Bool = true
+    /// Pending restyle of width-dependent images after the column width changes.
+    var widthRestyleWork: DispatchWorkItem?
+    weak var wtChildWindow: NSWindow?
+    var wtDetectedMode: WTMode = .unknown
+    var wtInitialChildOrigin: CGPoint?
+    var wtInitialSelectionRange: NSRange?
+    var wtPostUndoSnapshot: String?
+    var wtStartDocumentId: String?
+    var wtUndoObserverTokens: [NSObjectProtocol] = []
+    var wtUndoneDuringSession: Bool = false
+
+    private var busObservers: [NSObjectProtocol] = []
+    private var registeredAppearanceObserverName: Notification.Name?
+    private var undoObservers: [NSObjectProtocol] = []
 
     var currentSpellCheckingPolicy: SpellCheckingPolicy {
         SpellCheckingPolicy(
@@ -238,13 +239,42 @@ public final class NativeTextViewCoordinator: NSObject, NSTextViewDelegate, Prog
         }
     }
 
+    func updateTextBinding(_ binding: Binding<String>) {
+        _text = binding
+    }
+
+    func scheduleBindingPublish(_ nextText: String, for textView: NSTextView) {
+        let expectedDocumentId = documentId
+        let expectedSyncedText = lastSyncedText
+        bindingPublishGeneration &+= 1
+        let generation = bindingPublishGeneration
+        DispatchQueue.main.async { [weak self, weak textView] in
+            guard let self,
+                  let textView,
+                  self.bindingPublishGeneration == generation,
+                  self.documentId == expectedDocumentId,
+                  (self.lastSyncedText as NSString).isEqual(to: expectedSyncedText),
+                  (self.text as NSString).isEqual(to: expectedSyncedText),
+                  (textView.string as NSString).isEqual(to: nextText),
+                  !(nextText as NSString).isEqual(to: self.lastSyncedText) else {
+                return
+            }
+            self.lastSyncedText = nextText
+            self.text = nextText
+        }
+    }
+
     private func syncAfterUndoRedo(_ tv: NSTextView) {
         guard !isWritingToolsActive, tv.string != lastSyncedText else { return }
         let current = tv.string
+        bindingPublishGeneration &+= 1
         lastSyncedText = current
         text = current
         restyleParagraphs([NSRange(location: 0, length: (current as NSString).length)], in: tv)
         (tv as? NativeTextView)?.updateWideTableOverlays()
+        MainActor.assumeIsolated {
+            (tv as? NativeTextView)?.editorController?.refreshBlockStyle()
+        }
     }
 
     deinit {

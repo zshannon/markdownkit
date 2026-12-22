@@ -67,10 +67,7 @@ extension NativeTextViewCoordinator {
             // UTF-16 compare, not the bridged Swift `==` (Unicode-normalizing,
             // O(doc) with a large constant on every keystroke).
             if !(current as NSString).isEqual(to: self.lastSyncedText) {
-                DispatchQueue.main.async {
-                    self.lastSyncedText = current
-                    self.text = current
-                }
+                scheduleBindingPublish(current, for: tv)
             }
         }
 
