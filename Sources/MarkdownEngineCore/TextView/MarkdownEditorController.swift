@@ -90,6 +90,7 @@ public final class MarkdownEditorController {
         @ObservationIgnored private var cellSelectionObserver: NSObjectProtocol?
     #endif
     @ObservationIgnored private var delivery: Delivery?
+    @ObservationIgnored private var deliveryTask: Task<Void, Never>?
     @ObservationIgnored private var lastStyleInput: StyleInput?
     #if os(macOS)
         @ObservationIgnored private weak var observedCellField: NSTextField?
@@ -99,6 +100,9 @@ public final class MarkdownEditorController {
         @ObservationIgnored private var offsetObservation: NSKeyValueObservation?
     #endif
     @ObservationIgnored private var refreshToolbar: (@MainActor () -> Void)?
+    #if os(macOS)
+        @ObservationIgnored private var scrollObservationTask: Task<Void, Never>?
+    #endif
     @ObservationIgnored private var scrollObservers: [NSObjectProtocol] = []
     #if os(iOS) || os(visionOS)
         @ObservationIgnored private var scrollPoller: ScrollPoller?
@@ -139,6 +143,11 @@ public final class MarkdownEditorController {
         }
         storedTextView = nil
         handleTextViewChange(deferUpdates: deferUpdates, oldValue: old)
+        // Deferring has put what is owed in a new task. Otherwise it is due now, not after the editor is gone.
+        if !deferUpdates {
+            deliveryTask?.cancel()
+            deliver()
+        }
     }
 
     private func handleTextViewChange(deferUpdates: Bool, oldValue: PlatformEditorTextView?) {
@@ -178,15 +187,18 @@ public final class MarkdownEditorController {
 
     /// SwiftUI must not see observable state change while it is updating the editor.
     private func deliverLater(_ request: (inout Delivery) -> Void) {
-        let isScheduled = delivery != nil
         var next = delivery ?? Delivery()
         request(&next)
         delivery = next
-        guard !isScheduled else { return }
-        DispatchQueue.main.async { [weak self] in self?.deliver() }
+        deliveryTask?.cancel()
+        deliveryTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            self?.deliver()
+        }
     }
 
     private func deliver() {
+        deliveryTask = nil
         guard let delivery else { return }
         self.delivery = nil
         if delivery.session { apply(session) }
@@ -398,6 +410,13 @@ public final class MarkdownEditorController {
 
     public init() {}
 
+    deinit {
+        deliveryTask?.cancel()
+        #if os(macOS)
+            scrollObservationTask?.cancel()
+        #endif
+    }
+
     // MARK: Highlights
 
     /// Colored backgrounds painted behind ranges of the text; the text itself is untouched. The editor
@@ -417,7 +436,10 @@ public final class MarkdownEditorController {
     private func attachHighlights() {
         for o in scrollObservers { NotificationCenter.default.removeObserver(o) }
         scrollObservers = []
-        #if os(iOS) || os(visionOS)
+        #if os(macOS)
+            scrollObservationTask?.cancel()
+            scrollObservationTask = nil
+        #else
             offsetObservation?.invalidate()
             offsetObservation = nil
             scrollPoller?.stop()
@@ -450,7 +472,10 @@ public final class MarkdownEditorController {
                 })
             }
             if textView.enclosingScrollView != nil { observeScrolling() } else {
-                DispatchQueue.main.async { [weak self] in if self?.textView === textView { observeScrolling() } }
+                scrollObservationTask = Task { @MainActor [weak self] in
+                    guard !Task.isCancelled, self?.textView === textView else { return }
+                    observeScrolling()
+                }
             }
         #else
             offsetObservation = textView.observe(\.contentOffset) { [weak self] _, _ in

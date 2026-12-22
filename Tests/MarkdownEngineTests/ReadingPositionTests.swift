@@ -13,8 +13,7 @@
     @MainActor
     @Suite("Reading position")
     struct ReadingPositionTests {
-        private nonisolated(unsafe) static var bridges: [LayoutBridge] = []
-        private static let layoutDelegate = MarkdownLayoutManagerDelegate()
+        private static var bridges: [LayoutBridge] = []
 
         private func makeStack(lines: Int) -> (MarkdownEditorController, NativeTextView, ClampedScrollView, NSWindow) {
             let viewport = CGSize(width: 600, height: 400)
@@ -35,7 +34,7 @@
             )
             window.contentView = scrollView
             let tlm = textView.textLayoutManager!
-            tlm.delegate = Self.layoutDelegate
+            tlm.delegate = textView.layoutDelegate
             let bridge = LayoutBridge(tlm); Self.bridges.append(bridge); textView.layoutBridge = bridge
             textView.string = (1 ... lines).map { "Line \($0)" }.joined(separator: "\n")
             textView.recalcOverscroll(for: scrollView)

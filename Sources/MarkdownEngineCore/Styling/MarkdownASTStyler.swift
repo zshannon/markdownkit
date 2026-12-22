@@ -24,6 +24,7 @@
 #endif
 import Foundation
 
+@MainActor
 enum MarkdownASTStyler {
     static func styleAttributes(
         text: String,
@@ -622,7 +623,7 @@ enum MarkdownASTStyler {
     }
 
     /// A line that is only `<!-- … -->` (e.g. a formula sheet name above a table).
-    static func isHTMLComment(_ text: String) -> Bool {
+    nonisolated static func isHTMLComment(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.hasPrefix("<!--") && trimmed.hasSuffix("-->") && !trimmed.contains("\n")
     }

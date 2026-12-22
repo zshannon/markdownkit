@@ -15,6 +15,7 @@ import Foundation
 @testable import MarkdownEngineCore
 import Testing
 
+@MainActor
 @Suite("Phase 2.5b — AST styler font composition")
 struct MarkdownASTStylerTests {
     private let base: CGFloat = 14

@@ -20,10 +20,12 @@
 @testable import MarkdownEngineCore
 import Testing
 
-private let base: [NSAttributedString.Key: Any] = [
-    .font: PlatformFont.systemFont(ofSize: 13),
-    .foregroundColor: PlatformColor.black,
-]
+private var base: [NSAttributedString.Key: Any] {
+    [
+        .font: PlatformFont.systemFont(ofSize: 13),
+        .foregroundColor: PlatformColor.black,
+    ]
+}
 
 /// The loop `flattenedRuns` replaced, kept here as the oracle.
 private func applyNaively(_ ranges: [StyledRange], to text: String) -> NSMutableAttributedString {
@@ -113,7 +115,6 @@ struct FlattenedRunsTests {
 
     @Test("Degenerate ranges are dropped, not applied out of bounds")
     func degenerate() {
-        let text = String(repeating: "w", count: 20)
         let ranges: [StyledRange] = [
             (NSRange(location: 5, length: 0), [.foregroundColor: PlatformColor.red]),
             (NSRange(location: NSNotFound, length: 3), [.foregroundColor: PlatformColor.red]),

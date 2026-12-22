@@ -64,14 +64,14 @@ extension PlatformEditorCoordinator {
         clearWritingToolsResources()
         runtime.send(.beginWritingTools(selection: TextSpan(view.mdSelectedRange)))
         guard let manager = view.undoManager else { return }
-        wtUndoObserver = NotificationCenter.default.addObserver(
+        wtUndoObserver = NotificationObservers([NotificationCenter.default.addObserver(
             forName: .NSUndoManagerDidUndoChange, object: manager, queue: .main,
         ) { [weak self, weak view] _ in
             MainActor.assumeIsolated {
                 guard let self, let view, self.session.writingTools.isActive else { return }
                 self.recordWritingToolsUndo(view.string)
             }
-        }
+        }])
     }
 
     func recordWritingToolsUndo(_ value: String) {
@@ -97,10 +97,10 @@ extension PlatformEditorCoordinator {
     }
 
     private func clearWritingToolsResources() {
-        if let wtUndoObserver { NotificationCenter.default.removeObserver(wtUndoObserver) }
         wtUndoObserver = nil
         wtPostUndoSnapshot = nil
         #if os(macOS)
+            cancelChildWindowFix()
             wtChildWindow = nil
             wtInitialChildOrigin = nil
         #endif

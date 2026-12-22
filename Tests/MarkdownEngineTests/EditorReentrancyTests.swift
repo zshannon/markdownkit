@@ -139,5 +139,21 @@
             #expect(controller.toolbarPresenceRevision == before + 1)
             withExtendedLifetime((first, second)) {}
         }
+
+        @Test func detachingAtOnceDeliversWhatIsStillOwed() async {
+            let controller = MarkdownEditorController()
+            let (coordinator, view) = makeEditor(.constant("Text"))
+            controller.attachTextView(view)
+            let before = controller.toolbarPresenceRevision
+            controller.setToolbarConfiguration(
+                MarkdownToolbarConfiguration(items: { _ in [Format(.bold)] }, style: nil), deferUpdates: true,
+            )
+            controller.detachTextView(view)
+            // The toolbar that was still to be announced, and its removal.
+            #expect(controller.toolbarPresenceRevision == before + 2)
+            await drainEditorCallbacks()
+            #expect(controller.toolbarPresenceRevision == before + 2)
+            withExtendedLifetime(coordinator) {}
+        }
     }
 #endif

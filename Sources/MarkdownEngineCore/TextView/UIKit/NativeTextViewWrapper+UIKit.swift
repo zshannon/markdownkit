@@ -184,12 +184,17 @@
                 if documentChanged {
                     tv.undoManager?.removeAllActions(withTarget: tv)
                     tv.cancelFileDrops()
+                    tv.cancelHighlightLayout()
                     tv.componentOverlays.removeAll()
                     tv.removeAllAnnotationOverlays()
                 }
                 tv.discardTableOverlays()
-                coordinator.load(text, into: tv)
-                if documentChanged { tv.setContentOffset(.zero, animated: false) }
+                if documentChanged {
+                    tv.replaceDocument { coordinator.load(text, into: tv) }
+                    tv.setContentOffset(.zero, animated: false)
+                } else {
+                    coordinator.load(text, into: tv)
+                }
             } else if modeChanged {
                 // Keep the line at the top of the viewport in place across the font change.
                 let top = tv.closestPosition(to: CGPoint(
@@ -223,6 +228,7 @@
             guard let container = uiView as? MarkdownEditorUIContainerView else { return }
             container.detach()
             container.textView.cancelFileDrops()
+            container.textView.cancelHighlightLayout()
             container.textView.editorController?.detachTextView(container.textView, deferUpdates: true)
         }
 

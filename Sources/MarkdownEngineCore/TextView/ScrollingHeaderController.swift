@@ -28,7 +28,7 @@
         /// Active when collapsed or animating: `clip.height == constant`.
         private var constantConstraint: NSLayoutConstraint?
         /// Observes the clip's height; the SOLE writer of `container.headerHeight`.
-        private var clipFrameObserver: NSObjectProtocol?
+        private var clipFrameObserver: NotificationObservers?
         /// Last applied expanded state, to detect toggles.
         private var lastExpanded: Bool?
         /// Invalidates stale animation completions when a new toggle interrupts one.
@@ -45,12 +45,6 @@
                 return constantConstraint.constant
             }
             return clipView?.frame.height ?? 0
-        }
-
-        deinit {
-            if let clipFrameObserver {
-                NotificationCenter.default.removeObserver(clipFrameObserver)
-            }
         }
 
         /// Build the header on first call; afterwards refresh the hosted content
@@ -79,10 +73,7 @@
             animationToken += 1
             settledToken = animationToken // no animation in flight after teardown
             animationTargetHeight = nil
-            if let clipFrameObserver {
-                NotificationCenter.default.removeObserver(clipFrameObserver)
-                self.clipFrameObserver = nil
-            }
+            clipFrameObserver = nil
             clipView?.removeFromSuperview()
             clipView = nil
             hostingView = nil
@@ -163,7 +154,7 @@
             // nil) so the body tracks the header with no lag. `reservedHeight` reads the
             // constant's intended value while it governs — a scroll-time layout pass can
             // momentarily expose a smaller in-flight clip frame.
-            clipFrameObserver = NotificationCenter.default.addObserver(
+            clipFrameObserver = NotificationObservers([NotificationCenter.default.addObserver(
                 forName: NSView.frameDidChangeNotification, object: clip, queue: nil,
             ) { [weak self, weak container] _ in
                 MainActor.assumeIsolated {
@@ -172,7 +163,7 @@
                     guard abs(container.headerHeight - h) > 0.1 else { return }
                     container.headerHeight = h
                 }
-            }
+            }])
 
             container.layoutSubtreeIfNeeded()
             container.headerHeight = reservedHeight
@@ -234,20 +225,6 @@
             let token = animationToken
             animationTargetHeight = target
 
-            func settle() {
-                guard token == animationToken else { return } // interrupted by a newer toggle
-                settledToken = token
-                animationTargetHeight = nil
-                if expandedAfter, let equalityC = equalityConstraint, let constantC = constantConstraint {
-                    // Hand back to the live-tracking equality constraint.
-                    constantC.isActive = false
-                    equalityC.isActive = true
-                    clipView?.superview?.layoutSubtreeIfNeeded()
-                }
-                // One clamp once the height has settled (skipped during the animation).
-                (container.enclosingScrollView as? ClampedScrollView)?.clampToInsets()
-            }
-
             // ALWAYS go through the animator, even for a no-distance move: a direct
             // property set would not cancel an animation already in flight on the
             // constant, which would keep ticking toward its stale target underneath us.
@@ -261,9 +238,23 @@
                 // frame change fires the observer, and the body tracks the band.
                 constantC.animator().constant = target
             } completionHandler: {
-                MainActor.assumeIsolated { settle() }
+                MainActor.assumeIsolated { self.settle(container, expanded: expandedAfter, token: token) }
             }
             if instant { container.layoutSubtreeIfNeeded() }
+        }
+
+        private func settle(_ container: NativeTextViewContainer, expanded: Bool, token: Int) {
+            guard token == animationToken else { return } // interrupted by a newer toggle
+            settledToken = token
+            animationTargetHeight = nil
+            if expanded, let equalityC = equalityConstraint, let constantC = constantConstraint {
+                // Hand back to the live-tracking equality constraint.
+                constantC.isActive = false
+                equalityC.isActive = true
+                clipView?.superview?.layoutSubtreeIfNeeded()
+            }
+            // One clamp once the height has settled (skipped during the animation).
+            (container.enclosingScrollView as? ClampedScrollView)?.clampToInsets()
         }
     }
 

@@ -17,7 +17,7 @@ import Foundation
 
 extension MarkdownStyler {
     /// Task-list line: indent, marker (`-`/`*`/`+`/`•`/`N.` matching the AST), spacer, `[ ]`/`[x]` box.
-    static let taskListRegex = try? NSRegularExpression(
+    nonisolated static let taskListRegex = try? NSRegularExpression(
         pattern: #"^([ \t]*)([-•*+]|\d+\.)([ \t]+)(\[[ xX]\])(?=[ \t])"#,
         options: [.anchorsMatchLines],
     )
@@ -25,7 +25,7 @@ extension MarkdownStyler {
     // MARK: Task Syntax Membership
 
     /// Full `<marker><spacer>[ ]` range if `location` is inside (or at the trailing edge of) it, else nil.
-    static func taskSyntaxRange(at location: Int, in text: String) -> NSRange? {
+    nonisolated static func taskSyntaxRange(at location: Int, in text: String) -> NSRange? {
         let nsText = text as NSString
         let safeLoc = max(0, min(location, nsText.length))
         let lineRange = nsText.lineRange(for: NSRange(location: safeLoc, length: 0))

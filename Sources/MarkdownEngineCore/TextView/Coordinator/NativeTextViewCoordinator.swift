@@ -65,7 +65,7 @@
         var lastImageFingerprint: AnyHashable?
         var lastSyncedText: String
         var layoutBridge: LayoutBridge?
-        var layoutDelegate: MarkdownLayoutManagerDelegate?
+        var linkClickTask: Task<Void, Never>?
         /// Measured in one turn and delivered in the next, if the pipe finds it worth delivering.
         var measuredCodeBlockSelections: [CodeBlockSelection] = []
         var onCodeBlockSelectionChange: (([CodeBlockSelection]) -> Void)? {
@@ -107,18 +107,19 @@
         /// The view value SwiftUI last updated with, applied once the pipe has judged its document.
         var wrapper: NativeTextViewWrapper?
         weak var wtChildWindow: NSWindow?
+        var wtChildWindowTask: Task<Void, Never>?
         var wtInitialChildOrigin: CGPoint?
         var wtPostUndoSnapshot: String?
-        var wtUndoObserver: NSObjectProtocol?
+        var wtUndoObserver: NotificationObservers?
 
         /// The history of an editor inside a component, see ``undoManager(for:)``.
         private(set) lazy var ownUndoManager = UndoManager()
 
-        private var busObservers: [NSObjectProtocol] = []
+        private var busObservers: NotificationObservers?
         private var codeBlockSelectionHandler: (([CodeBlockSelection]) -> Void)?
         private var registeredAppearanceObserverName: Notification.Name?
-        private var scrollViewObservers: [NSObjectProtocol] = []
-        private var undoObservers: [NSObjectProtocol] = []
+        private var scrollViewObservers: NotificationObservers?
+        private var undoObservers: NotificationObservers?
 
         /// Called from ``NativeTextView`` toggle overrides after `super` flips the
         /// underlying property. Snapshots the text view's state, refreshes the
@@ -178,42 +179,44 @@
         /// supplies. Removes any previous subscriptions first so that swapping
         /// configurations at runtime doesn't double-fire handlers.
         private func subscribeToBusNotifications(replacing _: MarkdownEditorBus) {
-            busObservers.forEach(NotificationCenter.default.removeObserver(_:))
-            busObservers.removeAll(keepingCapacity: true)
-
+            busObservers = nil
             let bus = configuration.services.bus
             let center = NotificationCenter.default
-
-            if let name = bus.applyBoldRequest {
-                busObservers
-                    .append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                        MainActor.assumeIsolated { self?.handleBoldNotification(notification) }
-                    })
-            }
-            if let name = bus.applyItalicRequest {
-                busObservers
-                    .append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                        MainActor.assumeIsolated { self?.handleItalicNotification(notification) }
-                    })
-            }
-            if let name = bus.applyHeadingRequest {
-                busObservers
-                    .append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                        MainActor.assumeIsolated { self?.handleHeadingNotification(notification) }
-                    })
-            }
-            if let name = bus.findScrollToRange {
-                busObservers
-                    .append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                        MainActor.assumeIsolated { self?.handleFindScrollToRange(notification) }
-                    })
-            }
-            if let name = bus.findClearHighlights {
-                busObservers
-                    .append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                        MainActor.assumeIsolated { self?.handleFindClearHighlights(notification) }
-                    })
-            }
+            let observers = [
+                bus.applyBoldRequest.map {
+                    center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.didMarkdownBold(nil) }
+                    }
+                },
+                bus.applyItalicRequest.map {
+                    center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.didMarkdownItalic(nil) }
+                    }
+                },
+                bus.applyHeadingRequest.map {
+                    center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] notification in
+                        guard let level = notification.userInfo?["level"] as? Int else { return }
+                        MainActor.assumeIsolated { self?.applyHeading(level: level) }
+                    }
+                },
+                bus.findScrollToRange.map {
+                    center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] notification in
+                        guard let info = notification.userInfo,
+                              let range = info["range"] as? NSRange,
+                              let currentIndex = info["currentIndex"] as? Int,
+                              let allRanges = info["allRanges"] as? [NSRange] else { return }
+                        MainActor.assumeIsolated {
+                            self?.showFindMatches(allRanges, currentIndex: currentIndex, scrollingTo: range)
+                        }
+                    }
+                },
+                bus.findClearHighlights.map {
+                    center.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.clearFindHighlights() }
+                    }
+                },
+            ]
+            busObservers = NotificationObservers(observers.compactMap(\.self))
         }
 
         // Find-in-document highlight handlers live in
@@ -233,19 +236,19 @@
         /// Re-sync the binding (and restyle) from the undo manager's own
         /// notifications; a no-op when the text already matches.
         func subscribeToUndoNotifications() {
-            guard undoObservers.isEmpty else { return }
-            let center = NotificationCenter.default
-            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
-                undoObservers
-                    .append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
-                        MainActor.assumeIsolated {
-                            guard let self, let tv = self.textView,
-                                  let manager = notification.object as? UndoManager,
-                                  manager === tv.undoManager else { return }
-                            self.syncAfterUndoRedo(tv)
-                        }
-                    })
-            }
+            guard undoObservers == nil else { return }
+            let names = [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange]
+            undoObservers = NotificationObservers(names.map { name in
+                NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+                    [weak self] notification in
+                    guard let manager = (notification.object as? UndoManager).map(ObjectIdentifier.init) else { return }
+                    MainActor.assumeIsolated {
+                        guard let self, let tv = self.textView,
+                              manager == tv.undoManager.map(ObjectIdentifier.init) else { return }
+                        self.syncAfterUndoRedo(tv)
+                    }
+                }
+            })
         }
 
         /// SwiftUI recreates closures on ordinary updates. Only a newly attached
@@ -275,16 +278,7 @@
         }
 
         func setScrollViewObservers(_ observers: [NSObjectProtocol]) {
-            scrollViewObservers.forEach(NotificationCenter.default.removeObserver(_:))
-            scrollViewObservers = observers
-        }
-
-        deinit {
-            scrollViewObservers.forEach(NotificationCenter.default.removeObserver(_:))
-            if let wtUndoObserver { NotificationCenter.default.removeObserver(wtUndoObserver) }
-            undoObservers.forEach(NotificationCenter.default.removeObserver(_:))
-            NotificationCenter.default.removeObserver(self)
-            busObservers.forEach(NotificationCenter.default.removeObserver(_:))
+            scrollViewObservers = NotificationObservers(observers)
         }
     }
 

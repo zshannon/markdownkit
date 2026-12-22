@@ -232,6 +232,7 @@ struct FormulaEvaluatorTests {
     import AppKit
 #endif
 
+@MainActor
 @Suite("Formulas: rendering")
 struct FormulaRenderingTests {
     private func styled(_ text: String, caret: Int, mode: RenderingMode = .formatted) -> [StyledRange] {
@@ -293,6 +294,21 @@ struct FormulaRenderingTests {
             theme: .default, codeBackgroundColor: .clear, latex: MarkdownEditorConfiguration.default.services.latex,
         )
         #expect(errorString.string == "#DIV/0!")
+    }
+
+    /// Swift compares the two spellings of `é` as equal, but everything after them sits elsewhere.
+    @Test func cachedRangesFollowTheSpellingOfTheText() {
+        func ranges(_ letter: String) -> [NSRange] {
+            let evaluation = MarkdownFormulas.cachedEvaluation(
+                for: "| \(letter) | b |\n| - | - |\n| \(letter) | [?](#1+1) |\n",
+            )
+            return evaluation.results.map(\.range) + evaluation.formulaTableRanges
+        }
+        let composed = [NSRange(location: 26, length: 9), NSRange(location: 0, length: 37)]
+        let decomposed = [NSRange(location: 28, length: 9), NSRange(location: 0, length: 39)]
+        #expect(ranges("\u{E9}") == composed)
+        #expect(ranges("e\u{301}") == decomposed)
+        #expect(ranges("\u{E9}") == composed)
     }
 
     @Test func otherFormulaTablesAreRestyledAfterAnEdit() {

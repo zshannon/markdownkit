@@ -15,6 +15,7 @@
 #endif
 import Foundation
 
+@MainActor
 enum MarkdownSourceStyler {
     static func styleAttributes(
         text: String,

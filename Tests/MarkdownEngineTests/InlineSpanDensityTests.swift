@@ -89,10 +89,10 @@ struct InlineSpanDensityTests {
         // More rounds than upstream: the suite runs alongside the rest of the
         // (parallel) test run here, and a 0.1ms baseline is easily disturbed.
         for _ in 0 ..< 15 {
-            let start = DispatchTime.now().uptimeNanoseconds
-            for _ in 0 ..< 20 { _ = DocumentAST.parse(text) }
-            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 20 / 1_000_000
-            best = min(best, ms)
+            let elapsed = ContinuousClock().measure {
+                for _ in 0 ..< 20 { _ = DocumentAST.parse(text) }
+            }
+            best = min(best, elapsed / .milliseconds(20))
         }
         return best
     }

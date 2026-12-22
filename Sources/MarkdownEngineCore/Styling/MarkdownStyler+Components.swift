@@ -49,11 +49,11 @@ extension MarkdownToken {
 }
 
 extension MarkdownStyler {
-    static let componentErrorColor = PlatformColor.systemRed.withAlphaComponent(0.85)
+    nonisolated static let componentErrorColor = PlatformColor.systemRed.withAlphaComponent(0.85)
     /// Between a directive and the message about it, and between the message and the text behind.
-    static let componentErrorGap: CGFloat = 8
+    nonisolated static let componentErrorGap: CGFloat = 8
 
-    static func componentErrorFont(_ font: PlatformFont) -> PlatformFont {
+    nonisolated static func componentErrorFont(_ font: PlatformFont) -> PlatformFont {
         font.withSize((font.pointSize * 0.8).rounded())
     }
 

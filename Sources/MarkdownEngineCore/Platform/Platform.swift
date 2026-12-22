@@ -37,7 +37,7 @@
 
 extension PlatformAppearance {
     /// The appearance the app is currently drawing with.
-    static var mdCurrent: PlatformAppearance {
+    @MainActor static var mdCurrent: PlatformAppearance {
         #if os(macOS)
             NSApp?.effectiveAppearance ?? NSAppearance.currentDrawing()
         #else
@@ -256,14 +256,12 @@ public extension PlatformColor {
 
 /// What the layout fragment and styler need from the editor's text view.
 /// Implemented by `NativeTextView` (AppKit) and `MarkdownUITextView` (UIKit).
-protocol MarkdownLayoutHost: AnyObject {
+@MainActor
+protocol MarkdownLayoutHost: AnyObject, Sendable {
     var configuration: MarkdownEditorConfiguration { get }
-    var baseFont: PlatformFont { get }
     var layoutBridge: LayoutBridge? { get }
     /// Device pixels per point for pixel-snapping.
     var mdBackingScale: CGFloat { get }
-    /// The text view's base font (`font` property).
-    var mdFont: PlatformFont? { get }
     var mdSelectedRanges: [NSRange] { get }
     /// Highlights painted behind the text (see `EditorHighlight`).
     var mdHighlights: [EditorHighlight] { get }
@@ -281,6 +279,13 @@ extension NSTextLayoutManager {
         /// UIKit text containers have no view back-pointer.
         var mdHost: MarkdownLayoutHost? { (delegate as? MarkdownLayoutManagerDelegate)?.host }
     #endif
+
+    /// Reads the editor view while TextKit lays out or draws it: on the main thread, though TextKit's
+    /// overridable API is declared for any.
+    func readHost<Value: Sendable>(_ read: @MainActor (any MarkdownLayoutHost) -> Value?) -> Value? {
+        guard let host = mdHost else { return nil }
+        return MainActor.assumeIsolated { read(host) }
+    }
 }
 
 // MARK: - Graphics context
@@ -328,7 +333,7 @@ extension PlatformImage {
 
 public enum MarkdownPlatform {
     /// Whether the app is currently drawing in a dark appearance.
-    public static var isDarkAppearance: Bool {
+    @MainActor public static var isDarkAppearance: Bool {
         #if os(macOS)
             let appearance = NSApp?.keyWindow?.effectiveAppearance ?? NSApp?.effectiveAppearance ?? NSAppearance
                 .currentDrawing()

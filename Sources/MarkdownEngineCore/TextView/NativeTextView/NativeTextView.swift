@@ -17,7 +17,7 @@
     import AppKit
     import UniformTypeIdentifiers
 
-    final class NativeTextView: NSTextView {
+    final class NativeTextView: NSTextView, MarkdownLayoutHost {
         var activeBottomOverscroll: CGFloat = 0
         var annotationHighlights: [EditorHighlight] = [] {
             didSet {
@@ -28,12 +28,15 @@
 
         let annotationOverlays = AnnotationOverlayController()
         var baseContentHeight: CGFloat = 0
-        var baseFont: PlatformFont = .systemFont(ofSize: PlatformFont.systemFontSize) {
-            didSet {
-                if baseFont != oldValue { needsFullLayoutOnClamp = true }
+        var baseFont: PlatformFont {
+            get { layoutDelegate.baseFont }
+            set {
+                if newValue != baseFont { needsFullLayoutOnClamp = true }
+                layoutDelegate.baseFont = newValue
             }
         }
 
+        var caretFixTask: Task<Void, Never>?
         var caretIndicatorObservation: NSKeyValueObservation?
         let componentOverlays = ComponentOverlayController()
         var configuration: MarkdownEditorConfiguration = .default {
@@ -85,6 +88,8 @@
         var isApplyingCaretShift: Bool = false
         var isApplyingManagedFrameSize = false
         weak var layoutBridge: LayoutBridge?
+        /// Strongly held: NSTextLayoutManager.delegate is weak.
+        let layoutDelegate = MarkdownLayoutManagerDelegate()
         lazy var markerBar: MarkerBarPresenter = {
             let presenter = MarkerBarPresenter()
             presenter.textView = self
@@ -122,21 +127,47 @@
 
         /// Live NSScrollView per wide table; keyed by source-ID hash.
         var wideTableOverlays: [Int: WideTableOverlay] = [:]
+        var widthChangeTask: Task<Void, Never>?
 
+        private(set) var highlightLayoutTask: Task<Void, Never>?
         private(set) var mdHighlights: [EditorHighlight] = []
 
         private var shiftingHighlights = false
+        private var staleHighlightRanges: [NSRange] = []
 
         private func invalidateHighlightLayout(_ ranges: [NSRange]) {
             guard !ranges.isEmpty else { return }
             // TextKit cannot lay out the viewport from inside didProcessEditing.
-            if shiftingHighlights {
-                DispatchQueue.main.async { [weak self] in
-                    self?.layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
-                }
-            } else {
+            guard shiftingHighlights else {
+                layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
+                return
+            }
+            staleHighlightRanges += ranges
+            highlightLayoutTask?.cancel()
+            highlightLayoutTask = Task { @MainActor [weak self] in
+                guard !Task.isCancelled, let self else { return }
+                highlightLayoutTask = nil
+                let ranges = staleHighlightRanges
+                staleHighlightRanges = []
                 layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
             }
+        }
+
+        /// Drops the layout still owed to moved highlights, when their document leaves the editor.
+        func cancelHighlightLayout() {
+            highlightLayoutTask?.cancel()
+            highlightLayoutTask = nil
+            staleHighlightRanges = []
+        }
+
+        /// Drops everything put off to a later turn, when the document leaves the editor or the editor goes away.
+        func cancelDeferredWork() {
+            cancelFileDrops()
+            cancelHighlightLayout()
+            caretFixTask?.cancel()
+            caretFixTask = nil
+            widthChangeTask?.cancel()
+            widthChangeTask = nil
         }
 
         func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {

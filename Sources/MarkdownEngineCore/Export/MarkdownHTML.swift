@@ -76,6 +76,7 @@ public enum MarkdownHTML {
     }
 
     /// The document as an HTML body fragment.
+    @MainActor
     public static func body(for markdown: String, options: Options = Options()) -> String {
         Renderer(markdown, options: options).render()
     }
@@ -99,6 +100,7 @@ public enum MarkdownHTML {
 
 // MARK: - Renderer
 
+@MainActor
 struct Renderer {
     let text: String
     let ns: NSString

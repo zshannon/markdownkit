@@ -84,7 +84,8 @@
             for url in urls where url.isFileURL {
                 guard Self.pastableTextExtensions.contains(url.pathExtension.lowercased()) else { continue }
                 if let s = try? String(contentsOf: url, encoding: .utf8) { return s }
-                if let s = try? String(contentsOf: url) { return s }
+                var encoding = String.Encoding.utf8
+                if let s = try? String(contentsOf: url, usedEncoding: &encoding) { return s }
             }
             return nil
         }

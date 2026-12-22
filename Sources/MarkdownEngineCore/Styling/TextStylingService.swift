@@ -14,6 +14,7 @@
 #endif
 import Foundation
 
+@MainActor
 enum TextStylingService {
     static func makeBaseTypingAttributes(
         font: PlatformFont,
@@ -123,7 +124,7 @@ enum TextStylingService {
     /// the given order (paragraphs may nest, and the later `setAttributes` wipes what an
     /// earlier one painted), and inside a paragraph the ranges run in their original
     /// order (repeated `addAttribute` is what makes a later range win per key).
-    static func applyStyledRanges(
+    nonisolated static func applyStyledRanges(
         _ styledRanges: [StyledRange],
         paragraphs: [NSRange],
         baseAttributes: [NSAttributedString.Key: Any],
@@ -184,7 +185,7 @@ enum TextStylingService {
 
     /// One sweep over both lists in ascending start order, so a paragraph only visits
     /// ranges that can still reach it.
-    static func overlapIndex(styledRanges: [StyledRange], paragraphs: [NSRange]) -> OverlapIndex {
+    nonisolated static func overlapIndex(styledRanges: [StyledRange], paragraphs: [NSRange]) -> OverlapIndex {
         var offsets = [Int](repeating: 0, count: paragraphs.count + 1)
         guard !paragraphs.isEmpty, !styledRanges.isEmpty else {
             return OverlapIndex(offsets: offsets, indices: [])

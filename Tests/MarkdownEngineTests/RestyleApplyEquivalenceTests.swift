@@ -23,10 +23,12 @@
 @testable import MarkdownEngineCore
 import Testing
 
-private let base: [NSAttributedString.Key: Any] = [
-    .font: PlatformFont.systemFont(ofSize: 13),
-    .foregroundColor: PlatformColor.black,
-]
+private var base: [NSAttributedString.Key: Any] {
+    [
+        .font: PlatformFont.systemFont(ofSize: 13),
+        .foregroundColor: PlatformColor.black,
+    ]
+}
 
 /// Seeded so the whole document carries attributes the apply must clear: `.link`
 /// (removed explicitly) and a stray colour outside every paragraph (must survive,

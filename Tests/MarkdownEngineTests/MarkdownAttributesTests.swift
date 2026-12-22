@@ -15,6 +15,7 @@ import Foundation
 @testable import MarkdownEngineCore
 import Testing
 
+@MainActor
 @Suite("Markdown attributes")
 struct MarkdownAttributesTests {
     private func r(_ l: Int, _ n: Int) -> NSRange { NSRange(location: l, length: n) }

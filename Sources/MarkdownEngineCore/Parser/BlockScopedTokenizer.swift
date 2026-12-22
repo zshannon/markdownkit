@@ -11,20 +11,26 @@
 //
 
 import Foundation
+import Synchronization
 
 extension MarkdownTokenizer {
     /// Per-block memo (substring → block-relative tokens): only the edited block re-parses, O(change). FIFO-capped,
     /// locked.
     /// Keyed by UTF-16 units, since a `String` equals its other normalizations, whose ranges differ.
-    private static var blockTokenCache: [[unichar]: [MarkdownToken]] = [:]
-    private static let blockTokenCacheCap = 4096
-    private static let blockTokenLock = NSLock()
-    private static var blockTokenOrder: [[unichar]] = []
+    private struct BlockTokenCache {
+        static let cap = 4096
+        var order: [[unichar]] = []
+        var tokens: [[unichar]: [MarkdownToken]] = [:]
+    }
 
-    // Document-level token memo: re-tokenize only the touched blocks; the rest shift by the delta.
-    private static let tokensLock = NSLock()
-    private static var cachedTokenChars: [unichar]?
-    private static var cachedTokens: [MarkdownToken]?
+    /// Document-level token memo: re-tokenize only the touched blocks; the rest shift by the delta.
+    private struct DocumentTokens {
+        let chars: [unichar]
+        let tokens: [MarkdownToken]
+    }
+
+    private static let blockTokens = Mutex(BlockTokenCache())
+    private static let documentTokens = Mutex<DocumentTokens?>(nil)
 
     /// The live tokenizer: block-level tokens + inline AST tokens; fenced code emits only its code-block token.
     static func parseTokensViaAST(in text: String) -> [MarkdownToken] {
@@ -35,27 +41,15 @@ extension MarkdownTokenizer {
 
         let blocks = BlockParser.parse(text)
 
-        tokensLock.lock()
-        let prevChars = cachedTokenChars
-        let prevTokens = cachedTokens
-        tokensLock.unlock()
-
-        let result: [MarkdownToken] = if let prevChars, let prevTokens,
-                                         let (incr, _) = incrementalTokens(
-                                             oldChars: prevChars,
-                                             prevTokens: prevTokens,
-                                             newChars: newChars,
-                                             blocks: blocks,
-                                             ns: ns,
-                                         )
-        {
-            incr
-        } else {
-            fullTokens(blocks: blocks, ns: ns)
+        let incremental = documentTokens.withLock { $0 }.flatMap {
+            incrementalTokens(blocks: blocks, newChars: newChars, ns: ns, oldChars: $0.chars, prevTokens: $0.tokens)
         }
-
-        tokensLock.lock(); cachedTokenChars = newChars; cachedTokens = result; tokensLock.unlock()
-        return result
+        let document = DocumentTokens(
+            chars: newChars,
+            tokens: incremental?.tokens ?? fullTokens(blocks: blocks, ns: ns),
+        )
+        documentTokens.withLock { $0 = document }
+        return document.tokens
     }
 
     private static func fullTokens(blocks: [Block], ns: NSString) -> [MarkdownToken] {
@@ -70,11 +64,11 @@ extension MarkdownTokenizer {
 
     /// Reuse prefix/suffix tokens (suffix shifted) and re-tokenize only touched blocks; nil to fall back to full.
     private static func incrementalTokens(
+        blocks: [Block],
+        newChars n: [unichar],
+        ns: NSString,
         oldChars o: [unichar],
         prevTokens: [MarkdownToken],
-        newChars n: [unichar],
-        blocks: [Block],
-        ns: NSString,
     ) -> (tokens: [MarkdownToken], retok: Int)? {
         let oldLen = o.count, newLen = n.count
         guard oldLen > 0, newLen > 0, !blocks.isEmpty else { return nil }
@@ -137,12 +131,7 @@ extension MarkdownTokenizer {
     private static func cachedBlockTokens(kind: BlockKind, sub: String) -> [MarkdownToken] {
         // Frontmatter text could also occur as another kind's block; key it apart.
         let key = Array((kind == .frontmatter ? "\u{1}fm\u{1}" + sub : sub).utf16)
-        blockTokenLock.lock()
-        if let cached = blockTokenCache[key] {
-            blockTokenLock.unlock()
-            return cached
-        }
-        blockTokenLock.unlock()
+        if let cached = blockTokens.withLock({ $0.tokens[key] }) { return cached }
 
         let blockLevel = BlockLevelTokenizer.tokens(for: kind, in: sub as NSString)
         // Fenced code, frontmatter and directives are opaque — no inline markup inside.
@@ -152,15 +141,14 @@ extension MarkdownTokenizer {
         }
         let computed = blockLevel + inline
 
-        blockTokenLock.lock()
-        if blockTokenCache[key] == nil {
-            blockTokenCache[key] = computed
-            blockTokenOrder.append(key)
-            if blockTokenOrder.count > blockTokenCacheCap {
-                blockTokenCache[blockTokenOrder.removeFirst()] = nil
+        blockTokens.withLock { cache in
+            guard cache.tokens[key] == nil else { return }
+            cache.tokens[key] = computed
+            cache.order.append(key)
+            if cache.order.count > BlockTokenCache.cap {
+                cache.tokens[cache.order.removeFirst()] = nil
             }
         }
-        blockTokenLock.unlock()
         return computed
     }
 }

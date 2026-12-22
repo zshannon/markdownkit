@@ -651,8 +651,13 @@ public struct DragSelectionPolicy: Sendable {
     public var edgeTriggerDistance: CGFloat
     /// Pixels per tick scrolled while the boost is active.
     public var scrollStepPerTick: CGFloat
-    /// Boost timer frequency (ticks per second).
+    /// Boost timer frequency (ticks per second). Zero turns the boost off.
     public var ticksPerSecond: Double
+
+    /// The time between ticks, or nil when there are none.
+    var tickInterval: Duration? {
+        ticksPerSecond > 0 && ticksPerSecond.isFinite ? .seconds(1 / ticksPerSecond) : nil
+    }
 
     public init(
         movementThreshold: CGFloat = 5.0,

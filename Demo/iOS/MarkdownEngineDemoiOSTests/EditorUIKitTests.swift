@@ -238,9 +238,7 @@
         }
 
         private func drainMainQueue() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
+            await Task { @MainActor in }.value
         }
 
         /// One hop for the pipe's deferred work, and one for what that work defers.
@@ -348,7 +346,48 @@
             await drainMainQueue()
             #expect(tv.highlights.first?.color == .blue)
             #expect(tv.highlights.first?.range.location == 2)
-            #expect(counter.passes == before + 2)
+            // The move and the recoloring wait for the same turn.
+            #expect(counter.passes == before + 1)
+        }
+
+        @Test func switchingDocumentsLeavesTheHighlightsAlone() async throws {
+            let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            defer { window.isHidden = true }
+            let controller = MarkdownEditorController()
+            func editor(_ text: String, documentId: String) -> NativeTextViewWrapper {
+                NativeTextViewWrapper(text: .constant(text), documentId: documentId, controller: controller)
+            }
+            let host = UIHostingController(rootView: editor("alpha beta", documentId: "first"))
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            window.layoutIfNeeded()
+            await settleEditor()
+            let tv = try #require(controller.textView)
+            controller.highlights = [EditorHighlight(color: .yellow, id: "a", range: NSRange(location: 6, length: 4))]
+            var shifts = 0
+            controller.onHighlightsShifted = { shifts += 1 }
+            tv.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
+            try #require(shifts == 1)
+            try #require(tv.highlightLayoutTask != nil)
+
+            // The host hands over the incoming document's highlights along with its text.
+            let incoming = [EditorHighlight(color: .blue, id: "b", range: NSRange(location: 0, length: 5))]
+            controller.highlights = incoming
+            host.rootView = editor("gamma delta epsilon", documentId: "second")
+            window.layoutIfNeeded()
+            try #require(controller.textView === tv)
+            try #require(tv.string == "gamma delta epsilon")
+            #expect(shifts == 1)
+            #expect(tv.highlightLayoutTask == nil)
+            #expect(controller.highlights == incoming)
+            await settleEditor()
+            #expect(shifts == 1)
+
+            // They follow the new document from here on.
+            tv.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
+            #expect(shifts == 2)
+            #expect(controller.highlights.map(\.range) == [NSRange(location: 1, length: 5)])
         }
 
         /// A visible segment is unavailable until the layout manager receives the
@@ -1845,7 +1884,7 @@
             let bodyText: String
             @State private var identity = UUID()
             let model: Model
-            let update: (String) -> Void
+            let update: @MainActor @Sendable (String) -> Void
 
             var body: some View {
                 model.identities.append(identity)
@@ -1935,9 +1974,7 @@
                 for _ in 0 ..< 4 {
                     window.layoutIfNeeded()
                     for _ in 0 ..< 2 {
-                        await withCheckedContinuation { continuation in
-                            DispatchQueue.main.async { continuation.resume() }
-                        }
+                        await Task { @MainActor in }.value
                     }
                 }
             }
@@ -2244,7 +2281,7 @@
             await h.settle()
             let tv = try #require(controller.textView)
             try #require(tv.becomeFirstResponder())
-            final class Edits { var ranges: [NSRange] = [] }
+            @MainActor final class Edits { var ranges: [NSRange] = [] }
             let edits = Edits()
             let observer = NotificationCenter.default.addObserver(
                 forName: NSTextStorage.didProcessEditingNotification, object: tv.textStorage, queue: nil,

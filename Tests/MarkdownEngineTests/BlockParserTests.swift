@@ -73,4 +73,24 @@ struct BlockParserTests {
         #expect(BlockParser.parse(text) == [b(.blockquote, 0, 8), b(.paragraph, 8, 1)])
         assertTiles(text)
     }
+
+    /// The parse caches are shared by every editor and by export, whichever thread they run on.
+    @Test func parsesTheSameFromManyTasksAtOnce() async {
+        let texts = (1 ... 8).map { "# T\($0)\n\n" + String(repeating: "a **b** `c`\n\n", count: $0) + "> q\n" }
+        let expected = texts.map { text in
+            (blocks: BlockParser.parse(text), tokens: MarkdownTokenizer.parseTokensViaAST(in: text).map(\.range))
+        }
+        await withTaskGroup { group in
+            for i in 0 ..< 200 {
+                group.addTask {
+                    let text = texts[i % texts.count]
+                    return (i % texts.count, BlockParser.parse(text), MarkdownTokenizer.parseTokensViaAST(in: text))
+                }
+            }
+            for await (index, blocks, tokens) in group {
+                #expect(blocks == expected[index].blocks)
+                #expect(tokens.map(\.range) == expected[index].tokens)
+            }
+        }
+    }
 }

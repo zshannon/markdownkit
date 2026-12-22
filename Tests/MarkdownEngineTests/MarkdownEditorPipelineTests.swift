@@ -1154,8 +1154,6 @@ private extension EditorAction {
 @MainActor
 func drainEditorCallbacks() async {
     for _ in 0 ..< 2 {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.main.async { continuation.resume() }
-        }
+        await Task { @MainActor in }.value
     }
 }

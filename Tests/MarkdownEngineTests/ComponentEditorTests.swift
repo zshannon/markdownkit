@@ -63,7 +63,7 @@
             let model: Model
             let showsEditor: Bool
             @State private var typed = ""
-            let update: (String) -> Void
+            let update: @MainActor @Sendable (String) -> Void
 
             var body: some View {
                 model.identities.append(identity)
@@ -425,7 +425,7 @@
             let h = try await mount("\(video)\n\nIntro")
             defer { h.window.close() }
             let view = try #require(h.box(at: 0)).viewController.view
-            weak var box = h.box(at: 0)
+            weak let box = h.box(at: 0)
             h.model.documentId = "b"
             h.model.text = "\(video)\n\nOther"
             await h.settle()

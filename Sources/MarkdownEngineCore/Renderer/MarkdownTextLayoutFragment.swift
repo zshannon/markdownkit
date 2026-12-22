@@ -68,7 +68,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             bounds.size.width = containerWidth
         }
         if hasIntersectingHighlight {
-            let pad = max(0, textLayoutManager?.mdHost?.mdHighlightConfig.padding ?? 0) + 1
+            let pad = max(0, fromHost { $0.mdHighlightConfig.padding } ?? 0) + 1
             bounds = bounds.insetBy(dx: -pad, dy: -pad)
         }
         if let width = componentErrorWidth { bounds.size.width += width }
@@ -113,6 +113,15 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     }
 
     // MARK: - Helpers
+
+    private var baseFont: PlatformFont {
+        (textLayoutManager?.delegate as? MarkdownLayoutManagerDelegate)?.baseFont
+            ?? .systemFont(ofSize: PlatformFont.systemFontSize)
+    }
+
+    private func fromHost<Value: Sendable>(_ read: @MainActor (any MarkdownLayoutHost) -> Value?) -> Value? {
+        textLayoutManager?.readHost(read)
+    }
 
     /// NSRange in the document for this fragment's content.
     private var fragmentNSRange: NSRange? {
@@ -173,9 +182,8 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     // MARK: - Embedder highlights
 
     private var hasIntersectingHighlight: Bool {
-        guard let host = textLayoutManager?.mdHost, let frag = fragmentNSRange else { return false }
-        let highlights = host.mdHighlights
-        guard !highlights.isEmpty else { return false }
+        guard let highlights = fromHost({ $0.mdHighlights }), !highlights.isEmpty,
+              let frag = fragmentNSRange else { return false }
         return highlights.contains { NSIntersectionRange($0.range, frag).length > 0 }
     }
 
@@ -202,12 +210,11 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     }
 
     private func drawHighlights(at point: CGPoint, in context: CGContext) {
-        guard let host = textLayoutManager?.mdHost else { return }
-        let highlights = host.mdHighlights
-        guard !highlights.isEmpty, let frag = fragmentNSRange else { return }
+        guard let highlights = fromHost({ $0.mdHighlights }), !highlights.isEmpty,
+              let frag = fragmentNSRange,
+              let config = fromHost({ $0.mdHighlightConfig }) else { return }
         let hits = highlights.filter { NSIntersectionRange($0.range, frag).length > 0 }
         guard !hits.isEmpty else { return }
-        let fallbackFont = host.mdFont ?? host.baseFont
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
         for highlight in hits {
@@ -225,9 +232,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
                 let rawWidth = abs(x1 - x0)
                 guard rawWidth > 0 else { continue }
                 let docPart = NSRange(location: frag.location + part.location, length: part.length)
-                let (maxCapHeight, maxDescent) = highlightFontMetrics(in: docPart, fallback: fallbackFont)
-                let padding = max(0, host.mdHighlightConfig.padding)
-                let radius = max(0, host.mdHighlightConfig.cornerRadius)
+                let (maxCapHeight, maxDescent) = highlightFontMetrics(in: docPart, fallback: baseFont)
+                let padding = max(0, config.padding)
+                let radius = max(0, config.cornerRadius)
                 let baselineY = point.y + tb.origin.y + line.glyphOrigin.y
                 let topY = baselineY - maxCapHeight - padding
                 let bottomY = baselineY + maxDescent + padding
@@ -296,7 +303,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             effectiveHeight -= lastLF.typographicBounds.height
         }
 
-        let scale = textLayoutManager?.mdHost?.mdBackingScale ?? 2.0
+        let scale = fromHost { $0.mdBackingScale } ?? 2.0
         let rawY = point.y
         let rawMaxY = point.y + effectiveHeight
         let snappedY = floor(rawY * scale) / scale
@@ -374,10 +381,8 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     }
 
     private func isCodeBlockBackgroundColor(_ color: PlatformColor) -> Bool {
-        let highlighter = textLayoutManager?.mdHost?
-            .configuration.services.syntaxHighlighter
-            ?? PlainTextSyntaxHighlighter()
-        let currentBg = highlighter.backgroundColor()
+        let currentBg = fromHost { $0.configuration.services.syntaxHighlighter.backgroundColor() }
+            ?? PlainTextSyntaxHighlighter().backgroundColor()
         guard let a = color.mdRGB, let b = currentBg.mdRGB else { return false }
         let tolerance: CGFloat = 0.03
         return abs(a.r - b.r) < tolerance && abs(a.g - b.g) < tolerance && abs(a.b - b.b) < tolerance
@@ -511,8 +516,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         guard hasThematic else { return }
 
         let containerWidth = textLayoutManager?.textContainer?.size.width ?? layoutFragmentFrame.width
-        let theme = textLayoutManager?.mdHost?
-            .configuration.theme ?? .default
+        let theme = fromHost { $0.configuration.theme } ?? .default
 
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
@@ -561,8 +565,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         }
         guard anyLevel else { return }
 
-        let theme = textLayoutManager?.mdHost?
-            .configuration.theme ?? .default
+        let theme = fromHost { $0.configuration.theme } ?? .default
         let indentPerLevel = Self.blockquoteIndentPerLevel
         let barWidth = Self.blockquoteBarWidth
 
@@ -612,8 +615,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     }
 
     private func drawComponentErrors(at point: CGPoint, in context: CGContext) {
-        guard let ts = textStorage, let range = fragmentNSRange, range.length > 0,
-              let baseFont = textLayoutManager?.mdHost?.baseFont else { return }
+        guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return }
         // The size the styler has measured it at, also in a heading.
         let font = MarkdownStyler.componentErrorFont(baseFont)
         ts.enumerateAttribute(.componentError, in: range) { [weak self] value, attrRange, _ in
@@ -642,13 +644,12 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
     /// advance so a `•` of a different width still sits where `-`/`*`/`+` was.
     private func drawBulletMarkers(at point: CGPoint, in context: CGContext) {
         guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return }
-        let selectionRanges: [NSRange] = (textLayoutManager?.mdHost?.mdSelectedRanges ?? []).filter { $0.length > 0 }
+        let selectionRanges: [NSRange] = (fromHost { $0.mdSelectedRanges } ?? []).filter { $0.length > 0 }
 
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
 
-        let theme = textLayoutManager?.mdHost?
-            .configuration.theme ?? .default
+        let theme = fromHost { $0.configuration.theme } ?? .default
         let storageString = ts.string as NSString
 
         ts.enumerateAttribute(.bulletMarker, in: range, options: []) { [weak self] value, attrRange, _ in
@@ -658,7 +659,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             guard let pos = drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return }
 
             let font = (ts.attribute(.font, at: attrRange.location, effectiveRange: nil) as? PlatformFont)
-                ?? (textLayoutManager?.mdHost?.mdFont ?? PlatformFont.systemFont(ofSize: PlatformFont.systemFontSize))
+                ?? baseFont
             let bulletAttrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: theme.bodyText]
             let bullet = "•" as NSString
 
@@ -676,7 +677,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     private func drawTaskCheckboxes(at point: CGPoint, in context: CGContext) {
         guard let ts = textStorage, let range = fragmentNSRange, range.length > 0 else { return }
-        let selectionRanges: [NSRange] = (textLayoutManager?.mdHost?.mdSelectedRanges ?? []).filter { $0.length > 0 }
+        let selectionRanges: [NSRange] = (fromHost { $0.mdSelectedRanges } ?? []).filter { $0.length > 0 }
 
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
@@ -689,12 +690,12 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             guard let pos = drawPosition(forDocumentCharAt: attrRange.location, point: point) else { return }
 
             let font = (ts.attribute(.font, at: attrRange.location, effectiveRange: nil) as? PlatformFont)
-                ?? (textLayoutManager?.mdHost?.mdFont ?? PlatformFont.systemFont(ofSize: PlatformFont.systemFontSize))
+                ?? baseFont
             let ascent = max(0, font.ascender)
             let descent = max(0, -font.descender)
             let fontHeight = max(1, ceil(ascent + descent))
             let markerWidth = ("[ ]" as NSString).size(withAttributes: [.font: font]).width
-            let style = textLayoutManager?.mdHost?.configuration.checkbox ?? .default
+            let style = fromHost { $0.configuration.checkbox } ?? .default
             let size = max(1.0, min(floor(fontHeight * style.sizeFromFontHeightFactor),
                                     floor(markerWidth * style.sizeFromMarkerWidthFactor)))
             // A box wider than `[ ]` grows to the left, into the hidden `- `,
@@ -703,7 +704,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             let centerY = pos.baselineY + (descent - ascent) / 2
             let boxY = centerY - size / 2
 
-            let scale = textLayoutManager?.mdHost?.mdBackingScale ?? 2.0
+            let scale = fromHost { $0.mdBackingScale } ?? 2.0
             func alignToPixel(_ value: CGFloat) -> CGFloat {
                 (value * scale).rounded(.toNearestOrAwayFromZero) / scale
             }
@@ -712,7 +713,7 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
             let iconInset = max(0.0, size * 0.01)
             let iconRect = boxRect.insetBy(dx: iconInset, dy: iconInset)
-            let configuration = textLayoutManager?.mdHost?.configuration
+            let configuration = fromHost { $0.configuration }
             let round = configuration?.checkbox.shape == .circle
             let symbolName = round
                 ? (isChecked ? "checkmark.circle.fill" : "circle")
@@ -734,6 +735,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 // MARK: - Layout Manager Delegate
 
 final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate {
+    /// The body font, kept here rather than read from the text view because a font isn't `Sendable` and
+    /// TextKit doesn't say which thread it lays out on.
+    var baseFont: PlatformFont = .systemFont(ofSize: PlatformFont.systemFontSize)
     #if os(iOS) || os(visionOS)
         weak var host: MarkdownLayoutHost?
     #endif
@@ -745,16 +749,15 @@ final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate
     ) -> NSTextLayoutFragment {
         let fragment = MarkdownTextLayoutFragment(textElement: textElement, range: textElement.elementRange)
         // Seed body font + paragraphStyle so the trailing fragment doesn't inherit heading metrics (FB15131180).
-        if let textView = textLayoutManager.mdHost {
-            let baseFont = textView.baseFont
+        if let configuration = textLayoutManager.readHost({ $0.configuration }) {
             let para = NSMutableParagraphStyle()
-            let lineHeight = layoutBridgeDefaultLineHeight(for: baseFont, using: textView.layoutBridge)
-            para.minimumLineHeight = ceil(lineHeight) + textView.configuration.paragraph.lineHeightExtraSpacing
-            para.paragraphSpacing = ceil(lineHeight * textView.configuration.paragraph.spacingFactor)
+            let lineHeight = layoutBridgeDefaultLineHeight(for: baseFont)
+            para.minimumLineHeight = ceil(lineHeight) + configuration.paragraph.lineHeightExtraSpacing
+            para.paragraphSpacing = ceil(lineHeight * configuration.paragraph.spacingFactor)
             para.paragraphSpacingBefore = 0
             fragment.stExtraLineFragmentAttributes = NSDictionary(dictionary: [
                 NSAttributedString.Key.font: baseFont,
-                NSAttributedString.Key.foregroundColor: textView.configuration.theme.bodyText,
+                NSAttributedString.Key.foregroundColor: configuration.theme.bodyText,
                 NSAttributedString.Key.paragraphStyle: para,
             ])
         }

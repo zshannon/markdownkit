@@ -174,7 +174,7 @@
                 || line.hasPrefix("\t• ") || line.hasPrefix("1. ")
         }
 
-        private func applyHeading(level: Int) {
+        func applyHeading(level: Int) {
             guard let tv = textView else { return }
             let nsText = tv.string as NSString
             let range = tv.selectedRange()

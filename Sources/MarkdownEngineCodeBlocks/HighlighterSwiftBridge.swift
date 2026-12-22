@@ -33,7 +33,8 @@ public extension Notification.Name {
 /// `darkTheme` accordingly, posting
 /// ``Notification/Name/markdownEngineHighlighterDidChangeAppearance`` so
 /// the engine can re-render code blocks.
-public final class HighlighterSwiftBridge: SyntaxHighlighter, @unchecked Sendable {
+@MainActor
+public final class HighlighterSwiftBridge: SyntaxHighlighter {
     private let highlighter: Highlighter?
     private let lightTheme: String
     private let darkTheme: String
@@ -88,12 +89,14 @@ public final class HighlighterSwiftBridge: SyntaxHighlighter, @unchecked Sendabl
                     object: nil,
                     queue: .main,
                 ) { [weak self] _ in
-                    guard let self else { return }
-                    applyAppearanceTheme()
-                    NotificationCenter.default.post(
-                        name: .markdownEngineHighlighterDidChangeAppearance,
-                        object: nil,
-                    )
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.applyAppearanceTheme()
+                        NotificationCenter.default.post(
+                            name: .markdownEngineHighlighterDidChangeAppearance,
+                            object: nil,
+                        )
+                    }
                 }
             }
         #endif

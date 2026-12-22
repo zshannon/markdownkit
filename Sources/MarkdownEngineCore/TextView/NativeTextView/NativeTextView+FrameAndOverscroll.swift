@@ -304,8 +304,9 @@
             // Width change → only wide-table and component paragraphs need restyling (their kern bakes in
             // displayWidth).
             if widthChanged {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
+                widthChangeTask?.cancel()
+                widthChangeTask = Task { @MainActor [weak self] in
+                    guard !Task.isCancelled, let self else { return }
                     if configuration.readingWidth == nil {
                         restyleWidthBoundParagraphs()
                     }

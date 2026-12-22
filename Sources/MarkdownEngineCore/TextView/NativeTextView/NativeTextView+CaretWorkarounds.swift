@@ -14,7 +14,11 @@
         override func updateInsertionPointStateAndRestartTimer(_ restartFlag: Bool) {
             super.updateInsertionPointStateAndRestartTimer(restartFlag)
             applyBlockImageCaretPolicy()
-            DispatchQueue.main.async { [weak self] in self?.fixPhantomTrailingCaret() }
+            caretFixTask?.cancel()
+            caretFixTask = Task { @MainActor [weak self] in
+                guard !Task.isCancelled else { return }
+                self?.fixPhantomTrailingCaret()
+            }
         }
 
         func applyBlockImageCaretPolicy() {
@@ -80,9 +84,11 @@
                 caretIndicatorObservation?.invalidate()
                 observedCaretIndicator = indicator
                 caretIndicatorObservation = indicator.observe(\.frame, options: [.new]) { [weak self] _, _ in
-                    guard let self, !self.isApplyingCaretShift else { return }
-                    applyBlockImageCaretPolicy()
-                    fixPhantomTrailingCaret()
+                    MainActor.assumeIsolated {
+                        guard let self, !self.isApplyingCaretShift else { return }
+                        self.applyBlockImageCaretPolicy()
+                        self.fixPhantomTrailingCaret()
+                    }
                 }
             }
             guard let ts = textStorage, let indicator = observedCaretIndicator,

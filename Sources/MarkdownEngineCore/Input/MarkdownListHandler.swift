@@ -14,6 +14,7 @@
 #endif
 
 enum MarkdownLists {
+    @MainActor
     static func performEdit(_ textView: PlatformTextView, replace range: NSRange, with string: String) {
         let ns = textView.string as NSString
         let loc = min(range.location, ns.length)
@@ -45,6 +46,7 @@ enum MarkdownLists {
     }
 
     /// Remove the current line's leading marker and put the caret at line start (exit empty block on Enter).
+    @MainActor
     private static func removeLinePrefixAndExit(
         textView: PlatformTextView,
         currentLineRange: NSRange,
@@ -87,6 +89,7 @@ enum MarkdownLists {
     /// - Parameter codeTokens: the caller's pre-edit code tokens, when it has a
     ///   parse; answers "is the caret in code?" without re-tokenizing the whole
     ///   document on every space/Enter. `nil` derives them here.
+    @MainActor
     static func handleInsertion(
         textView: PlatformTextView,
         affectedCharRange: NSRange,

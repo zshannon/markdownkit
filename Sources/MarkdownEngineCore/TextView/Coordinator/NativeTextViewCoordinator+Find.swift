@@ -15,12 +15,8 @@
     import AppKit
 
     extension NativeTextViewCoordinator {
-        @objc func handleFindScrollToRange(_ notification: Notification) {
-            guard let tv = textView,
-                  let info = notification.userInfo,
-                  let range = info["range"] as? NSRange,
-                  let currentIndex = info["currentIndex"] as? Int,
-                  let allRanges = info["allRanges"] as? [NSRange] else { return }
+        func showFindMatches(_ allRanges: [NSRange], currentIndex: Int, scrollingTo range: NSRange) {
+            guard let tv = textView else { return }
 
             let storage = tv.textStorage
             let fullRange = NSRange(location: 0, length: (tv.string as NSString).length)
@@ -77,7 +73,7 @@
             }
         }
 
-        @objc func handleFindClearHighlights(_: Notification) {
+        func clearFindHighlights() {
             guard let tv = textView else { return }
             let scrollView = tv.enclosingScrollView
             let preY = scrollView?.contentView.bounds.origin.y ?? 0

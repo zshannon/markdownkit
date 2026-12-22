@@ -190,9 +190,7 @@
             )
             textContainer.heightTracksTextView = false
 
-            let layoutDelegate = MarkdownLayoutManagerDelegate()
-            context.coordinator.layoutDelegate = layoutDelegate
-            textLayoutManager.delegate = layoutDelegate
+            textLayoutManager.delegate = textView.layoutDelegate
             textView.configuration = configuration
             textView.overscrollPercent = configuration.overscroll.percent
             textView.maxOverscrollPoints = configuration.overscroll.maxPoints
@@ -276,62 +274,64 @@
                 textView.centerReadingColumn(forClipWidth: scrollView.contentView.bounds.width)
             }
             scrollView.contentView.postsBoundsChangedNotifications = true
-            var lastObservedViewportWidth = scrollView.contentView.bounds.width
-            let topPin = TopPin(frame: scrollView.contentView.frame)
+            let viewport = ObservedViewport(scrollView.contentView)
             let frameObserver = NotificationCenter.default.addObserver(
                 forName: NSView.frameDidChangeNotification, object: scrollView.contentView, queue: nil,
             ) { [weak scrollView, weak textView, weak coordinator = context.coordinator] _ in
-                guard let scrollView, let textView, let coordinator else { return }
-                // A viewport that showed the document's top keeps showing it when it
-                // resizes (e.g. a bar appears above the editor); AppKit would keep the
-                // old offset and hide the first lines.
-                topPin.frame = scrollView.contentView.frame
-                if topPin.atTop, abs(scrollView.contentView.bounds.origin.y + scrollView.contentInsets.top) > 0.5 {
-                    scrollView.contentView.scroll(to: CGPoint(
-                        x: scrollView.contentView.bounds.origin.x,
-                        y: -scrollView.contentInsets.top,
-                    ))
-                    scrollView.reflectScrolledClipView(scrollView.contentView)
-                }
-                // Refresh code-block overlays only on real viewport width changes, not on TextKit height-only echoes
-                // during typing.
-                let newWidth = scrollView.contentView.bounds.width
-                if abs(newWidth - lastObservedViewportWidth) > 0.5 {
-                    lastObservedViewportWidth = newWidth
-                    // Re-center the column by position (no redraw) so it stays smooth during live resize.
-                    if textView.configuration.readingWidth != nil {
-                        textView.centerReadingColumn(forClipWidth: newWidth)
-                    }
-                    MainActor.assumeIsolated { coordinator.runtime.widthChanged() }
-                }
                 MainActor.assumeIsolated {
+                    guard let scrollView, let textView, let coordinator else { return }
+                    // A viewport that showed the document's top keeps showing it when it
+                    // resizes (e.g. a bar appears above the editor); AppKit would keep the
+                    // old offset and hide the first lines.
+                    viewport.frame = scrollView.contentView.frame
+                    if viewport.atTop,
+                       abs(scrollView.contentView.bounds.origin.y + scrollView.contentInsets.top) > 0.5
+                    {
+                        scrollView.contentView.scroll(to: CGPoint(
+                            x: scrollView.contentView.bounds.origin.x,
+                            y: -scrollView.contentInsets.top,
+                        ))
+                        scrollView.reflectScrolledClipView(scrollView.contentView)
+                    }
+                    // Refresh code-block overlays only on real viewport width changes, not on TextKit height-only
+                    // echoes
+                    // during typing.
+                    let newWidth = scrollView.contentView.bounds.width
+                    if abs(newWidth - viewport.width) > 0.5 {
+                        viewport.width = newWidth
+                        // Re-center the column by position (no redraw) so it stays smooth during live resize.
+                        if textView.configuration.readingWidth != nil {
+                            textView.centerReadingColumn(forClipWidth: newWidth)
+                        }
+                        coordinator.runtime.widthChanged()
+                    }
                     if textView.annotationOverlays.hasDeferredOffscreenEntries {
                         textView.scheduleAnnotationOverlayReposition(forceAll: false)
                     }
                     if textView.componentOverlays.hasDeferredOffscreenEntries {
                         textView.scheduleComponentOverlayUpdate()
                     }
+                    // Only react with overscroll recalc when the viewport itself resizes
+                    // (window resize). Without this guard, TextKit-induced frame changes echo
+                    // back here and re-trigger recalcOverscroll, causing a 149pt height
+                    // oscillation after clicks. Compare the CONTAINER (the document view) height
+                    // to the viewport — it tracks the viewport for short docs.
+                    guard let container = scrollView.documentView as? NativeTextViewContainer,
+                          abs(container.frame.height - scrollView.contentView.bounds.height) > 1 else { return }
+                    textView.recalcOverscroll(for: scrollView)
+                    scrollView.clampToInsets()
                 }
-                // Only react with overscroll recalc when the viewport itself resizes
-                // (window resize). Without this guard, TextKit-induced frame changes echo
-                // back here and re-trigger recalcOverscroll, causing a 149pt height
-                // oscillation after clicks. Compare the CONTAINER (the document view) height
-                // to the viewport — it tracks the viewport for short docs.
-                guard let container = scrollView.documentView as? NativeTextViewContainer,
-                      abs(container.frame.height - scrollView.contentView.bounds.height) > 1 else { return }
-                textView.recalcOverscroll(for: scrollView)
-                scrollView.clampToInsets()
             }
             let boundsObserver = NotificationCenter.default.addObserver(
                 forName: NSView.boundsDidChangeNotification, object: scrollView.contentView, queue: nil,
             ) { [weak scrollView, weak textView, weak coordinator = context.coordinator] _ in
-                guard let scrollView, let textView, let coordinator else { return }
-                // Only real scrolls (same viewport frame) decide whether we're at the top.
-                if scrollView.contentView.frame == topPin.frame {
-                    topPin.atTop = scrollView.contentView.bounds.origin.y <= -scrollView.contentInsets.top + 0.5
-                }
-                textView.ensureVisibleLayout()
                 MainActor.assumeIsolated {
+                    guard let scrollView, let textView, let coordinator else { return }
+                    // Only real scrolls (same viewport frame) decide whether we're at the top.
+                    if scrollView.contentView.frame == viewport.frame {
+                        viewport.atTop = scrollView.contentView.bounds.origin.y <= -scrollView.contentInsets.top + 0.5
+                    }
+                    textView.ensureVisibleLayout()
                     // In this turn, or their space scrolls in empty.
                     textView.componentOverlays.place(in: textView)
                     textView.scheduleAnnotationOverlayReposition(forceAll: false)
@@ -357,6 +357,7 @@
         public func updateNSView(_ nsView: NSScrollView, context: Context) {
             guard let textView = nsView.nativeTextView else { return }
             context.coordinator.wrapper = self
+            context.coordinator.onLinkClick = onLinkClick
             // The toolbar and header can scroll the outgoing document before the binding arrives.
             context.coordinator.runtime.withDeferredPresentation {
                 context.coordinator.updateCodeBlockSelectionHandler(onCodeBlockSelectionChange)
@@ -531,7 +532,8 @@
                     coordinator.scrollOffsets[outgoingId] = nsView.contentView.bounds.origin.y
                 }
                 textView.undoManager?.removeAllActions()
-                textView.cancelFileDrops()
+                coordinator.cancelLinkClick()
+                textView.cancelDeferredWork()
                 // Drop old document's component, wide-table and annotation overlays synchronously.
                 textView.componentOverlays.removeAll()
                 textView.discardWideTableOverlays()
@@ -557,13 +559,16 @@
             coordinator.fontSize = fontSize
             let rebuildSource = (isNodeSwitch || externalTextChanged) ? text : textView.string
             let syncsBaseline = isNodeSwitch || externalTextChanged || !wasInitiallyFormatted
-            coordinator.rebuildTextStorageAndStyle(
-                textView,
-                from: rebuildSource,
-                invalidateLayout: isNodeSwitch,
-                revealed: coordinator.session.revealed,
-                syncsBindingBaseline: syncsBaseline,
-            )
+            let rebuild = {
+                coordinator.rebuildTextStorageAndStyle(
+                    textView,
+                    from: rebuildSource,
+                    invalidateLayout: isNodeSwitch,
+                    revealed: coordinator.session.revealed,
+                    syncsBindingBaseline: syncsBaseline,
+                )
+            }
+            if isNodeSwitch { textView.replaceDocument(rebuild) } else { rebuild() }
             textView.recalcOverscroll(for: nsView)
             (nsView as? ClampedScrollView)?.clampToInsets()
             // Height is measured now, so restore the saved offset; clampToInsets keeps
@@ -579,10 +584,12 @@
         }
 
         public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
+            coordinator.cancelChildWindowFix()
+            coordinator.cancelLinkClick()
             coordinator.setScrollViewObservers([])
             coordinator.toolbarHost?.detach()
             if let textView = nsView.nativeTextView {
-                textView.cancelFileDrops()
+                textView.cancelDeferredWork()
                 textView.editorController?.detachTextView(textView, deferUpdates: true)
             }
         }
@@ -725,11 +732,18 @@
         }
     }
 
-    /// Whether the scroll view shows the top of the document, across viewport resizes.
-    private final class TopPin {
+    /// The viewport as its observers last saw it.
+    @MainActor
+    private final class ObservedViewport {
+        /// Whether the scroll view shows the top of the document, across viewport resizes.
         var atTop = true
-        var frame: NSRect
-        init(frame: NSRect) { self.frame = frame }
+        var frame: CGRect
+        var width: CGFloat
+
+        init(_ contentView: NSView) {
+            frame = contentView.frame
+            width = contentView.bounds.width
+        }
     }
 
 #endif

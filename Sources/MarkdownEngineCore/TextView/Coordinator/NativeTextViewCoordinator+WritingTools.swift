@@ -15,7 +15,7 @@
         @available(macOS 15.0, *)
         public func textViewWritingToolsWillBegin(_ textView: NSTextView) {
             beginWritingTools(in: textView)
-            scheduleChildWindowFix(textView: textView, attemptsRemaining: 20)
+            captureChildWindow(of: textView)
         }
 
         @available(macOS 15.0, *)
@@ -25,15 +25,22 @@
 
         // MARK: - Child window (Done/Original panel) position fix
 
-        private func scheduleChildWindowFix(textView: NSTextView, attemptsRemaining: Int) {
-            guard attemptsRemaining > 0, session.writingTools.isActive else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                guard let self, session.writingTools.isActive else { return }
-                captureChildWindowIfNeeded(textView: textView)
-                if wtChildWindow == nil {
-                    scheduleChildWindowFix(textView: textView, attemptsRemaining: attemptsRemaining - 1)
+        /// The panel opens some time after the session does, and nothing announces it.
+        private func captureChildWindow(of textView: NSTextView) {
+            wtChildWindowTask?.cancel()
+            wtChildWindowTask = Task { @MainActor [weak self, weak textView] in
+                for _ in 0 ..< 20 {
+                    guard await (try? Task.sleep(for: .milliseconds(50))) != nil, !Task.isCancelled,
+                          let self, let textView, session.writingTools.isActive else { return }
+                    captureChildWindowIfNeeded(textView: textView)
+                    if wtChildWindow != nil { return }
                 }
             }
+        }
+
+        func cancelChildWindowFix() {
+            wtChildWindowTask?.cancel()
+            wtChildWindowTask = nil
         }
 
         private func captureChildWindowIfNeeded(textView: NSTextView) {

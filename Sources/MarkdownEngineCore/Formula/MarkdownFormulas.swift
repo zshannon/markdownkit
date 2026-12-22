@@ -14,6 +14,7 @@
 //
 
 import Foundation
+import Synchronization
 
 public enum MarkdownFormulas {
     public struct Options: Equatable, Sendable {
@@ -83,7 +84,7 @@ public enum MarkdownFormulas {
     private static let linkPattern = try? NSRegularExpression(pattern: #"\[.*?\]\(#(.*)\)"#)
 
     /// The evaluated document: results, plus per-line cell values for the table grid.
-    final class Evaluation: @unchecked Sendable {
+    struct Evaluation {
         var results: [FormulaResult] = []
         /// Body / header line start (UTF-16) → column index → result.
         var cellsByLine: [Int: [Int: FormulaResult]] = [:]
@@ -91,7 +92,7 @@ public enum MarkdownFormulas {
         var formulaTableRanges: [NSRange] = []
 
         static func make(_ document: String, options: Options) -> Evaluation {
-            let evaluation = Evaluation()
+            var evaluation = Evaluation()
             guard document.contains("](#") else { return evaluation }
             let ns = document as NSString
             // Lines with their UTF-16 start, split like the plugin (`\r?\n`).
@@ -237,18 +238,15 @@ public enum MarkdownFormulas {
 
     // MARK: Cache for styling
 
-    private nonisolated(unsafe) static var cachedText: String?
-    private nonisolated(unsafe) static var cachedEvaluation: Evaluation?
-    private static let cacheLock = NSLock()
+    /// Compared by UTF-16 units, since a `String` equals its other normalizations, whose ranges differ.
+    private static let lastEvaluation = Mutex<(chars: [unichar], evaluation: Evaluation)?>(nil)
 
     /// The evaluation of `document`, reusing the last one while the text is unchanged.
     static func cachedEvaluation(for document: String) -> Evaluation {
-        cacheLock.lock()
-        defer { cacheLock.unlock() }
-        if let cachedEvaluation, cachedText == document { return cachedEvaluation }
+        let chars = Array(document.utf16)
+        if let last = lastEvaluation.withLock({ $0 }), last.chars == chars { return last.evaluation }
         let evaluation = Evaluation.make(document, options: Options())
-        cachedText = document
-        cachedEvaluation = evaluation
+        lastEvaluation.withLock { $0 = (chars, evaluation) }
         return evaluation
     }
 

@@ -91,9 +91,7 @@
         }
 
         private func drainMainQueue() async {
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
+            await Task { @MainActor in }.value
         }
 
         @Test func toolbarReusesItsViewUntilDetach() async throws {

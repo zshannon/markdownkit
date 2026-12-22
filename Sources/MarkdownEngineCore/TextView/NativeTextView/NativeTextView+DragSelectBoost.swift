@@ -5,7 +5,7 @@
 //
     //  Created by Luca Chen on 16.03.26.
 //
-    //  Mouse-down entry point for the text view, plus the autoscroll-boost timer
+    //  Mouse-down entry point for the text view, plus the autoscroll-boost task
     //  that keeps drag-selection moving when the cursor sits near a window edge.
 //
 
@@ -21,14 +21,20 @@
                 return
             }
             dragStartMouseScreenLoc = NSEvent.mouseLocation
-            let boostTimer = Timer(timeInterval: 1.0 / configuration.dragSelection.ticksPerSecond,
-                                   repeats: true)
-            { [weak self] _ in
-                self?.performDragBoostTick()
+            let boost = configuration.dragSelection.tickInterval.map { interval in
+                Task { @MainActor [weak self] in
+                    let clock = ContinuousClock()
+                    // Against a deadline, or the time each tick takes to arrive slows the scrolling down.
+                    var next = clock.now + interval
+                    while await (try? Task.sleep(until: next, tolerance: .zero, clock: clock)) != nil {
+                        guard !Task.isCancelled else { break }
+                        self?.performDragBoostTick()
+                        next = max(next + interval, clock.now)
+                    }
+                }
             }
-            RunLoop.current.add(boostTimer, forMode: .common)
             defer {
-                boostTimer.invalidate()
+                boost?.cancel()
                 dragStartMouseScreenLoc = nil
             }
 
@@ -42,10 +48,10 @@
         }
 
         /// `super.mouseDown` runs AppKit's own tracking loop, which only pulls drag and up events off the queue;
-        /// wheel and trackpad scrolls wait there until the button is released. The boost timer fires inside that
+        /// wheel and trackpad scrolls wait there until the button is released. The boost task runs inside that
         /// loop, so it takes them out itself and scrolls.
         private func drainScrollEventsDuringDrag(in scrollView: NSScrollView) {
-            let mode = RunLoop.current.currentMode ?? .eventTracking
+            let mode = RunLoop.main.currentMode ?? .eventTracking
             var dy: CGFloat = 0
             var dx: CGFloat = 0
             while let event = NSApp

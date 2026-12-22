@@ -180,12 +180,23 @@
 
         func textView(_: NSTextView, clickedOnLink link: Any, at _: Int) -> Bool {
             // Without a handler AppKit opens the URL itself (browser, mail, ...).
-            guard let onLinkClick else { return false }
+            guard onLinkClick != nil else { return false }
             let target = (link as? URL)?.absoluteString ?? (link as? String) ?? "\(link)"
-            DispatchQueue.main.async {
-                onLinkClick(target)
+            // Once AppKit is done with the mouse; the handler may take this editor down.
+            cancelLinkClick()
+            linkClickTask = Task { @MainActor [weak self] in
+                guard !Task.isCancelled, let self else { return }
+                // Before the handler, which may run a modal loop that takes another click.
+                linkClickTask = nil
+                onLinkClick?(target)
             }
             return true
+        }
+
+        /// Drops a click the handler has yet to hear of, when its document leaves the editor.
+        func cancelLinkClick() {
+            linkClickTask?.cancel()
+            linkClickTask = nil
         }
 
         internal func updateSelectionStates(in nsText: NSString, range selRange: NSRange) {

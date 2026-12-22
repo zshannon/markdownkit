@@ -85,12 +85,11 @@ import Testing
                 defer: true,
             )
             window.contentView = scrollView
-            let layoutDelegate = MarkdownLayoutManagerDelegate()
             let tlm = try #require(textView.textLayoutManager)
-            tlm.delegate = layoutDelegate
+            tlm.delegate = textView.layoutDelegate
             let bridge = LayoutBridge(tlm)
             textView.layoutBridge = bridge
-            defer { withExtendedLifetime((bridge, layoutDelegate)) {} }
+            defer { withExtendedLifetime(bridge) {} }
             textView.string = "Plain words here and a marked passage that wraps."
             textView.recalcOverscroll(for: scrollView)
             tlm.ensureLayout(for: tlm.documentRange)
@@ -180,11 +179,10 @@ import Testing
             storage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
             #expect(view.highlights.first?.range.location == 1)
             #expect(counter.passes == 3)
-            await withCheckedContinuation { continuation in
-                DispatchQueue.main.async { continuation.resume() }
-            }
+            await Task { @MainActor in }.value
             #expect(view.highlights.first?.color == .blue)
-            #expect(counter.passes == 5)
+            // The move and the recoloring wait for the same turn.
+            #expect(counter.passes == 4)
         }
 
         @Test func highlightsStayOnTheirTextWhileTyping() {

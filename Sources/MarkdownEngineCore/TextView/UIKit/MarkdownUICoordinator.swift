@@ -38,7 +38,7 @@
         /// The view value SwiftUI last updated with, applied once the pipe has judged its document.
         var wrapper: NativeTextViewWrapper?
         var wtPostUndoSnapshot: String?
-        var wtUndoObserver: NSObjectProtocol?
+        var wtUndoObserver: NotificationObservers?
 
         private var cachedTokens: (text: String, length: Int, generation: UInt64, tokens: [MarkdownToken])?
         init(text: Binding<String>, fontName: String, fontSize: CGFloat) {
@@ -46,10 +46,6 @@
             self.fontName = fontName
             self.fontSize = fontSize
             lastSyncedText = text.wrappedValue
-        }
-
-        deinit {
-            if let wtUndoObserver { NotificationCenter.default.removeObserver(wtUndoObserver) }
         }
 
         // MARK: Tokens

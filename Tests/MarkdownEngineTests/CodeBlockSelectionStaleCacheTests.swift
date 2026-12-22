@@ -331,7 +331,7 @@
 
         @Test func unchangedSelectionsAreDeliveredOnlyOnce() {
             let text = "intro\n```swift\nlet alpha = 1\n```\n"
-            let (coordinator, tv) = makeEditor(text)
+            let (coordinator, _) = makeEditor(text)
             let tokens = coordinator.parsedDocument(for: text).tokens
             coordinator.updateCodeBlockSelection(tokens: tokens)
             #expect(coordinator.cachedCodeBlockTokens.count == 1)
@@ -346,7 +346,7 @@
 
         @Test("a stale range past the end of the text is skipped, not substringed")
         func staleRangeIsSkipped() {
-            let (coordinator, tv) = makeEditor("short")
+            let (coordinator, _) = makeEditor("short")
             // A cache entry whose contentRange outlives the text it was parsed
             // from: block starts inside the current string, content runs past it.
             coordinator.cachedCodeBlockTokens = [(

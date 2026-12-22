@@ -44,13 +44,13 @@
             AnyView(Color.clear.frame(width: 200, height: height))
         }
 
-        /// Spin the main run loop until `condition` holds (or ~2s passes), laying
-        /// out the container each turn — headless stand-in for the window's
-        /// per-frame layout during an animation.
-        private func spinUntil(_ container: NativeTextViewContainer, _ condition: () -> Bool) {
-            let deadline = Date(timeIntervalSinceNow: 2.0)
-            while !condition(), Date() < deadline {
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
+        /// Wait until `condition` holds (or ~2s passes), laying out the container
+        /// each turn — headless stand-in for the window's per-frame layout during
+        /// an animation.
+        private func settle(_ container: NativeTextViewContainer, until condition: () -> Bool) async {
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !condition(), ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(20))
                 container.layoutSubtreeIfNeeded()
             }
         }
@@ -89,7 +89,7 @@
             #expect(stack.container.headerHeight == 120)
         }
 
-        @Test func reconcileRefreshesHeaderContentWithinSameDocument() {
+        @Test func reconcileRefreshesHeaderContentWithinSameDocument() async {
             let stack = makeStack()
             stack.controller.reconcile(
                 header: fixedHeightHeader(120), collapsedHeight: 30, expanded: true,
@@ -105,7 +105,7 @@
                 header: fixedHeightHeader(90), collapsedHeight: 30, expanded: true,
                 container: stack.container,
             )
-            spinUntil(stack.container) { nearly(stack.container.headerHeight, 90) }
+            await settle(stack.container) { nearly(stack.container.headerHeight, 90) }
 
             #expect(nearly(stack.container.headerHeight, 90))
         }
@@ -128,7 +128,7 @@
             #expect(stack.container.headerHeight == 44)
         }
 
-        @Test func expandAnimatesToContentHeightAndSettles() {
+        @Test func expandAnimatesToContentHeightAndSettles() async {
             let stack = makeStack()
             stack.controller.animationDuration = 0.05
             stack.controller.reconcile(
@@ -142,14 +142,14 @@
                 header: fixedHeightHeader(120), collapsedHeight: 30, expanded: true,
                 container: stack.container,
             )
-            spinUntil(stack.container) { nearly(stack.container.headerHeight, 120) }
+            await settle(stack.container) { nearly(stack.container.headerHeight, 120) }
 
             #expect(nearly(stack.container.headerHeight, 120))
             // After settling, the live-tracking equality constraint governs again.
             #expect(stack.controller.reservedHeight == 120)
         }
 
-        @Test func collapseAnimatesBackToCollapsedHeight() {
+        @Test func collapseAnimatesBackToCollapsedHeight() async {
             let stack = makeStack()
             stack.controller.animationDuration = 0.05
             stack.controller.reconcile(
@@ -162,7 +162,7 @@
                 header: fixedHeightHeader(120), collapsedHeight: 30, expanded: false,
                 container: stack.container,
             )
-            spinUntil(stack.container) { nearly(stack.container.headerHeight, 30) }
+            await settle(stack.container) { nearly(stack.container.headerHeight, 30) }
 
             #expect(nearly(stack.container.headerHeight, 30))
             #expect(stack.controller.reservedHeight == 30)

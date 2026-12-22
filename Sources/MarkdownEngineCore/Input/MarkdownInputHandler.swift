@@ -13,6 +13,7 @@
     import UIKit
 #endif
 
+@MainActor
 enum MarkdownInputHandler {
     static func handleListInsertion(
         textView: PlatformTextView,

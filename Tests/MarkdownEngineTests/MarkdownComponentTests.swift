@@ -243,6 +243,7 @@ struct DirectiveSyntaxTests {
         #expect(!hasDelimiter("a :: b", 3))
     }
 
+    @MainActor
     @Test func unregisteredDirectivesArePlainText() {
         let text = ":::note[*a*]\n**b**\n:::\n::leaf{#x}\nsee :badge[**c**]"
         #expect(MarkdownHTML.body(for: text) == """

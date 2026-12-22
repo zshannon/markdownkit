@@ -19,7 +19,7 @@
 import Foundation
 
 /// What the editor knows about a link's target.
-public struct LinkPreview: @unchecked Sendable {
+public struct LinkPreview: Sendable {
     public enum Status: Sendable, Equatable {
         /// Metadata is available.
         case ready
@@ -78,6 +78,7 @@ public struct LinkPreviewRequest: Sendable, Equatable {
     }
 }
 
+@MainActor
 public protocol LinkPreviewProvider: Sendable {
     /// The preview for a link, or nil to render it as an ordinary link
     /// (e.g. web previews are turned off).
@@ -89,7 +90,7 @@ public protocol LinkPreviewProvider: Sendable {
 }
 
 /// Default provider: no previews, every link stays a plain link.
-public struct NoOpLinkPreviewProvider: LinkPreviewProvider {
+public nonisolated struct NoOpLinkPreviewProvider: LinkPreviewProvider {
     public init() {}
     public func preview(for _: LinkPreviewRequest) -> LinkPreview? { nil }
     public func fingerprint() -> AnyHashable { 0 }

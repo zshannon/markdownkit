@@ -26,6 +26,7 @@ import Foundation
 /// The engine hands the provider the raw `source` exactly as written (a
 /// relative path, file URL, or remote URL). The provider decides
 /// where the image actually lives (filesystem, remote, asset catalog).
+@MainActor
 public protocol ImageProvider: Sendable {
     /// Returns an image for the given reference, or `nil` if no image
     /// is available.
@@ -52,7 +53,7 @@ public struct ImageRequest: Sendable, Equatable {
 }
 
 /// Default provider that never returns images.
-public struct NoOpImageProvider: ImageProvider {
+public nonisolated struct NoOpImageProvider: ImageProvider {
     public init() {}
     public func image(for _: ImageRequest) -> PlatformImage? { nil }
     public func fingerprint() -> AnyHashable { 0 }
@@ -61,6 +62,7 @@ public struct NoOpImageProvider: ImageProvider {
 // MARK: - Syntax Highlighting
 
 /// Provides code-block font, background color, and syntax highlighting.
+@MainActor
 public protocol SyntaxHighlighter: Sendable {
     /// Monospace font used for fenced code blocks at the requested size.
     func codeFont(size: CGFloat) -> PlatformFont
@@ -84,7 +86,7 @@ public protocol SyntaxHighlighter: Sendable {
 
 /// Default highlighter that produces no highlighting and supplies a
 /// basic system monospace font on a transparent background.
-public struct PlainTextSyntaxHighlighter: SyntaxHighlighter {
+public nonisolated struct PlainTextSyntaxHighlighter: SyntaxHighlighter {
     public init() {}
 
     public func codeFont(size: CGFloat) -> PlatformFont {
@@ -105,6 +107,7 @@ public struct PlainTextSyntaxHighlighter: SyntaxHighlighter {
 // MARK: - LaTeX
 
 /// Renders LaTeX formulas to images for inline display.
+@MainActor
 public protocol LatexRenderer: Sendable {
     /// Render `latex` at the requested font size, optionally tinted by `theme`.
     /// - Returns: A rendered result, or `nil` if the renderer cannot produce
@@ -129,7 +132,7 @@ public struct LatexRenderResult: Sendable {
 
 /// Default renderer that ignores LaTeX entirely. The engine falls back to
 /// rendering the source text when this is in use.
-public struct NoOpLatexRenderer: LatexRenderer {
+public nonisolated struct NoOpLatexRenderer: LatexRenderer {
     public init() {}
     public func render(latex _: String, fontSize _: CGFloat, theme _: MarkdownEditorTheme) -> LatexRenderResult? { nil }
 }
@@ -191,6 +194,7 @@ public struct MarkdownEditorBus: Sendable {
 /// Lookups are synchronous, like `ImageProvider`'s: return the picture if it's ready, or nil and start
 /// making it; when it is ready, change `fingerprint()` and the editor restyles. While nil is returned the
 /// block shows as the plain code it is.
+@MainActor
 public protocol DiagramRenderer: Sendable {
     /// Whether blocks fenced with this language (the word after the backticks, any case) are drawn.
     func supports(language: String) -> Bool
@@ -214,7 +218,7 @@ public struct DiagramImage: Sendable {
 }
 
 /// Default: no diagrams, every fenced block stays code.
-public struct NoOpDiagramRenderer: DiagramRenderer {
+public nonisolated struct NoOpDiagramRenderer: DiagramRenderer {
     public init() {}
     public func supports(language _: String) -> Bool { false }
     public func image(language _: String, source _: String, maxWidth _: CGFloat,
@@ -253,7 +257,7 @@ public struct MarkdownEditorServices: Sendable {
 
     /// Changes whenever an image or link preview the editor shows may have
     /// changed; the editor restyles when it does.
-    var contentFingerprint: AnyHashable {
+    @MainActor var contentFingerprint: AnyHashable {
         AnyHashable([images.fingerprint(), linkPreviews.fingerprint(), diagrams.fingerprint()])
     }
 

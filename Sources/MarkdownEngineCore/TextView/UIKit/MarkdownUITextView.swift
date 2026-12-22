@@ -20,7 +20,11 @@
         }
 
         let annotationOverlays = AnnotationOverlayController()
-        var baseFont: PlatformFont = .preferredFont(forTextStyle: .body)
+        var baseFont: PlatformFont {
+            get { layoutDelegate.baseFont }
+            set { layoutDelegate.baseFont = newValue }
+        }
+
         override var bounds: CGRect {
             willSet { noteWidthChange(to: newValue.width) }
         }
@@ -94,7 +98,8 @@
         }()
 
         /// Strongly held: NSTextLayoutManager.delegate is weak.
-        private(set) var layoutDelegate = MarkdownLayoutManagerDelegate()
+        let layoutDelegate = MarkdownLayoutManagerDelegate()
+        private(set) var highlightLayoutTask: Task<Void, Never>?
         private(set) var mdHighlights: [EditorHighlight] = []
 
         /// The character at the top of the screen when the width started to change (the outline closing,
@@ -116,6 +121,7 @@
         private var lastAnnotationLayoutWidth: CGFloat = 0
         private var lastLayoutWidth: CGFloat = 0
         private var shiftingHighlights = false
+        private var staleHighlightRanges: [NSRange] = []
 
         /// The height of all of the text in a column of `width`, for a parent that gives the editor what it needs.
         func fittingHeight(width: CGFloat) -> CGFloat {
@@ -157,13 +163,26 @@
         private func invalidateHighlightLayout(_ ranges: [NSRange]) {
             guard !ranges.isEmpty else { return }
             // TextKit cannot lay out the viewport from inside didProcessEditing.
-            if shiftingHighlights {
-                DispatchQueue.main.async { [weak self] in
-                    self?.layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
-                }
-            } else {
+            guard shiftingHighlights else {
+                layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
+                return
+            }
+            staleHighlightRanges += ranges
+            highlightLayoutTask?.cancel()
+            highlightLayoutTask = Task { @MainActor [weak self] in
+                guard !Task.isCancelled, let self else { return }
+                highlightLayoutTask = nil
+                let ranges = staleHighlightRanges
+                staleHighlightRanges = []
                 layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
             }
+        }
+
+        /// Drops the layout still owed to moved highlights, when their document leaves the editor.
+        func cancelHighlightLayout() {
+            highlightLayoutTask?.cancel()
+            highlightLayoutTask = nil
+            staleHighlightRanges = []
         }
 
         func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {
@@ -194,6 +213,7 @@
                 assertionFailure("MarkdownUITextView requires TextKit 2")
                 return
             }
+            layoutDelegate.baseFont = .preferredFont(forTextStyle: .body)
             layoutDelegate.host = self
             tlm.delegate = layoutDelegate
             layoutBridge = LayoutBridge(tlm)
@@ -218,7 +238,10 @@
         @available(*, unavailable)
         required init?(coder _: NSCoder) { fatalError("init(coder:) is not supported") }
 
-        deinit { fileDropTasks.values.forEach { $0.cancel() } }
+        deinit {
+            fileDropTasks.values.forEach { $0.cancel() }
+            highlightLayoutTask?.cancel()
+        }
 
         override func layoutSubviews() {
             super.layoutSubviews()
@@ -322,7 +345,6 @@
 
     extension MarkdownUITextView: MarkdownLayoutHost {
         var mdBackingScale: CGFloat { window?.screen.scale ?? traitCollection.displayScale }
-        var mdFont: PlatformFont? { font }
         var mdHighlightConfig: MarkdownHighlightConfig { highlightConfig }
         var mdSelectedRanges: [NSRange] { [selectedRange] }
 

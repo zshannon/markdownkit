@@ -14,7 +14,7 @@
 #endif
 import Foundation
 
-public struct EditorHighlight: Hashable, Identifiable {
+public struct EditorHighlight: Hashable, Identifiable, Sendable {
     /// Drawn as is, so pick one with some transparency: the text stays readable through it.
     public var color: PlatformColor
     public let id: String
@@ -82,9 +82,10 @@ extension [EditorHighlight] {
 
 /// Keeps a view's highlights on their text while the storage is edited. `editedRange` covers whole
 /// paragraphs, so the real change is found by comparing with a snapshot of the text before.
+@MainActor
 final class HighlightTracker: NSObject {
     /// (location, replaced length, new length) of each character edit.
-    var onEdit: ((Int, Int, Int) -> Void)?
+    var onEdit: (@MainActor (Int, Int, Int) -> Void)?
     private var snapshot: NSString = ""
     private weak var storage: NSTextStorage?
 
@@ -132,6 +133,16 @@ final class HighlightTracker: NSObject {
     deinit { NotificationCenter.default.removeObserver(self) }
 }
 
+extension PlatformEditorTextView {
+    /// Runs `replace`, which puts another document in the editor. The highlights are the host's to change and
+    /// may already be the new document's, so they stay as they are instead of following the old text out.
+    func replaceDocument(_ replace: () -> Void) {
+        highlightTracker.track(nil)
+        replace()
+        highlightTracker.track(highlights.isEmpty ? nil : mdTextStorage)
+    }
+}
+
 // MARK: Selection menu
 
 /// An item the host adds to the menu shown for a text selection (Mac context menu, iOS edit menu).
@@ -162,8 +173,9 @@ public struct EditorMenuEntry {
         @objc func run() { handler?() }
     }
 
+    @MainActor
     extension EditorMenuEntry {
-        nonisolated func menuItem() -> NSMenuItem {
+        func menuItem() -> NSMenuItem {
             let item = EntryMenuItem(
                 title: title,
                 action: children.isEmpty ? #selector(EntryMenuItem.run) : nil,

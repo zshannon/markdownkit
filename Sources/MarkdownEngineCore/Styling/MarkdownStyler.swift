@@ -58,6 +58,7 @@ typealias StyledRange = (range: NSRange, attributes: [NSAttributedString.Key: An
 
 // MARK: - Public API
 
+@MainActor
 enum MarkdownStyler {
     /// Collapses styler output into non-overlapping runs, ascending, so a caller can
     /// write each character range to the text storage exactly once.
@@ -73,7 +74,7 @@ enum MarkdownStyler {
     /// Semantics are identical to the loop it replaces: later ranges win per key, and
     /// `base` fills what no range covers (the caller applies it to the whole document
     /// first, so each returned run must carry it too — `setAttributes` replaces).
-    static func flattenedRuns(
+    nonisolated static func flattenedRuns(
         _ ranges: [StyledRange],
         base: [NSAttributedString.Key: Any],
         documentLength: Int,
@@ -465,7 +466,7 @@ extension MarkdownStyler {
 
 extension MarkdownStyler {
     /// Line range if `location` is on a thematic-break line (3+ `-`/`*`/`_`), else nil; drives HR restyle.
-    static func hrLineRange(at location: Int, in text: String) -> NSRange? {
+    nonisolated static func hrLineRange(at location: Int, in text: String) -> NSRange? {
         let nsText = text as NSString
         let safeLoc = max(0, min(location, nsText.length))
         let lineRange = nsText.lineRange(for: NSRange(location: safeLoc, length: 0))

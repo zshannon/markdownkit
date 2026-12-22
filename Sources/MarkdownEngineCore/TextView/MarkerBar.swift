@@ -123,15 +123,15 @@ extension MarkerEditingTextView {
 @MainActor
 final class MarkerBarPresenter {
     weak var textView: MarkerEditingTextView?
-    private var host: PlatformHost?
     private(set) var target: MarkdownAttributeTarget?
+    private var host: PlatformHost?
+    #if os(macOS)
+        private var hoverHideTask: Task<Void, Never>?
+    #endif
     /// The bar follows the pointer (a hovered link), not the caret.
     private var isHover = false
+    private var refreshTask: Task<Void, Never>?
     private var typedSinceUpdate = false
-    private var pendingUpdate = false
-    #if os(macOS)
-        private var hoverHide: DispatchWorkItem?
-    #endif
 
     #if os(macOS)
         private typealias PlatformHost = NSHostingView<MarkerBarView>
@@ -140,6 +140,13 @@ final class MarkerBarPresenter {
     #endif
 
     var isVisible: Bool { target != nil }
+
+    deinit {
+        refreshTask?.cancel()
+        #if os(macOS)
+            hoverHideTask?.cancel()
+        #endif
+    }
 
     #if os(iOS) || os(visionOS)
         func bringToFront() {
@@ -160,11 +167,10 @@ final class MarkerBarPresenter {
     /// that moved the caret has been reported. `force` ignores that typing.
     func refresh(after force: Bool) {
         if force { typedSinceUpdate = false }
-        guard !pendingUpdate else { return }
-        pendingUpdate = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            pendingUpdate = false
+        guard refreshTask == nil else { return }
+        refreshTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled, let self else { return }
+            refreshTask = nil
             if typedSinceUpdate {
                 typedSinceUpdate = false
                 if !isHover { hide() }
@@ -185,19 +191,18 @@ final class MarkerBarPresenter {
     #if os(macOS)
         /// The pointer rests on a plain link (or left it).
         func hover(over target: MarkdownAttributeTarget?) {
-            hoverHide?.cancel()
-            hoverHide = nil
+            hoverHideTask?.cancel()
+            hoverHideTask = nil
             if let target {
                 guard self.target == nil || isHover else { return } // the caret's bar wins
                 show(target, hover: true)
             } else if isHover {
                 // A grace period to reach the bar.
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self, isHover, !self.isPointerOverBar else { return }
+                hoverHideTask = Task { @MainActor [weak self] in
+                    guard await (try? Task.sleep(for: .milliseconds(600))) != nil, !Task.isCancelled,
+                          let self, isHover, !isPointerOverBar else { return }
                     hide()
                 }
-                hoverHide = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: work)
             }
         }
 

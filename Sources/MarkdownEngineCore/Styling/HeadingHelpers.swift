@@ -11,6 +11,7 @@
 #else
     import UIKit
 #endif
+import Synchronization
 
 enum HeadingHelpers {
     /// Use heading context to scale LaTeX font size consistently with surrounding text.
@@ -35,20 +36,20 @@ enum HeadingHelpers {
     /// of repeated strings — list markers (`- `, `1. `), the `$`/`$$` latex markers, per
     /// formula/char slices. Only 2 distinct inline formulas × 4 calls each, 372 list
     /// items with ~5 distinct markers, etc. Same (text, font) → same width, so the cache
-    /// is byte-identical to the direct call. `NSCache` bounds memory and is thread-safe.
-    private static let widthCache: NSCache<NSString, NSNumber> = {
-        let c = NSCache<NSString, NSNumber>()
-        c.countLimit = 4096
-        return c
-    }()
+    /// is byte-identical to the direct call. `NSCache` bounds memory.
+    private static let widthCache = Mutex<NSCache<NSString, NSNumber>>({
+        let cache = NSCache<NSString, NSNumber>()
+        cache.countLimit = 4096
+        return cache
+    }())
 
     static func textWidth(_ text: String, font: PlatformFont) -> CGFloat {
-        let key = "\(font.fontName)|\(font.pointSize)|\(text)" as NSString
-        if let cached = widthCache.object(forKey: key) {
-            return CGFloat(cached.doubleValue)
+        let key = "\(font.fontName)|\(font.pointSize)|\(text)"
+        if let cached = widthCache.withLock({ $0.object(forKey: key as NSString)?.doubleValue }) {
+            return CGFloat(cached)
         }
         let width = (text as NSString).size(withAttributes: [.font: font]).width
-        widthCache.setObject(NSNumber(value: Double(width)), forKey: key)
+        widthCache.withLock { $0.setObject(NSNumber(value: Double(width)), forKey: key as NSString) }
         return width
     }
 

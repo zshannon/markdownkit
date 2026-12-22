@@ -7,6 +7,7 @@ import Foundation
 @testable import MarkdownEngineCore
 import Testing
 
+@MainActor
 @Suite("HTML export")
 struct MarkdownHTMLTests {
     private func html(_ md: String, _ options: MarkdownHTML.Options = MarkdownHTML.Options()) -> String {

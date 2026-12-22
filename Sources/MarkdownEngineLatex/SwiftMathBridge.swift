@@ -28,7 +28,8 @@ import SwiftMath
 /// correctly-tinted formulas.
 ///
 /// [SwiftMath]: https://github.com/mgriebling/SwiftMath
-public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
+@MainActor
+public final class SwiftMathBridge: LatexRenderer {
     private struct CacheKey: Hashable {
         let latex: String
         let fontSize: CGFloat
@@ -45,7 +46,6 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
 
     private let singleLetterPaddingBottom: CGFloat
     private var cache: [CacheKey: CacheEntry] = [:]
-    private let cacheLock = NSLock()
 
     /// On-disk mirror of the render cache. The in-memory cache dies with the
     /// process, so the ~450ms cold render of a formula-heavy note used to recur on
@@ -63,7 +63,6 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
 
     /// Reused across renders: `MTMathUILabel()` adds an errorLabel subview on every
     /// init, so a fresh label per formula doubles the per-formula label overhead.
-    /// render() runs on the main thread (the styler does), so a single shared label is safe.
     private lazy var reusableLabel = MTMathUILabel()
 
     /// - Parameter singleLetterPaddingBottom: Extra bottom padding (in
@@ -78,9 +77,7 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
     /// Clears the rendered-image cache. Call after appearance flips if
     /// the host code doesn't re-render formulas automatically.
     public func clearCache() {
-        cacheLock.lock()
         cache.removeAll()
-        cacheLock.unlock()
         // The disk mirror is keyed by appearance/theme/font, so a flip already
         // maps to different keys; but an explicit clearCache() means "forget
         // everything", so drop the disk mirror too.
@@ -110,22 +107,17 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
             darkColorRGB: Self.colorFingerprint(theme.latexDarkModeText),
         )
 
-        cacheLock.lock()
         if let cached = cache[key] {
-            cacheLock.unlock()
             return LatexRenderResult(
                 image: cached.image,
                 size: cached.size,
                 baselineOffset: cached.baselineOffset,
             )
         }
-        cacheLock.unlock()
 
         // Disk mirror: a hit here skips the ~2ms typeset for a ~0.3ms PNG load.
         if let entry = loadFromDisk(key: key) {
-            cacheLock.lock()
             cache[key] = entry
-            cacheLock.unlock()
             return LatexRenderResult(image: entry.image, size: entry.size,
                                      baselineOffset: entry.baselineOffset)
         }
@@ -134,9 +126,7 @@ public final class SwiftMathBridge: LatexRenderer, @unchecked Sendable {
             return nil
         }
 
-        cacheLock.lock()
         cache[key] = entry
-        cacheLock.unlock()
         saveToDisk(key: key, entry: entry)
 
         return LatexRenderResult(

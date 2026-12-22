@@ -22,6 +22,7 @@
 //
 
 import Foundation
+import Synchronization
 
 /// The block-level classification of a run of lines.
 enum BlockKind: Equatable {
@@ -46,9 +47,12 @@ struct Block: Equatable {
 }
 
 enum BlockParser {
-    private static let cacheLock = NSLock()
-    private static var cachedChars: [unichar]? // UTF-16 buffer of the last parse
-    private static var cachedBlocks: [Block]?
+    private struct Parse {
+        let blocks: [Block]
+        let chars: [unichar] // UTF-16 buffer the blocks were parsed from
+    }
+
+    private static let lastParse = Mutex<Parse?>(nil)
 
     /// Splits `text` into gap-free tiling blocks; memoizes the last parse so both per-keystroke callers share one
     /// line-scan.
@@ -58,32 +62,18 @@ enum BlockParser {
         var newChars = [unichar](repeating: 0, count: newLen)
         if newLen > 0 { textNS.getCharacters(&newChars, range: NSRange(location: 0, length: newLen)) }
 
-        cacheLock.lock()
-        let prevChars = cachedChars
-        let prevBlocks = cachedBlocks
-        cacheLock.unlock()
+        let previous = lastParse.withLock { $0 }
 
         // Identical text → return cached (memcmp the buffer, not a slow bridged `String ==`).
-        if let prevChars, let prevBlocks, equalBuffers(prevChars, newChars) {
-            return prevBlocks
-        }
+        if let previous, equalBuffers(previous.chars, newChars) { return previous.blocks }
 
         // Incremental: reparse only the affected block window, else fall back to a full reparse.
-        if let prevChars, let prevBlocks,
-           let (incr, _) = incrementalParse(
-               oldChars: prevChars,
-               oldBlocks: prevBlocks,
-               newChars: newChars,
-               newNS: textNS,
-           )
-        {
-            cacheLock.lock(); cachedChars = newChars; cachedBlocks = incr; cacheLock.unlock()
-            return incr
+        let incremental = previous.flatMap {
+            incrementalParse(newChars: newChars, newNS: textNS, oldBlocks: $0.blocks, oldChars: $0.chars)
         }
-
-        let blocks = computeBlocks(text)
-        cacheLock.lock(); cachedChars = newChars; cachedBlocks = blocks; cacheLock.unlock()
-        return blocks
+        let parse = Parse(blocks: incremental?.blocks ?? computeBlocks(text), chars: newChars)
+        lastParse.withLock { $0 = parse }
+        return parse.blocks
     }
 
     private static func equalBuffers(_ a: [unichar], _ b: [unichar]) -> Bool {
@@ -123,10 +113,10 @@ enum BlockParser {
 
     /// Diff old→new, reparse the affected window, splice between untouched prefix/suffix; nil to fall back to full.
     private static func incrementalParse(
-        oldChars o: [unichar],
-        oldBlocks: [Block],
         newChars n: [unichar],
         newNS: NSString,
+        oldBlocks: [Block],
+        oldChars o: [unichar],
     ) -> (blocks: [Block], window: Int)? {
         guard !oldBlocks.isEmpty else { return nil }
         let oldLen = o.count, newLen = n.count
