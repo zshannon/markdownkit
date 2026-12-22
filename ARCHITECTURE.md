@@ -96,7 +96,7 @@ called synchronously when its construct is styled or rendered: `ImageProvider`
 from the image render pass, `SyntaxHighlighter` from code styling, `LatexRenderer` from the LaTeX
 render passes.
 
-**Invariant:** Service callbacks are synchronous. If an embedder's
+**Invariant:** Service callbacks are synchronous and run on the main actor. If an embedder's
 implementation is slow, it caches (both bundled bridges do); the engine never
 async-renders.
 

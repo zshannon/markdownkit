@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `pendingInlineReplacement`, `onCaretRectChange`, `onInlineSelectionChange`.
 
 ### Changed
+- **Breaking**: The package builds in Swift 6 language mode. `ImageProvider`,
+  `LinkPreviewProvider`, `SyntaxHighlighter`, `LatexRenderer` and `DiagramRenderer`
+  are `@MainActor` protocols, as are the bundled bridges and
+  `MarkdownHTML.body(for:options:)`, which call or draw with main-thread views.
 - UIKit `NativeTextViewWrapper.init` takes `onDropFiles:` before
   `onLinkClick:`, matching AppKit, so one call site serves both platforms.
 - iOS programmatic edits (list continuation, checkbox taps, table writes)
@@ -128,8 +132,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer inserts its markdown into the new document.
 - Typing right beside a `$$` block no longer joins the text to a line that isn't
   empty. It gets a line of its own.
+- Switching documents no longer moves or drops `MarkdownEditorController.highlights`
+  or calls `onHighlightsShifted`, so the new document's can be set before its text.
+- macOS: `onLinkClick` follows SwiftUI updates, and a click still on its way is dropped
+  when its document leaves the editor.
 - Text that differs from earlier text only in its Unicode normalization (`é` as one
-  character or two) no longer gets the token ranges of the other, which could crash.
+  character or two) no longer gets the token or formula ranges of the other, which
+  could crash.
 - iOS: keep markdown syntax collapsed when the editor does not have keyboard
   focus, reveal it on focus, and collapse active markers on blur.
 - macOS: an editor showing the top of its document stays at the top when its

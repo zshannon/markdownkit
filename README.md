@@ -1,10 +1,10 @@
 <h1 align="center">MarkdownKit</h1>
 
 <p align="center">
-  <a href="https://swift.org"><img src="https://img.shields.io/badge/Swift-5.9+-F05138?logo=swift&logoColor=white" alt="Swift 5.9+" /></a>
-  <img src="https://img.shields.io/badge/Platforms-macOS%2014+%20%7C%20iOS%2017+-lightgrey" alt="Platforms: macOS 14+, iOS 17+" />
+  <a href="https://swift.org"><img src="https://img.shields.io/badge/Swift-6.4+-F05138?logo=swift&logoColor=white" alt="Swift 6.4+" /></a>
+  <img src="https://img.shields.io/badge/Platforms-macOS%2015+%20%7C%20iOS%2018+-lightgrey" alt="Platforms: macOS 15+, iOS 18+" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-yellow.svg" alt="License: Apache 2.0" /></a>
-  <a href="https://github.com/emdzej/markdownkit/actions/workflows/ci.yml"><img src="https://github.com/emdzej/markdownkit/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/zshannon/markdownkit/actions/workflows/ci.yml"><img src="https://github.com/zshannon/markdownkit/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
 </p>
 
 A native Markdown editor for macOS (AppKit) and iOS / iPadOS (UIKit), built on TextKit 2 and bridged to
