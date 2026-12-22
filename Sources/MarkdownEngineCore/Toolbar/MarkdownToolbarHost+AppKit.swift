@@ -1,0 +1,147 @@
+#if os(macOS)
+//
+//  MarkdownToolbarHost+AppKit.swift
+//  MarkdownEngine
+//
+//  AppKit overlay host pinning the built-in declarative toolbar to the bottom
+//  of the editor's scroll view and keeping `NativeTextView.toolbarBottomInset`
+//  in sync whenever no external `MarkdownToolbar(controller:)` is mounted.
+//
+
+import AppKit
+import SwiftUI
+
+@MainActor
+final class MarkdownToolbarAppKitHost {
+    private static let edgePadding: CGFloat = 12
+
+    private weak var controller: MarkdownEditorController?
+    private weak var hostedController: MarkdownEditorController?
+    private var hostingController: NSHostingController<MarkdownToolbarHostView>?
+    private lazy var observer = ToolbarHostObserver { [weak self] in
+        self?.refreshVisibility()
+    }
+    private var pendingVisibilityRefreshTask: Task<Void, Never>?
+    private weak var scrollView: NSScrollView?
+    private var scrollViewFrameObserver: NSObjectProtocol?
+    private weak var textView: NativeTextView?
+
+    init(
+        scrollView: NSScrollView,
+        textView: NativeTextView
+    ) {
+        self.scrollView = scrollView
+        self.textView = textView
+        scrollView.postsFrameChangedNotifications = true
+        scrollViewFrameObserver = NotificationCenter.default.addObserver(
+            forName: NSView.frameDidChangeNotification,
+            object: scrollView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.layoutToolbar()
+            }
+        }
+    }
+
+    func attach(controller: MarkdownEditorController?) {
+        if self.controller !== controller {
+            self.controller = controller
+            observer.attach(to: controller)
+        }
+        scheduleVisibilityRefresh()
+    }
+
+    func detach() {
+        pendingVisibilityRefreshTask?.cancel()
+        pendingVisibilityRefreshTask = nil
+        observer.detach()
+        if let scrollViewFrameObserver {
+            NotificationCenter.default.removeObserver(scrollViewFrameObserver)
+            self.scrollViewFrameObserver = nil
+        }
+        controller = nil
+        hideToolbar()
+    }
+
+    private func scheduleVisibilityRefresh() {
+        guard pendingVisibilityRefreshTask == nil else { return }
+        pendingVisibilityRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.pendingVisibilityRefreshTask = nil
+            self.refreshVisibility()
+        }
+    }
+
+    func refreshVisibility() {
+        let shouldShow = controller.map {
+            $0.toolbarConfiguration != nil
+                && !$0.hasExternalToolbarHost
+                && $0.isEditingAnything
+        } ?? false
+
+        guard shouldShow, let controller, let scrollView else {
+            hideToolbar()
+            return
+        }
+
+        if hostingController != nil, hostedController === controller {
+            return
+        }
+        hideToolbar()
+
+        let host = NSHostingController(
+            rootView: MarkdownToolbarHostView(
+                controller: controller,
+                onMeasuredHeightChange: { [weak self] _ in
+                    self?.layoutToolbar()
+                }
+            )
+        )
+        host.sizingOptions = []
+        host.safeAreaRegions = []
+        host.view.translatesAutoresizingMaskIntoConstraints = true
+        host.view.autoresizingMask = [.width, .maxYMargin]
+        scrollView.addSubview(host.view)
+        hostedController = controller
+        hostingController = host
+        layoutToolbar()
+        Task { @MainActor [weak self, weak host] in
+            guard let self, let host, self.hostingController === host else { return }
+            self.layoutToolbar()
+        }
+    }
+
+    private func hideToolbar() {
+        if hostingController != nil {
+            hostingController?.view.removeFromSuperview()
+            hostingController = nil
+            hostedController = nil
+        }
+        textView?.toolbarBottomInset = 0
+    }
+
+    private func layoutToolbar() {
+        guard let host = hostingController, let scrollView else { return }
+        let width = max(0, scrollView.bounds.width - Self.edgePadding * 2)
+        guard width > 0 else { return }
+        let measured = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        let height = measured.isFinite && measured > 0 ? measured : 0
+        let y = scrollView.isFlipped
+            ? max(0, scrollView.bounds.height - height - Self.edgePadding)
+            : Self.edgePadding
+        let targetFrame = CGRect(x: Self.edgePadding, y: y, width: width, height: height)
+        if !host.view.frame.equalTo(targetFrame) {
+            host.view.frame = targetFrame
+        }
+        let desiredInset = height > 0.5 ? height + Self.edgePadding : 0
+        let isHidden = height <= 0.5
+        if host.view.isHidden != isHidden {
+            host.view.isHidden = isHidden
+        }
+        if let textView, abs(textView.toolbarBottomInset - desiredInset) > 0.5 {
+            textView.toolbarBottomInset = desiredInset
+        }
+    }
+}
+#endif

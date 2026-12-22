@@ -1,0 +1,157 @@
+#if os(iOS) || os(visionOS)
+//
+//  MarkdownToolbarHost+UIKit.swift
+//  MarkdownEngine
+//
+//  UIKit container view hosting `MarkdownUITextView` edge-to-edge plus the
+//  built-in keyboard-docked toolbar overlay when no external
+//  `MarkdownToolbar(controller:)` is mounted.
+//
+
+import SwiftUI
+import UIKit
+
+@MainActor
+final class MarkdownEditorUIContainerView: UIView {
+    private static let edgePadding: CGFloat = 8
+
+    let textView: MarkdownUITextView
+
+    private var appliedToolbarBottomInset: CGFloat = 0
+    private weak var controller: MarkdownEditorController?
+    private weak var hostedController: MarkdownEditorController?
+    private var hostingController: UIHostingController<MarkdownToolbarHostView>?
+    private lazy var observer = ToolbarHostObserver { [weak self] in
+        self?.refreshVisibility()
+    }
+    private var pendingVisibilityRefreshTask: Task<Void, Never>?
+    private var toolbarConstraints: [NSLayoutConstraint] = []
+
+    init(textView: MarkdownUITextView) {
+        self.textView = textView
+        super.init(frame: .zero)
+        textView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(textView)
+        NSLayoutConstraint.activate([
+            textView.topAnchor.constraint(equalTo: topAnchor),
+            textView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            textView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            textView.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    func attach(controller: MarkdownEditorController?) {
+        if self.controller !== controller {
+            self.controller = controller
+            observer.attach(to: window == nil ? nil : controller)
+        } else if window != nil {
+            observer.attach(to: controller)
+        }
+        scheduleVisibilityRefresh()
+    }
+
+    func detach() {
+        pendingVisibilityRefreshTask?.cancel()
+        pendingVisibilityRefreshTask = nil
+        observer.detach()
+        controller = nil
+        hideToolbar()
+    }
+
+    private func scheduleVisibilityRefresh() {
+        guard pendingVisibilityRefreshTask == nil else { return }
+        pendingVisibilityRefreshTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.pendingVisibilityRefreshTask = nil
+            self.refreshVisibility()
+        }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            observer.detach()
+        } else {
+            observer.attach(to: controller)
+            refreshVisibility()
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if let hostingController {
+            let measuredHeight = hostingController.view.frame.height
+            setAppliedBottomInset(measuredHeight > 0.5 ? measuredHeight + Self.edgePadding : 0)
+        } else {
+            setAppliedBottomInset(0)
+        }
+    }
+
+    func refreshVisibility() {
+        let shouldShow = controller.map {
+            $0.toolbarConfiguration != nil
+                && !$0.hasExternalToolbarHost
+                && $0.isEditingAnything
+        } ?? false
+
+        guard shouldShow, let controller else {
+            hideToolbar()
+            return
+        }
+        if hostingController != nil, hostedController === controller {
+            return
+        }
+        hideToolbar()
+
+        let host = UIHostingController(
+            rootView: MarkdownToolbarHostView(
+                controller: controller,
+                onMeasuredHeightChange: { [weak self] _ in
+                    self?.setNeedsLayout()
+                }
+            )
+        )
+        host.safeAreaRegions = []
+        host.sizingOptions = [.intrinsicContentSize]
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(host.view)
+
+        let constraints = [
+            host.view.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Self.edgePadding),
+            host.view.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -Self.edgePadding),
+            host.view.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor, constant: -Self.edgePadding),
+        ]
+        NSLayoutConstraint.activate(constraints)
+        hostedController = controller
+        hostingController = host
+        toolbarConstraints = constraints
+        setNeedsLayout()
+    }
+
+    private func hideToolbar() {
+        if hostingController != nil {
+            NSLayoutConstraint.deactivate(toolbarConstraints)
+            toolbarConstraints = []
+            hostingController?.view.removeFromSuperview()
+            hostingController = nil
+            hostedController = nil
+        }
+        setAppliedBottomInset(0)
+    }
+
+    private func setAppliedBottomInset(_ next: CGFloat) {
+        let clamped = max(0, next)
+        let delta = clamped - appliedToolbarBottomInset
+        guard abs(delta) > 0.5 else { return }
+        appliedToolbarBottomInset = clamped
+        textView.contentInset.bottom = max(0, textView.contentInset.bottom + delta)
+        textView.verticalScrollIndicatorInsets.bottom = max(0, textView.verticalScrollIndicatorInsets.bottom + delta)
+    }
+}
+#endif

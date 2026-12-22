@@ -61,6 +61,26 @@
         }
       }
     },
+    "AVG formula": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formuła AVG"
+          }
+        }
+      }
+    },
+    "Body": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tekst podstawowy"
+          }
+        }
+      }
+    },
     "Bold": {
       "localizations": {
         "pl": {
@@ -81,12 +101,32 @@
         }
       }
     },
+    "Bullet List": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista punktowana"
+          }
+        }
+      }
+    },
     "Card Size": {
       "localizations": {
         "pl": {
           "stringUnit": {
             "state": "translated",
             "value": "Rozmiar karty"
+          }
+        }
+      }
+    },
+    "Cell %@": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Komórka %@"
           }
         }
       }
@@ -141,12 +181,32 @@
         }
       }
     },
+    "Code": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kod"
+          }
+        }
+      }
+    },
     "Column Options": {
       "localizations": {
         "pl": {
           "stringUnit": {
             "state": "translated",
             "value": "Opcje kolumny"
+          }
+        }
+      }
+    },
+    "COUNT formula": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formuła COUNT"
           }
         }
       }
@@ -171,6 +231,26 @@
         }
       }
     },
+    "Dismiss Keyboard": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ukryj klawiaturę"
+          }
+        }
+      }
+    },
+    "Divider": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separator"
+          }
+        }
+      }
+    },
     "Edit as Markdown": {
       "localizations": {
         "pl": {
@@ -187,6 +267,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Edycja tabeli"
+          }
+        }
+      }
+    },
+    "Find": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Znajdź"
           }
         }
       }
@@ -251,6 +341,46 @@
         }
       }
     },
+    "Heading 1": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagłówek 1"
+          }
+        }
+      }
+    },
+    "Heading 2": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagłówek 2"
+          }
+        }
+      }
+    },
+    "Heading 3": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nagłówek 3"
+          }
+        }
+      }
+    },
+    "Highlight": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wyróżnienie"
+          }
+        }
+      }
+    },
     "Icon": {
       "localizations": {
         "pl": {
@@ -301,6 +431,16 @@
         }
       }
     },
+    "Insert colon": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wstaw dwukropek"
+          }
+        }
+      }
+    },
     "Insert Column": {
       "localizations": {
         "pl": {
@@ -327,6 +467,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Wstaw kolumnę z prawej"
+          }
+        }
+      }
+    },
+    "Insert Divider": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wstawienie separatora"
           }
         }
       }
@@ -491,6 +641,16 @@
         }
       }
     },
+    "Numbered List": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lista numerowana"
+          }
+        }
+      }
+    },
     "Original": {
       "localizations": {
         "pl": {
@@ -527,6 +687,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Karta podglądu"
+          }
+        }
+      }
+    },
+    "Quote": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cytat"
           }
         }
       }
@@ -587,6 +757,46 @@
           "stringUnit": {
             "state": "translated",
             "value": "Mały"
+          }
+        }
+      }
+    },
+    "Strikethrough": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przekreślenie"
+          }
+        }
+      }
+    },
+    "SUM formula": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Formuła SUM"
+          }
+        }
+      }
+    },
+    "Table": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tabela"
+          }
+        }
+      }
+    },
+    "Toggle Check": {
+      "localizations": {
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Przełącz zaznaczenie"
           }
         }
       }
