@@ -95,6 +95,170 @@ struct CodeBlockSelectionStaleCacheTests {
         #expect(coordinator.cachedCodeBlockTokens.isEmpty)
     }
 
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func attachingHandlerDuringExternalReplacementOnlyDeliversNewBlocks(changeInsets: Bool) async throws {
+        let controller = MarkdownEditorController()
+        var original = NativeTextViewWrapper(text: .constant("intro\n```swift\nlet old = 1\n```\n"))
+        original.controller = controller
+        let host = NSHostingView(rootView: original)
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host.layoutSubtreeIfNeeded()
+        await drainMainQueue()
+        let tv = try #require(controller.textView)
+        try #require(tv.coordinator?.cachedCodeBlockTokens.count == 1)
+
+        var deliveries: [[String]] = []
+        var replacement = NativeTextViewWrapper(text: .constant("intro\n```swift\nlet new = 2\n```\n"))
+        replacement.controller = controller
+        // Updating the insets can synchronously notify the clip view's bounds observer.
+        if changeInsets { replacement.configuration.safeAreaInsets.top = 12 }
+        replacement.onCodeBlockSelectionChange = { blocks in
+            deliveries.append(blocks.map { $0.code.trimmingCharacters(in: .newlines) })
+        }
+        host.rootView = replacement
+        host.layoutSubtreeIfNeeded()
+        #expect(controller.textView === tv)
+        #expect(tv.string == replacement.text)
+        #expect(deliveries.isEmpty)
+        await drainMainQueue()
+        #expect(deliveries == [["let new = 2"]])
+    }
+
+    @Test func attachingHandlerDuringUnicodeReplacementDeliversLiteralCode() async throws {
+        let controller = MarkdownEditorController()
+        var original = NativeTextViewWrapper(text: .constant("intro\n```swift\né\n```\n"))
+        original.controller = controller
+        let host = NSHostingView(rootView: original)
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host.layoutSubtreeIfNeeded()
+        await drainMainQueue()
+        let tv = try #require(controller.textView)
+        try #require(tv.string.utf16.elementsEqual(original.text.utf16))
+
+        let decomposed = "e\u{0301}"
+        var received: [CodeBlockSelection] = []
+        var replacement = NativeTextViewWrapper(text: .constant("intro\n```swift\n\(decomposed)\n```\n"))
+        replacement.controller = controller
+        replacement.onCodeBlockSelectionChange = { blocks in
+            received.append(contentsOf: blocks)
+        }
+        host.rootView = replacement
+        host.layoutSubtreeIfNeeded()
+        await drainMainQueue()
+        #expect(controller.textView === tv)
+        #expect(tv.string.utf16.elementsEqual(replacement.text.utf16))
+        #expect(received.count == 1)
+        let code = try #require(received.first?.code)
+        #expect(code.trimmingCharacters(in: .newlines).utf16.elementsEqual(decomposed.utf16))
+    }
+
+    @Test func existingHandlerDuringExternalReplacementAndInsetChangeOnlyReceivesNewBlocks() async throws {
+        let controller = MarkdownEditorController()
+        var deliveries: [[String]] = []
+        var original = NativeTextViewWrapper(text: .constant("intro\n```swift\nlet old = 1\n```\n"))
+        original.controller = controller
+        original.onCodeBlockSelectionChange = { blocks in
+            deliveries.append(blocks.map { $0.code.trimmingCharacters(in: .newlines) })
+        }
+        let host = NSHostingView(rootView: original)
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host.layoutSubtreeIfNeeded()
+        await drainMainQueue()
+        let tv = try #require(controller.textView)
+        try #require(deliveries.last == ["let old = 1"])
+        deliveries.removeAll()
+
+        var replacement = NativeTextViewWrapper(text: .constant("intro\n```swift\nlet new = 2\n```\n"))
+        replacement.configuration.safeAreaInsets.top = 12
+        replacement.controller = controller
+        replacement.onCodeBlockSelectionChange = original.onCodeBlockSelectionChange
+        host.rootView = replacement
+        host.layoutSubtreeIfNeeded()
+        #expect(controller.textView === tv)
+        #expect(deliveries.isEmpty)
+        await drainMainQueue()
+        #expect(deliveries == [["let new = 2"]])
+    }
+
+    @Test func identicalDocumentsAndReplacementHandlersReplaySelections() async throws {
+        let controller = MarkdownEditorController()
+        let text = "intro\n```swift\nlet alpha = 1\n```\n"
+        var deliveries: [String] = []
+        func editor(_ id: String) -> NativeTextViewWrapper {
+            var editor = NativeTextViewWrapper(text: .constant(text))
+            editor.controller = controller
+            editor.documentId = id
+            editor.onCodeBlockSelectionChange = { blocks in
+                if blocks.first?.code.contains("alpha") == true { deliveries.append(id) }
+            }
+            return editor
+        }
+        let host = NSHostingView(rootView: editor("A"))
+        host.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+        host.layoutSubtreeIfNeeded()
+        let tv = try #require(controller.textView)
+        let coordinator = try #require(tv.coordinator)
+        await drainMainQueue()
+        try #require(deliveries.last == "A")
+        deliveries.removeAll()
+        host.rootView = editor("B")
+        host.layoutSubtreeIfNeeded()
+        await drainMainQueue()
+        #expect(controller.textView === tv)
+        #expect(deliveries == ["B"])
+        host.rootView = editor("B")
+        host.layoutSubtreeIfNeeded()
+        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection(textView: tv)
+        #expect(deliveries == ["B"])
+
+        var disconnected = editor("B")
+        disconnected.onCodeBlockSelectionChange = nil
+        host.rootView = disconnected
+        host.layoutSubtreeIfNeeded()
+        host.rootView = editor("B")
+        host.layoutSubtreeIfNeeded()
+        #expect(deliveries == ["B"])
+        await drainMainQueue()
+        #expect(deliveries == ["B", "B"])
+
+        var counts: [Int] = []
+        coordinator.onCodeBlockSelectionChange = { counts.append($0.count) }
+        #expect(counts == [1])
+        coordinator.onCodeBlockSelectionChange = nil
+        coordinator.onCodeBlockSelectionChange = { counts.append($0.count) }
+        #expect(counts == [1, 1])
+        coordinator.updateCodeBlockSelection(textView: tv)
+        #expect(counts == [1, 1])
+        coordinator.rebuildTextStorageAndStyle(tv, from: text)
+        coordinator.updateCodeBlockSelection(textView: tv)
+        #expect(counts == [1, 1, 1])
+    }
+
+    @Test func unchangedSelectionsAreDeliveredOnlyOnce() {
+        let text = "intro\n```swift\nlet alpha = 1\n```\n"
+        let (coordinator, tv) = makeEditor(text)
+        let tokens = coordinator.parsedDocument(for: text).tokens
+        coordinator.didEnsureLayoutForCurrentDocument = false
+        coordinator.updateCodeBlockSelection(textView: tv, tokens: tokens)
+        #expect(coordinator.didEnsureLayoutForCurrentDocument == false)
+        #expect(coordinator.cachedCodeBlockTokens.count == 1)
+        var counts: [Int] = []
+        coordinator.onCodeBlockSelectionChange = { counts.append($0.count) }
+        coordinator.activeTokenIndices = []
+        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection(textView: tv)
+        coordinator.updateCodeBlockSelection(textView: tv, tokens: [])
+        coordinator.updateCodeBlockSelection(textView: tv)
+        #expect(counts == [1, 0])
+    }
+
     @Test("a stale range past the end of the text is skipped, not substringed")
     func staleRangeIsSkipped() {
         let (coordinator, tv) = makeEditor("short")

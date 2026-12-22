@@ -35,6 +35,109 @@ struct RebuildSelectionReplayTests {
         return (coordinator, textView)
     }
 
+    @Test(arguments: [false, true])
+    func menuRestylesInteriorParagraphsAndUndoesInOneStep(unwrap: Bool) throws {
+        let (coordinator, tv) = makeEditor()
+        let window = NSWindow(contentRect: tv.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = tv
+        tv.allowsUndo = true
+        window.makeFirstResponder(tv)
+        let prefix = "🌍 "
+        // U+2029 separates TextKit paragraphs while allowing one inline emphasis token.
+        let body = "first\u{2029}second\u{2029}middle 🌈\u{2029}fourth\u{2029}last"
+        let plain = prefix + body
+        let bold = prefix + "**" + body + "**"
+        let original = unwrap ? bold : plain
+        let expected = unwrap ? plain : bold
+        coordinator.rebuildTextStorageAndStyle(tv, from: original)
+        let storage = try #require(tv.textStorage)
+        let undo = try #require(tv.undoManager)
+        undo.removeAllActions()
+        tv.setSelectedRange((original as NSString).range(of: body))
+        coordinator.didMarkdownBold(nil)
+        try #require(tv.string == expected)
+        #expect(tv.selectedRange() == (expected as NSString).range(of: body))
+        let middle = (expected as NSString).range(of: "middle").location
+        let font = try #require(storage.attribute(.font, at: middle, effectiveRange: nil) as? NSFont)
+        #expect(font.fontDescriptor.symbolicTraits.contains(.bold) == !unwrap)
+        #expect(coordinator.pendingEditedRange == nil)
+        try #require(undo.canUndo)
+        undo.undo()
+        #expect(tv.string == original)
+        #expect(undo.canUndo == false)
+    }
+
+    @Test func menuWrapReappliesInteriorMarkupAcrossNewlines() throws {
+        let (coordinator, tv) = makeEditor()
+        let body = "first\nsecond\n*middle 🌈*\nfourth\nlast"
+        coordinator.rebuildTextStorageAndStyle(tv, from: body)
+        tv.setSelectedRange(NSRange(location: 0, length: body.utf16.count))
+        coordinator.didMarkdownBold(nil)
+        try #require(tv.string == "**" + body + "**")
+        let middle = (tv.string as NSString).range(of: "middle").location
+        let font = try #require(tv.textStorage?.attribute(.font, at: middle, effectiveRange: nil) as? NSFont)
+        #expect(font.fontDescriptor.symbolicTraits.contains(.italic))
+    }
+
+    enum MenuAction: CaseIterable {
+        case bold, empty, heading, italic, ordered, unordered, unwrap
+    }
+
+    @Test(arguments: MenuAction.allCases)
+    func menuPublishesOnceAndRespectsNewerBindings(_ action: MenuAction) async {
+        for externalWrite in [false, true] {
+            let (coordinator, tv) = makeEditor()
+            let original = action == .unwrap ? "**Hi🌈**" : "Hi🌈"
+            var value = original
+            var writes = 0
+            coordinator.updateTextBinding(Binding(get: { value }, set: { value = $0; writes += 1 }))
+            coordinator.rebuildTextStorageAndStyle(tv, from: original)
+            tv.setSelectedRange(NSRange(location: 0, length: action == .empty ? 0 : original.utf16.count))
+            let expected: String
+            switch action {
+            case .bold:
+                coordinator.didMarkdownBold(nil)
+                expected = "**Hi🌈**"
+            case .empty:
+                coordinator.didMarkdownBold(nil)
+                expected = "****Hi🌈"
+            case .heading:
+                let item = NSMenuItem()
+                item.tag = 2
+                coordinator.didMarkdownHeading(item)
+                expected = "## Hi🌈"
+            case .italic:
+                coordinator.didMarkdownItalic(nil)
+                expected = "*Hi🌈*"
+            case .ordered:
+                coordinator.didMarkdownOrderedList(nil)
+                expected = "1. Hi🌈"
+            case .unordered:
+                coordinator.didMarkdownUnorderedList(nil)
+                expected = "- Hi🌈"
+            case .unwrap:
+                coordinator.didMarkdownBold(nil)
+                expected = "Hi🌈"
+            }
+            #expect(tv.string == expected)
+            let selection = action == .empty
+                ? NSRange(location: 2, length: 0)
+                : (expected as NSString).range(of: "Hi🌈")
+            #expect(tv.selectedRange() == selection)
+            #expect(writes == 0)
+            if externalWrite { value = "external" }
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+            #expect(value == (externalWrite ? "external" : expected))
+            #expect(writes == (externalWrite ? 0 : 1))
+            #expect(coordinator.lastSyncedText == (externalWrite ? original : expected))
+            #expect(tv.string == expected)
+        }
+    }
+
     // After a rebuild the previous* fields must describe the LOADED document, not the
     // one open before — the first real selection change diffs against them, and a
     // stale caret mis-scopes its restyle. Poisoned here as a prior document would.

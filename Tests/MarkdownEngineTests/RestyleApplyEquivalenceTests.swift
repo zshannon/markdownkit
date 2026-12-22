@@ -87,6 +87,25 @@ private func tiled(count: Int, size: Int) -> [NSRange] {
 @Suite("restyle apply")
 struct RestyleApplyEquivalenceTests {
 
+    @Test("A dense or long single paragraph preserves clipping, links, gaps and precedence")
+    func singleParagraph() {
+        for length in [160, 4096] {
+            let text = String(repeating: "x", count: length + 20)
+            let paragraph = NSRange(location: 10, length: length)
+            var ranges: [StyledRange] = [
+                (NSRange(location: 0, length: 20), [.foregroundColor: PlatformColor.red]),
+                (NSRange(location: length, length: 20), [.link: "https://example.org"]),
+                (NSRange(location: 15, length: 10), [.foregroundColor: PlatformColor.blue])
+            ]
+            if length == 160 {
+                for index in 0..<80 {
+                    ranges.append((NSRange(location: index, length: 3), [.underlineStyle: index % 2]))
+                }
+            }
+            expectEquivalent(ranges, paragraphs: [paragraph], text: text)
+        }
+    }
+
     @Test("A range spanning paragraph boundaries is clipped per paragraph")
     func spansBoundaries() {
         let text = String(repeating: "x", count: 120)
