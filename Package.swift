@@ -1,4 +1,4 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.4
 import PackageDescription
 
 // MarkdownKit — a TextKit 2 Markdown editor for macOS and iOS / iPadOS.
@@ -15,7 +15,7 @@ import PackageDescription
 let package = Package(
     name: "MarkdownKit",
     defaultLocalization: "en",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v15), .iOS(.v18)],
     products: [
         .library(name: "MarkdownEngine", type: .dynamic, targets: ["MarkdownEngine"]),
         .library(name: "MarkdownEngineCodeBlocks", type: .dynamic, targets: ["MarkdownEngineCodeBlocks"]),
@@ -24,9 +24,14 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/smittytone/HighlighterSwift", from: "3.0.0"),
         .package(url: "https://github.com/mgriebling/SwiftMath", from: "1.7.0"),
+        .package(url: "https://github.com/zshannon/swift-effect", branch: "main"),
     ],
     targets: [
-        .target(name: "MarkdownEngineCore", resources: [.process("Resources")]),
+        .target(
+            name: "MarkdownEngineCore",
+            dependencies: [.product(name: "EffectSwift", package: "swift-effect")],
+            resources: [.process("Resources")]
+        ),
         .target(
             name: "MarkdownEngine",
             dependencies: ["MarkdownEngineCore"]
@@ -47,7 +52,11 @@ let package = Package(
         ),
         .testTarget(
             name: "MarkdownEngineTests",
-            dependencies: ["MarkdownEngineCore"]
+            dependencies: [
+                "MarkdownEngineCore",
+                .product(name: "EffectSwiftTesting", package: "swift-effect"),
+            ]
         )
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

@@ -352,8 +352,8 @@ rebuild into the demo on the next run.
 
 ## Requirements
 
-- macOS 14 or later (15.1+ for Writing Tools), iOS / iPadOS 17 or later
-- Swift 5.9 / Xcode 15 or later; CI builds with Xcode 26
+- macOS 15 or later (15.1+ for Writing Tools), iOS / iPadOS 18 or later
+- Swift 6.4 or later
 
 The API is pre-1.0 and changes as Notes my Way needs it. Pin a commit if you depend on it.
 
