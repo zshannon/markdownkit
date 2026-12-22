@@ -18,12 +18,24 @@ extension NativeTextView {
         max(ceil(baseContentHeight + activeBottomOverscroll), 0)
     }
 
+    func applyBottomContentInset(on scrollView: NSScrollView) {
+        let desiredBottom = configuration.safeAreaInsets.bottom + max(0, toolbarBottomInset)
+        let previousBottom = scrollView.contentInsets.bottom
+        guard abs(previousBottom - desiredBottom) > 0.5 else { return }
+        scrollView.contentInsets.bottom = desiredBottom
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        (scrollView as? ClampedScrollView)?.clampToInsets()
+        if desiredBottom > previousBottom, window?.firstResponder === self {
+            revealSelectionEdge()
+        }
+    }
+
     func recalcOverscroll(
         for scrollView: NSScrollView,
         targetWidth: CGFloat? = nil,
         debugTag: String = "?"
     ) {
-        scrollView.contentInsets.bottom = 0
+        scrollView.contentInsets.bottom = configuration.safeAreaInsets.bottom + max(0, toolbarBottomInset)
 
         let lineHeight = layoutBridgeDefaultLineHeight(for: self.baseFont, using: layoutBridge)
         // File switch/resize forces full layout until height settles; typing stays O(edit).
@@ -304,14 +316,15 @@ extension NativeTextView {
             // document-view space, so lift them by the text view's offset inside the
             // container (the header band).
             let frame = fragment.layoutFragmentFrame.offsetBy(dx: 0, dy: self.frame.origin.y)
+            let visibleHeight = cv.bounds.height - scrollView.contentInsets.bottom
             let visibleTop = cv.bounds.origin.y + insetsTop
-            let visibleBottom = cv.bounds.origin.y + cv.bounds.height
+            let visibleBottom = cv.bounds.origin.y + visibleHeight
             let margin: CGFloat = 24
             let targetY: CGFloat
             if frame.minY < visibleTop {
                 targetY = frame.minY - insetsTop - margin
             } else if frame.maxY > visibleBottom {
-                targetY = frame.maxY - cv.bounds.height + margin
+                targetY = frame.maxY - visibleHeight + margin
             } else {
                 return false   // already visible
             }
@@ -360,11 +373,12 @@ extension NativeTextView {
         let top = caret.minY + textContainerInset.height + frame.origin.y
         let bottom = caret.maxY + textContainerInset.height + frame.origin.y
         let margin: CGFloat = 24
+        let visibleHeight = cv.bounds.height - scrollView.contentInsets.bottom
         let visibleTop = cv.bounds.origin.y + scrollView.contentInsets.top
-        let visibleBottom = cv.bounds.origin.y + cv.bounds.height
+        let visibleBottom = cv.bounds.origin.y + visibleHeight
         let targetY: CGFloat
         if bottom + margin > visibleBottom {
-            targetY = bottom + margin - cv.bounds.height
+            targetY = bottom + margin - visibleHeight
         } else if top - margin < visibleTop {
             targetY = top - margin - scrollView.contentInsets.top
         } else {

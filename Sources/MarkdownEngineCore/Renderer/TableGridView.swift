@@ -26,18 +26,18 @@ import AppKit
 
 final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
 
+    private(set) var editingCell: (row: Int, column: Int)?
+    private(set) var field: TableCellField?
     private(set) var info: TableRenderInfo
     weak var textView: NativeTextView?
 
-    private var field: TableCellField?
-    private(set) var editingCell: (row: Int, column: Int)?
+    private var hoverTracking: NSTrackingArea?
     /// Set while focus moves programmatically, so end-of-editing doesn't commit twice.
     private var isFinishingEdit = false
     /// Pointer position while it's over the grid (drives the markers).
     private var pointer: CGPoint?
     /// A column border being dragged: the column left of it and the new right edge.
     private var resizing: (column: Int, edge: CGFloat)?
-    private var hoverTracking: NSTrackingArea?
 
     init(info: TableRenderInfo, textView: NativeTextView) {
         self.info = info
@@ -55,8 +55,13 @@ final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
         setFrameSize(info.layout.size)
         updateFormulaToolTips()
         window?.invalidateCursorRects(for: self)
-        if let editingCell, editingCell.row < info.table.rowCount, editingCell.column < info.table.columnCount {
-            positionField(for: editingCell)
+        if let editingCell {
+            if editingCell.row < info.table.rowCount && editingCell.column < info.table.columnCount {
+                positionField(for: editingCell)
+            } else {
+                prepareForRemoval(commitPendingEdit: false)
+                textView?.editorController?.clearTableCellState(deferred: true)
+            }
         }
         needsDisplay = true
     }
@@ -227,8 +232,12 @@ final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
     func beginEditing(row: Int, column: Int) {
         let table = info.table
         let cell = (row: min(max(row, 0), table.rowCount - 1), column: min(max(column, 0), table.columnCount - 1))
-        endFieldWithoutCommit()
-        guard let textView else { return }
+        guard let textView else {
+            teardownField(commitPendingEdit: false, notifyController: true, resignResponder: false)
+            return
+        }
+        textView.editorController?.beginTableCellTransition()
+        teardownField(commitPendingEdit: false, notifyController: true, resignResponder: false)
 
         let field = TableCellField(string: table[cell.row, cell.column])
         field.delegate = self
@@ -248,10 +257,16 @@ final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
         positionField(for: cell)
         needsDisplay = true
 
-        window?.makeFirstResponder(field)
+        let accepted = window?.makeFirstResponder(field) ?? false
+        guard accepted else {
+            teardownField(commitPendingEdit: false, notifyController: true, resignResponder: false)
+            textView.editorController?.endTableCellTransition()
+            return
+        }
         // Caret at the end, like clicking into a text cell in Numbers.
         field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
         scrollToVisible(info.layout.cellRect(row: cell.row, column: cell.column))
+        textView.editorController?.tableCellDidBeginEditing(field, column: cell.column, row: cell.row)
     }
 
     private func positionField(for cell: (row: Int, column: Int)) {
@@ -267,17 +282,46 @@ final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
     func controlTextDidChange(_ notification: Notification) {
         if let editingCell { positionField(for: editingCell) }
         needsDisplay = true
+        textView?.editorController?.refreshBlockStyle()
     }
 
-    /// Removes the field without writing its value back.
-    private func endFieldWithoutCommit() {
+    func prepareForRemoval(commitPendingEdit: Bool = false) {
+        teardownField(commitPendingEdit: commitPendingEdit, notifyController: false, resignResponder: true)
+    }
+
+    private func teardownField(
+        commitPendingEdit: Bool,
+        notifyController: Bool,
+        resignResponder: Bool
+    ) {
         guard let field else { return }
+        if commitPendingEdit, let textView {
+            let table = tableWithFieldValue()
+            if table != info.table, NSMaxRange(info.sourceRange) <= (textView.string as NSString).length {
+                let markdown = table.markdown()
+                textView.breakUndoCoalescing()
+                textView.mdReplace(info.sourceRange, with: markdown)
+                textView.undoManager?.setActionName(EngineStrings.localized("Edit Table"))
+                textView.breakUndoCoalescing()
+            }
+        }
         isFinishingEdit = true
+        let editor = field.currentEditor()
+        let firstResponder = window?.firstResponder
         field.abortEditing()
+        if resignResponder,
+           let window,
+           firstResponder === field || (editor != nil && firstResponder === editor),
+           window.firstResponder === field || (editor != nil && window.firstResponder === editor) {
+            window.makeFirstResponder(nil)
+        }
         field.removeFromSuperview()
-        isFinishingEdit = false
         self.field = nil
         editingCell = nil
+        isFinishingEdit = false
+        if notifyController {
+            textView?.editorController?.tableCellDidEndEditing(field)
+        }
         needsDisplay = true
     }
 
@@ -285,8 +329,9 @@ final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
     private func tableWithFieldValue() -> MarkdownTable {
         var table = info.table
         if let field, let cell = editingCell {
+            let raw = (field.currentEditor() as? NSTextView)?.string ?? field.stringValue
             // A typed `=SUM(A1:A2)` becomes the formula link `[?](#SUM(A1:A2))`.
-            table[cell.row, cell.column] = MarkdownFormulas.cellSource(fromTyped: field.stringValue)
+            table[cell.row, cell.column] = MarkdownFormulas.cellSource(fromTyped: raw)
         }
         return table
     }
@@ -294,18 +339,27 @@ final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
     /// Writes the edited cell back (if it changed) and continues at `next`.
     private func commitAndMove(to next: (row: Int, column: Int)?, table override: MarkdownTable? = nil, actionName: String = "Edit Table") {
         let table = override ?? tableWithFieldValue()
-        endFieldWithoutCommit()
+        if next != nil {
+            textView?.editorController?.beginTableCellTransition()
+        }
+        teardownField(commitPendingEdit: false, notifyController: true, resignResponder: false)
         if table != info.table, let textView {
             textView.replaceTable(at: info.sourceRange, with: table, actionName: actionName, focus: next)
+            if textView.pendingTableFocus == nil {
+                textView.editorController?.endTableCellTransition()
+            }
         } else if let next {
             beginEditing(row: next.row, column: next.column)
+        } else {
+            textView?.editorController?.endTableCellTransition()
         }
     }
 
     private func leaveTable(below: Bool, commit: Bool) {
         let table = commit ? tableWithFieldValue() : info.table
         let range = info.sourceRange
-        endFieldWithoutCommit()
+        textView?.editorController?.beginTableCellTransition()
+        teardownField(commitPendingEdit: false, notifyController: true, resignResponder: false)
         guard let textView else { return }
         var tableRange = range
         if table != info.table {
@@ -314,6 +368,7 @@ final class TableGridView: NSView, NSTextFieldDelegate, NSViewToolTipOwner {
             tableRange.length = (table.markdown() as NSString).length
         }
         textView.exitTable(range: tableRange, below: below)
+        textView.editorController?.endTableCellTransition()
     }
 
     // MARK: NSTextFieldDelegate

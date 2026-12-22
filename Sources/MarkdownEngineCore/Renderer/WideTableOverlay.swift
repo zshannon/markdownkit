@@ -187,12 +187,18 @@ extension NativeTextView {
               let container = bridge.firstTextContainer,
               let tlm = textLayoutManager,
               let tcs = tlm.textContentManager as? NSTextContentStorage else {
-            removeAllWideTableOverlays()
+            if !wideTableOverlays.isEmpty || pendingTableFocus != nil {
+                removeAllWideTableOverlays()
+            }
             return
         }
 
         let containerWidth = container.size.width
-        guard containerWidth.isFinite, containerWidth > 0 else { return }
+        guard containerWidth.isFinite, containerWidth > 0 else {
+            pendingTableFocus = nil
+            editorController?.endTableCellTransition()
+            return
+        }
         // Breakout: tables span full width, flush with the text column's left.
         let breakout = configuration.readingWidth != nil
         // Breakout host: the full-width reading-column container, else the text view itself.
@@ -209,7 +215,9 @@ extension NativeTextView {
             if value is Int { hasAnyTable = true; stop.pointee = true }
         }
         guard hasAnyTable else {
-            removeAllWideTableOverlays()
+            if !wideTableOverlays.isEmpty || pendingTableFocus != nil {
+                removeAllWideTableOverlays()
+            }
             return
         }
 
@@ -271,18 +279,35 @@ extension NativeTextView {
             }
         }
 
+        var removedEditingOverlay = false
         for (sourceID, overlay) in wideTableOverlays where !seenSourceIDs.contains(sourceID) {
+            if overlay.gridView.editingCell != nil {
+                removedEditingOverlay = true
+            }
+            overlay.gridView.prepareForRemoval()
             host.setNeedsDisplay(overlay.frame)
             overlay.removeFromSuperview()
             wideTableOverlays.removeValue(forKey: sourceID)
         }
         applyPendingTableFocus()
+        let hasActiveCell = wideTableOverlays.values.contains { $0.gridView.editingCell != nil }
+        if removedEditingOverlay && !hasActiveCell {
+            editorController?.clearTableCellState(deferred: false)
+        }
     }
 
-    /// Drop all overlays synchronously (file switch path).
-    func removeAllWideTableOverlays() {
-        for (_, overlay) in wideTableOverlays { overlay.removeFromSuperview() }
+    /// Drop all overlays synchronously (file switch / mode switch path).
+    func removeAllWideTableOverlays(
+        commitPendingEdits: Bool = false,
+        deferControllerUpdates: Bool = false
+    ) {
+        for (_, overlay) in wideTableOverlays {
+            overlay.gridView.prepareForRemoval(commitPendingEdit: commitPendingEdits)
+            overlay.removeFromSuperview()
+        }
         wideTableOverlays.removeAll()
+        pendingTableFocus = nil
+        editorController?.clearTableCellState(deferred: deferControllerUpdates)
     }
 }
 

@@ -12,6 +12,16 @@ import UIKit
 
 extension MarkdownUITextView {
 
+    var activeTableCellSession: (column: Int, field: UITextField, row: Int)? {
+        for overlay in tableOverlays.values {
+            let grid = overlay.gridView
+            guard let field = grid.field, let editingCell = grid.editingCell else { continue }
+            if window != nil && !field.isFirstResponder { continue }
+            return (column: editingCell.column, field: field, row: editingCell.row)
+        }
+        return nil
+    }
+
     var markdownCoordinator: MarkdownUICoordinator? { delegate as? MarkdownUICoordinator }
 
     // MARK: Overlays
@@ -46,11 +56,17 @@ extension MarkdownUITextView {
     /// Creates, positions, and removes overlays to match the `.tableRenderInfo` attributes.
     func performTableOverlayUpdate() {
         guard let bridge = layoutBridge, let tlm = textLayoutManager,
-              let tcs = tlm.textContentManager as? NSTextContentStorage else { return }
+              let tcs = tlm.textContentManager as? NSTextContentStorage else {
+            clearPendingTableFocus()
+            return
+        }
         let storage = textStorage
         let full = NSRange(location: 0, length: storage.length)
         let columnWidth = bounds.width - textContainerInset.left - textContainerInset.right
-        guard columnWidth > 0 else { return }
+        guard columnWidth > 0 else {
+            clearPendingTableFocus()
+            return
+        }
 
         var seen: Set<Int> = []
         storage.enumerateAttribute(.scrollableBlockSourceID, in: full) { value, anchor, _ in
@@ -94,21 +110,54 @@ extension MarkdownUITextView {
                 tableOverlays[sourceID] = overlay
             }
         }
+        var removedEditingOverlay = false
         for (id, overlay) in tableOverlays where !seen.contains(id) {
+            if overlay.gridView.editingCell != nil {
+                removedEditingOverlay = true
+            }
+            overlay.gridView.prepareForRemoval()
             overlay.removeFromSuperview()
             tableOverlays.removeValue(forKey: id)
         }
         applyPendingTableFocus()
+        let hasActiveCell = tableOverlays.values.contains { $0.gridView.editingCell != nil }
         // The keeper only bridges a cell change; never leave the keyboard
         // attached to it once there is no cell left to focus.
-        if pendingTableFocus == nil, keyboardKeeper.isFirstResponder {
-            keyboardKeeper.resignFirstResponder()
+        if pendingTableFocus == nil {
+            if removedEditingOverlay && !hasActiveCell {
+                editorController?.clearTableCellState(deferred: false)
+            }
+            if keyboardKeeper.isFirstResponder {
+                keyboardKeeper.resignFirstResponder()
+            }
+            if !hasActiveCell && editorController?.tableCell == nil {
+                editorController?.endTableCellTransition()
+            }
         }
     }
 
-    func removeAllTableOverlays() {
-        tableOverlays.values.forEach { $0.removeFromSuperview() }
+    func removeAllTableOverlays(
+        commitPendingEdits: Bool = false,
+        deferControllerUpdates: Bool = false
+    ) {
+        tableOverlays.values.forEach {
+            $0.gridView.prepareForRemoval(commitPendingEdit: commitPendingEdits)
+            $0.removeFromSuperview()
+        }
         tableOverlays.removeAll()
+        pendingTableFocus = nil
+        if keyboardKeeper.isFirstResponder {
+            keyboardKeeper.resignFirstResponder()
+        }
+        editorController?.clearTableCellState(deferred: deferControllerUpdates)
+    }
+
+    private func clearPendingTableFocus() {
+        pendingTableFocus = nil
+        if keyboardKeeper.isFirstResponder {
+            keyboardKeeper.resignFirstResponder()
+        }
+        editorController?.endTableCellTransition()
     }
 
     // MARK: Editing
@@ -133,10 +182,17 @@ extension MarkdownUITextView {
         return true
     }
 
+    /// Attempts once to apply `pendingTableFocus` after overlays reflect the new
+    /// source, clearing it either way and ending the cell transition if no grid
+    /// is available for that table.
     func applyPendingTableFocus() {
         guard let focus = pendingTableFocus else { return }
-        if focusTableCell(tableLocation: focus.tableLocation, row: focus.row, column: focus.column) {
-            pendingTableFocus = nil
+        pendingTableFocus = nil
+        if !focusTableCell(tableLocation: focus.tableLocation, row: focus.row, column: focus.column) {
+            if keyboardKeeper.isFirstResponder {
+                keyboardKeeper.resignFirstResponder()
+            }
+            editorController?.endTableCellTransition()
         }
     }
 

@@ -12,6 +12,20 @@ import AppKit
 
 extension NativeTextView {
 
+    var activeTableCellSession: (column: Int, field: NSTextField, row: Int)? {
+        for overlay in wideTableOverlays.values {
+            let grid = overlay.gridView
+            guard let field = grid.field, let editingCell = grid.editingCell else { continue }
+            if let window {
+                let editor = field.currentEditor()
+                let firstResponder = window.firstResponder
+                guard firstResponder === field || (editor != nil && firstResponder === editor) else { continue }
+            }
+            return (column: editingCell.column, field: field, row: editingCell.row)
+        }
+        return nil
+    }
+
     var coordinator: NativeTextViewCoordinator? { delegate as? NativeTextViewCoordinator }
 
     /// Replaces the table source at `range` with `table`'s markdown as one
@@ -52,11 +66,14 @@ extension NativeTextView {
         return true
     }
 
-    /// Applies `pendingTableFocus` once the overlays reflect the new source.
+    /// Attempts once to apply `pendingTableFocus` after overlays reflect the new
+    /// source, clearing it either way and ending the cell transition if no grid
+    /// is available for that table.
     func applyPendingTableFocus() {
         guard let focus = pendingTableFocus else { return }
-        if focusTableCell(tableLocation: focus.tableLocation, row: focus.row, column: focus.column) {
-            pendingTableFocus = nil
+        pendingTableFocus = nil
+        if !focusTableCell(tableLocation: focus.tableLocation, row: focus.row, column: focus.column) {
+            editorController?.endTableCellTransition()
         }
     }
 

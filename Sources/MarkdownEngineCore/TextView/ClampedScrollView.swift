@@ -49,14 +49,15 @@ final class ClampedScrollView: NSScrollView {
         // stale-small height clamps the tick straight back = "scroll doesn't work". When
         // a clamp-back is imminent, force one fresh full-layout re-measure first. This is
         // self-limiting (only at the bottom) and still clamps to the real content height.
+        let visibleHeight = b.height - contentInsets.bottom
         if let textView = container?.textView,
-           b.origin.y > realHeight - b.height {
+           b.origin.y > realHeight - visibleHeight {
             textView.pendingFullLayoutMeasure = true
             textView.recalcOverscroll(for: self)
             realHeight = container?.scrollableContentHeight ?? doc.bounds.height
         }
 
-        let maxY = max(minY, realHeight - contentView.bounds.height)
+        let maxY = max(minY, realHeight - (contentView.bounds.height - contentInsets.bottom))
         let clampedY = min(max(b.origin.y, minY), maxY)
         if clampedY != b.origin.y {
             contentView.scroll(to: CGPoint(x: b.origin.x, y: clampedY))

@@ -41,11 +41,19 @@ final class NativeTextView: NSTextView {
     var minOverscrollPoints: CGFloat = MarkdownEditorConfiguration.default.overscroll.minPoints
 
     // MARK: Editor wiring
+    weak var editorController: MarkdownEditorController?
     var onPasteImage: ((NSPasteboard) -> String?)?
     /// Embedder hook for files dropped onto the editor; see `+FileDrop.swift`.
     var onDropFiles: FileDropHandler?
     weak var layoutBridge: LayoutBridge?
     var baseFont: PlatformFont = PlatformFont.systemFont(ofSize: PlatformFont.systemFontSize)
+    /// Extra bottom inset reserved for the built-in macOS toolbar overlay.
+    var toolbarBottomInset: CGFloat = 0 {
+        didSet {
+            guard abs(toolbarBottomInset - oldValue) > 0.5, let scrollView = enclosingScrollView else { return }
+            applyBottomContentInset(on: scrollView)
+        }
+    }
 
     // MARK: Highlights (see `EditorHighlights.swift`)
     var highlights: [EditorHighlight] = [] {
@@ -139,6 +147,22 @@ final class NativeTextView: NSTextView {
     /// Cell to start editing once the table at `tableLocation` is re-rendered
     /// (after a grid edit replaced its source). See `NativeTextView+Tables.swift`.
     var pendingTableFocus: TableCellFocus?
+
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        if accepted {
+            editorController?.setEditing(true)
+        }
+        return accepted
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let accepted = super.resignFirstResponder()
+        if accepted {
+            editorController?.setEditing(false)
+        }
+        return accepted
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
