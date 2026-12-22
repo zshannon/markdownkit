@@ -151,10 +151,12 @@ public struct NativeTextViewWrapper: UIViewRepresentable {
         tv.isEditable = isEditable
         apply(configuration, to: tv)
 
-        if !documentChanged && tv.string == text && coordinator.lastSyncedText != text {
-            coordinator.syncBaseline(text)
+        var externalTextChanged = false
+        if !documentChanged, !(coordinator.lastSyncedText as NSString).isEqual(to: text) {
+            let currentText = tv.string
+            externalTextChanged = !(currentText as NSString).isEqual(to: text)
+            if !externalTextChanged { coordinator.syncBaseline(text) }
         }
-        let externalTextChanged = tv.string != text && coordinator.lastSyncedText != text
         if documentChanged || externalTextChanged {
             if documentChanged {
                 tv.undoManager?.removeAllActions(withTarget: tv)

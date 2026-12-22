@@ -16,7 +16,6 @@ final class MarkdownToolbarAppKitHost {
     private static let edgePadding: CGFloat = 12
 
     private weak var controller: MarkdownEditorController?
-    private weak var hostedController: MarkdownEditorController?
     private var hostingController: NSHostingController<MarkdownToolbarHostView>?
     private lazy var observer = ToolbarHostObserver { [weak self] in
         self?.refreshVisibility()
@@ -45,10 +44,13 @@ final class MarkdownToolbarAppKitHost {
     }
 
     func attach(controller: MarkdownEditorController?) {
-        if self.controller !== controller {
-            self.controller = controller
-            observer.attach(to: controller)
-        }
+        // ToolbarHostObserver owns same-controller visibility changes. Reading
+        // observable editing state here subscribes the SwiftUI wrapper as well.
+        guard self.controller !== controller else { return }
+        hideToolbar()
+        hostingController = nil
+        self.controller = controller
+        observer.attach(to: controller)
         scheduleVisibilityRefresh()
     }
 
@@ -62,6 +64,7 @@ final class MarkdownToolbarAppKitHost {
         }
         controller = nil
         hideToolbar()
+        hostingController = nil
     }
 
     private func scheduleVisibilityRefresh() {
@@ -85,11 +88,18 @@ final class MarkdownToolbarAppKitHost {
             return
         }
 
-        if hostingController != nil, hostedController === controller {
-            return
+        guard hostingController?.view.superview == nil else { return }
+        let host = hostingController ?? makeHost(controller: controller)
+        hostingController = host
+        scrollView.addSubview(host.view)
+        layoutToolbar()
+        Task { @MainActor [weak self, weak host] in
+            guard let self, let host, self.hostingController === host else { return }
+            self.layoutToolbar()
         }
-        hideToolbar()
+    }
 
+    private func makeHost(controller: MarkdownEditorController) -> NSHostingController<MarkdownToolbarHostView> {
         let host = NSHostingController(
             rootView: MarkdownToolbarHostView(
                 controller: controller,
@@ -102,27 +112,18 @@ final class MarkdownToolbarAppKitHost {
         host.safeAreaRegions = []
         host.view.translatesAutoresizingMaskIntoConstraints = true
         host.view.autoresizingMask = [.width, .maxYMargin]
-        scrollView.addSubview(host.view)
-        hostedController = controller
-        hostingController = host
-        layoutToolbar()
-        Task { @MainActor [weak self, weak host] in
-            guard let self, let host, self.hostingController === host else { return }
-            self.layoutToolbar()
-        }
+        return host
     }
 
     private func hideToolbar() {
-        if hostingController != nil {
+        if hostingController?.view.superview != nil {
             hostingController?.view.removeFromSuperview()
-            hostingController = nil
-            hostedController = nil
         }
         textView?.toolbarBottomInset = 0
     }
 
     private func layoutToolbar() {
-        guard let host = hostingController, let scrollView else { return }
+        guard let host = hostingController, let scrollView, host.view.superview === scrollView else { return }
         let width = max(0, scrollView.bounds.width - Self.edgePadding * 2)
         guard width > 0 else { return }
         let measured = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height

@@ -128,6 +128,23 @@ struct TextStylingService {
         to storage: NSMutableAttributedString?,
         minimumParagraphsForIndex: Int = 32
     ) {
+        // A document-wide restyle can arrive as one paragraph. Flatten only its
+        // intersections so partial paragraphs keep the same clipping and key order.
+        if paragraphs.count == 1, let paragraph = paragraphs.first,
+           paragraph.length > 2000 || styledRanges.count > 64 {
+            var base = baseAttributes
+            base.removeValue(forKey: .link)
+            storage?.setAttributes(base, range: paragraph)
+            let clipped = styledRanges.compactMap { range, attributes -> StyledRange? in
+                let intersection = NSIntersectionRange(range, paragraph)
+                return intersection.length > 0 ? (intersection, attributes) : nil
+            }
+            for run in MarkdownStyler.flattenedRuns(clipped, base: base, documentLength: NSMaxRange(paragraph)) {
+                storage?.setAttributes(run.attributes, range: run.range)
+            }
+            return
+        }
+
         // Rescanning every range per paragraph is paragraphs × ranges — fine for the 1-3
         // paragraphs a keystroke restyles, 10.8s of main thread for a selection-wide
         // restyle (7,714 paragraphs × 33k ranges on the 346k note). Not the open path:

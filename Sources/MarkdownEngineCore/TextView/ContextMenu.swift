@@ -105,22 +105,31 @@ extension NativeTextViewWrapper.Coordinator {
             && NSMaxRange(selection) <= NSMaxRange(token.range)
     }
 
+    /// Programmatic edits bypass shouldChangeTextIn's range tracking. Supply the
+    /// entire replacement for the synchronous textDidChange restyle.
+    private func replaceFromMenu(_ range: NSRange, in tv: NSTextView, with replacement: String) -> Bool {
+        tv.breakUndoCoalescing()
+        defer {
+            pendingEditedRange = nil
+            tv.breakUndoCoalescing()
+        }
+        pendingEditedRange = NSRange(location: range.location, length: (replacement as NSString).length)
+        return tv.mdReplace(range, with: replacement)
+    }
+
     /// Replaces the marker characters of an emphasis token with `replacement` on each side, preserving the inner content.
     private func unwrapToken(_ token: MarkdownToken, leftReplacement: String, rightReplacement: String) {
         guard let tv = textView else { return }
         let nsText = tv.string as NSString
         let content = nsText.substring(with: token.contentRange)
         let newText = leftReplacement + content + rightReplacement
-        if tv.shouldChangeText(in: token.range, replacementString: newText) {
-            tv.replaceCharacters(in: token.range, with: newText)
-            tv.didChangeText()
-            let newSelectionLocation = token.range.location + leftReplacement.count
-            tv.setSelectedRange(NSRange(location: newSelectionLocation, length: content.count))
-            DispatchQueue.main.async { self.text = tv.string }
+        if replaceFromMenu(token.range, in: tv, with: newText) {
+            let newSelectionLocation = token.range.location + leftReplacement.utf16.count
+            tv.setSelectedRange(NSRange(location: newSelectionLocation, length: content.utf16.count))
         }
     }
 
-    func isSelectionHeading(level: Int, in nsText: NSString, range: NSRange) -> Bool {
+    func isSelectionHeading(in nsText: NSString, level: Int, range: NSRange) -> Bool {
         let lineRange = nsText.lineRange(for: range)
         let line = nsText.substring(with: lineRange)
         let trimmedLine = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -150,12 +159,9 @@ extension NativeTextViewWrapper.Coordinator {
         // merge the line with the next one (mirrors applyList's suffix handling).
         let suffix = originalLine.hasSuffix("\n") ? "\n" : ""
         let newLine = prefix + content + suffix
-        if tv.shouldChangeText(in: lineRange, replacementString: newLine) {
-            tv.replaceCharacters(in: lineRange, with: newLine)
-            tv.didChangeText()
-            let newSel = NSRange(location: lineRange.location + prefix.count, length: content.count)
+        if replaceFromMenu(lineRange, in: tv, with: newLine) {
+            let newSel = NSRange(location: lineRange.location + prefix.utf16.count, length: content.utf16.count)
             tv.setSelectedRange(newSel)
-            DispatchQueue.main.async { self.text = tv.string }
         }
     }
 
@@ -177,12 +183,9 @@ extension NativeTextViewWrapper.Coordinator {
         let newLine = prefix + content
         let suffix = originalLine.hasSuffix("\n") ? "\n" : ""
         let replacement = newLine + suffix
-        if tv.shouldChangeText(in: startLine, replacementString: replacement) {
-            tv.replaceCharacters(in: startLine, with: replacement)
-            tv.didChangeText()
-            let newSel = NSRange(location: startLine.location + prefix.count, length: content.count)
+        if replaceFromMenu(startLine, in: tv, with: replacement) {
+            let newSel = NSRange(location: startLine.location + prefix.utf16.count, length: content.utf16.count)
             tv.setSelectedRange(newSel)
-            DispatchQueue.main.async { self.text = tv.string }
         }
     }
 
@@ -236,11 +239,8 @@ extension NativeTextViewWrapper.Coordinator {
         guard let tv = textView else { return }
         let range = tv.selectedRange()
         let insertion = marker + marker
-        if tv.shouldChangeText(in: range, replacementString: insertion) {
-            tv.replaceCharacters(in: range, with: insertion)
-            tv.didChangeText()
-            tv.setSelectedRange(NSRange(location: range.location + marker.count, length: 0))
-            DispatchQueue.main.async { self.text = tv.string }
+        if replaceFromMenu(range, in: tv, with: insertion) {
+            tv.setSelectedRange(NSRange(location: range.location + marker.utf16.count, length: 0))
         }
     }
 
@@ -257,12 +257,9 @@ extension NativeTextViewWrapper.Coordinator {
         let leading = String(original[..<coreStart])
         let trailing = String(original[coreEnd...])
         let newText = leading + marker + core + marker + trailing
-        if tv.shouldChangeText(in: range, replacementString: newText) {
-            tv.replaceCharacters(in: range, with: newText)
-            tv.didChangeText()
-            let newRange = NSRange(location: range.location + leadingWS + marker.count, length: core.count)
+        if replaceFromMenu(range, in: tv, with: newText) {
+            let newRange = NSRange(location: range.location + leading.utf16.count + marker.utf16.count, length: core.utf16.count)
             tv.setSelectedRange(newRange)
-            DispatchQueue.main.async { self.text = tv.string }
         }
     }
 }
@@ -277,13 +274,13 @@ extension NativeTextViewWrapper.Coordinator: NSMenuItemValidation {
         case #selector(didMarkdownBold(_:)):
             menuItem.state = enclosingBoldToken(for: range, in: tv.string) != nil ? .on : .off
             return true
+        case #selector(didMarkdownHeading(_:)):
+            return !isSelectionHeading(in: nsText, level: menuItem.tag, range: range)
         case #selector(didMarkdownItalic(_:)):
             menuItem.state = enclosingItalicToken(for: range, in: tv.string) != nil ? .on : .off
             return true
-        case #selector(didMarkdownHeading(_:)):
-            return !isSelectionHeading(level: menuItem.tag, in: nsText, range: range)
-        case #selector(didMarkdownUnorderedList(_:)),
-             #selector(didMarkdownOrderedList(_:)):
+        case #selector(didMarkdownOrderedList(_:)),
+             #selector(didMarkdownUnorderedList(_:)):
             return !isSelectionList(in: nsText, range: range)
         default:
             return true

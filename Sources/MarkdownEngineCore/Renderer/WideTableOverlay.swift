@@ -208,22 +208,7 @@ extension NativeTextView {
         var seenSourceIDs: Set<Int> = []
         let fullRange = NSRange(location: 0, length: storage.length)
 
-        // Cheap presence-check first: skip the full-document layout pass when
-        // the doc has no tables. enumerateAttribute stops on first hit.
-        var hasAnyTable = false
-        storage.enumerateAttribute(.scrollableBlockSourceID, in: fullRange, options: []) { value, _, stop in
-            if value is Int { hasAnyTable = true; stop.pointee = true }
-        }
-        guard hasAnyTable else {
-            if !wideTableOverlays.isEmpty || pendingTableFocus != nil {
-                removeAllWideTableOverlays()
-            }
-            return
-        }
-
-        // Settle layout before measuring — stale fragments would yield wrong anchor Ys.
-        tlm.ensureLayout(for: tlm.documentRange)
-
+        // Rebuild and resize already lay out the document. On edits settle just each anchor.
         storage.enumerateAttribute(.scrollableBlockSourceID, in: fullRange, options: []) { value, attrRange, _ in
             guard let sourceID = value as? Int,
                   let info = storage.attribute(.tableRenderInfo, at: attrRange.location, effectiveRange: nil) as? TableRenderInfo else { return }
@@ -279,6 +264,10 @@ extension NativeTextView {
             }
         }
 
+        if seenSourceIDs.isEmpty {
+            if !wideTableOverlays.isEmpty || pendingTableFocus != nil { removeAllWideTableOverlays() }
+            return
+        }
         var removedEditingOverlay = false
         for (sourceID, overlay) in wideTableOverlays where !seenSourceIDs.contains(sourceID) {
             if overlay.gridView.editingCell != nil {

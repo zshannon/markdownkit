@@ -37,15 +37,56 @@ extension MarkdownUITextView {
         }
     }
 
+    /// The anchor moves with the storage. Share one scan across a layout pass
+    /// when edits have shifted several tables before overlay reconciliation.
+    private func tableAnchor(for overlay: TableOverlayUIView, refreshedAnchors: inout [Int: NSRange]?) -> NSRange? {
+        let storage = textStorage
+        let document = NSRange(location: 0, length: storage.length)
+        let anchor = overlay.anchorRange
+        var effectiveRange = NSRange()
+        if NSLocationInRange(anchor.location, document),
+           storage.attribute(.scrollableBlockSourceID, at: anchor.location, effectiveRange: &effectiveRange) as? Int == overlay.sourceID,
+           effectiveRange == anchor {
+            return anchor
+        }
+        if refreshedAnchors == nil {
+            var anchors: [Int: NSRange] = [:]
+            storage.enumerateAttribute(.scrollableBlockSourceID, in: document) { value, range, _ in
+                if let id = value as? Int { anchors[id] = range }
+            }
+            refreshedAnchors = anchors
+        }
+        guard let shifted = refreshedAnchors?[overlay.sourceID] else { return nil }
+        overlay.anchorRange = shifted
+        return shifted
+    }
+
+    /// Restyling the paragraph above a table can split its render attributes at
+    /// the header. Resolve the whole token at the live anchor before writing back.
+    func tableSourceRange(for grid: TableGridUIView) -> NSRange? {
+        var refreshedAnchors: [Int: NSRange]?
+        guard let overlay = grid.superview as? TableOverlayUIView,
+              tableOverlays[overlay.sourceID] === overlay,
+              let anchor = tableAnchor(for: overlay, refreshedAnchors: &refreshedAnchors) else { return nil }
+        let source = string
+        guard let range = markdownCoordinator?.tokens(for: source, in: self).first(where: {
+            $0.kind == .table && NSLocationInRange(anchor.location, $0.range)
+        })?.range,
+              range.length == grid.info.sourceRange.length,
+              MarkdownTable(source: (source as NSString).substring(with: range)) == grid.info.table
+        else { return nil }
+        return range
+    }
+
     /// Moves existing overlays to where their tables are now laid out. Cheap
     /// (no layout forced, no redraw), so it runs on every layout pass.
     func repositionTableOverlays() {
         guard let bridge = layoutBridge else { return }
-        let storage = textStorage
-        storage.enumerateAttribute(.scrollableBlockSourceID, in: NSRange(location: 0, length: storage.length)) { value, anchor, _ in
-            guard let sourceID = value as? Int, let overlay = tableOverlays[sourceID] else { return }
+        var refreshedAnchors: [Int: NSRange]?
+        for overlay in tableOverlays.values {
+            guard let anchor = tableAnchor(for: overlay, refreshedAnchors: &refreshedAnchors) else { continue }
             let anchorRect = bridge.boundingRect(forCharacterRange: anchor, in: textContainer)
-            guard !anchorRect.isEmpty else { return }
+            guard !anchorRect.isEmpty else { continue }
             let origin = CGPoint(x: textContainerInset.left + anchorRect.minX, y: textContainerInset.top + anchorRect.minY)
             if abs(overlay.frame.minY - origin.y) > 0.5 || abs(overlay.frame.minX - origin.x) > 0.5 {
                 overlay.frame.origin = origin
@@ -101,10 +142,11 @@ extension MarkdownUITextView {
                 tableOverlays[sourceID] = moved
             }
             if let overlay = tableOverlays[sourceID] {
+                overlay.anchorRange = anchor
                 overlay.frame = frame
                 overlay.update(info: info)
             } else {
-                let overlay = TableOverlayUIView(sourceID: sourceID, info: info, textView: self)
+                let overlay = TableOverlayUIView(anchorRange: anchor, info: info, sourceID: sourceID, textView: self)
                 overlay.frame = frame
                 addSubview(overlay)
                 tableOverlays[sourceID] = overlay
@@ -164,7 +206,7 @@ extension MarkdownUITextView {
 
     /// Replaces the table source at `range` with `table`'s markdown as one
     /// undoable edit, then (optionally) re-enters the grid at `focus`.
-    func replaceTable(at range: NSRange, with table: MarkdownTable, actionName: String, focus: (row: Int, column: Int)?) {
+    func replaceTable(actionName: String, at range: NSRange, focus: (row: Int, column: Int)?, with table: MarkdownTable) {
         guard NSMaxRange(range) <= (string as NSString).length else { return }
         if let focus {
             pendingTableFocus = TableCellFocus(tableLocation: range.location, row: focus.row, column: focus.column)
@@ -178,7 +220,7 @@ extension MarkdownUITextView {
     @discardableResult
     func focusTableCell(tableLocation: Int, row: Int, column: Int) -> Bool {
         guard let overlay = tableOverlays.values.first(where: { $0.tableLocation == tableLocation }) else { return false }
-        overlay.gridView.beginEditing(row: row, column: column)
+        overlay.gridView.beginEditing(column: column, row: row)
         return true
     }
 
@@ -197,7 +239,7 @@ extension MarkdownUITextView {
     }
 
     /// Caret just above (end of the previous line) or below the table at `range`.
-    func exitTable(range: NSRange, below: Bool) {
+    func exitTable(below: Bool, range: NSRange) {
         let ns = string as NSString
         becomeFirstResponder()
         if below {

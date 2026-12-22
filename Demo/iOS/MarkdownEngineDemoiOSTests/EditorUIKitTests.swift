@@ -20,19 +20,19 @@ struct EditorUIKitTests {
 
     final class Box { var text: String; init(_ t: String) { text = t } }
 
+    @MainActor
     struct Harness {
-        let window: UIWindow
         let box: Box
+        var field: TableCellTextField? { grid.flatMap { Self.find(TableCellTextField.self, in: $0) } }
+        var grid: TableGridUIView? { textView.flatMap { Self.find(TableGridUIView.self, in: $0) } }
+        var textView: MarkdownUITextView? { Self.find(MarkdownUITextView.self, in: window) }
+        let window: UIWindow
 
         static func find<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
             if let match = view as? T { return match }
             for sub in view.subviews { if let match = find(type, in: sub) { return match } }
             return nil
         }
-
-        var textView: MarkdownUITextView? { Self.find(MarkdownUITextView.self, in: window) }
-        var grid: TableGridUIView? { textView.flatMap { Self.find(TableGridUIView.self, in: $0) } }
-        var field: TableCellTextField? { grid.flatMap { Self.find(TableCellTextField.self, in: $0) } }
 
         func spin(_ seconds: Double = 0.3) async {
             try? await Task.sleep(for: .seconds(seconds))
@@ -53,7 +53,7 @@ struct EditorUIKitTests {
             text: binding, fontSize: 15, controller: controller, onDropFiles: onDropFiles
         ))
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.6)
         return h
     }
@@ -74,6 +74,272 @@ struct EditorUIKitTests {
 
     private let doc = "Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro"
 
+    @Test func tableCellCommitSurvivesTypingImmediatelyAboveTable() throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = try #require(scene.keyWindow)
+        let tv = MarkdownUITextView()
+        tv.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.addSubview(tv)
+        defer {
+            tv.removeAllTableOverlays()
+            tv.removeFromSuperview()
+        }
+        let source = "Intro\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro"
+        let coordinator = NativeTextViewWrapper(text: .constant(source)).makeCoordinator()
+        tv.delegate = coordinator
+        coordinator.load(source, into: tv)
+        tv.layoutIfNeeded()
+        tv.performTableOverlayUpdate()
+        let grid = try #require(tv.tableOverlays.values.first?.gridView)
+
+        try #require(tv.becomeFirstResponder())
+        tv.selectedRange = NSRange(location: "Intro".utf16.count, length: 0)
+        tv.insertText("!")
+        try #require(coordinator.lastSyncedText.hasPrefix("Intro!\n"))
+
+        // Commit before the scheduled overlay update reconciles the restyled header.
+        grid.beginEditing(column: 0, row: 0)
+        let field = try #require(grid.field)
+        field.text = "edited"
+        var expected = grid.info.table
+        expected[0, 0] = "edited"
+        _ = field.delegate?.textFieldShouldReturn?(field)
+        #expect(tv.string == "Intro!\n" + expected.markdown() + "\n\nOutro")
+    }
+
+    @Test(arguments: [false, true], [false, true])
+    func tableRepositionRefreshesShiftedAnchorsBeforeReconciliation(removeAnchor: Bool, teardown: Bool) throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = try #require(scene.keyWindow)
+        let tv = MarkdownUITextView()
+        tv.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.addSubview(tv)
+        defer {
+            tv.removeAllTableOverlays()
+            tv.removeFromSuperview()
+        }
+        let coordinator = NativeTextViewWrapper(text: .constant(doc)).makeCoordinator()
+        tv.delegate = coordinator
+        coordinator.load(doc, into: tv)
+        tv.layoutIfNeeded()
+        tv.performTableOverlayUpdate()
+        let overlay = try #require(tv.tableOverlays.values.first)
+        let anchor = overlay.anchorRange
+        let prefix = "Another paragraph 🌍\n"
+        let shifted = NSRange(location: anchor.location + prefix.utf16.count, length: anchor.length)
+        tv.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: prefix)
+        try #require(NSMaxRange(anchor) <= tv.textStorage.length)
+        try #require(tv.textStorage.attribute(.scrollableBlockSourceID, at: anchor.location, effectiveRange: nil) == nil)
+        try #require(tv.textStorage.attribute(.scrollableBlockSourceID, at: shifted.location, effectiveRange: nil) as? Int == overlay.sourceID)
+        let layout = try #require(tv.textLayoutManager)
+        layout.ensureLayout(for: layout.documentRange)
+        let bridge = try #require(tv.layoutBridge)
+        let expected = bridge.boundingRect(forCharacterRange: shifted, in: tv.textContainer)
+        try #require(expected.isEmpty == false)
+        overlay.frame.origin.y = -100
+        tv.repositionTableOverlays()
+        #expect(overlay.anchorRange == shifted)
+        #expect(abs(overlay.frame.minY - expected.minY - tv.textContainerInset.top) < 0.5)
+
+        // A stale length at the right location also needs repair.
+        overlay.anchorRange.length += 1
+        tv.repositionTableOverlays()
+        #expect(overlay.anchorRange == shifted)
+
+        let grid = overlay.gridView
+        grid.beginEditing(column: 0, row: 0)
+        let field = try #require(grid.field)
+        field.text = "edited"
+        if removeAnchor {
+            tv.textStorage.removeAttribute(.scrollableBlockSourceID, range: shifted)
+            overlay.frame.origin.y = -100
+            tv.repositionTableOverlays()
+            #expect(overlay.frame.minY == -100)
+            overlay.anchorRange = NSRange(location: tv.textStorage.length, length: 2)
+            tv.repositionTableOverlays()
+            #expect(overlay.frame.minY == -100)
+        }
+
+        // Commit in the same turn, before the coalesced overlay update can run.
+        var expectedTable = grid.info.table
+        expectedTable[0, 0] = "edited"
+        if teardown {
+            // Move the anchor again, without repositioning or restoring its original offset.
+            tv.textStorage.deleteCharacters(in: NSRange(location: 0, length: "Another ".utf16.count))
+            tv.removeAllTableOverlays(commitPendingEdits: true)
+        } else {
+            _ = field.delegate?.textFieldShouldReturn?(field)
+            #expect(tv.pendingTableFocus?.tableLocation == (removeAnchor ? nil : shifted.location))
+        }
+        let expectedPrefix = teardown ? "paragraph 🌍\n" : prefix
+        let expectedBody = removeAnchor ? doc : "Intro\n\n" + expectedTable.markdown() + "\n\nOutro"
+        #expect(tv.string == expectedPrefix + expectedBody)
+    }
+
+    private func drainMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
+    @Test func updateUIViewLoadsLiterallyDifferentUnicode() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let box = Box("é")
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let host = UIHostingController(rootView: NativeTextViewWrapper(text: binding))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        await drainMainQueue()
+        let tv = try #require(Harness.find(MarkdownUITextView.self, in: window))
+        try #require(tv.string.utf16.count == 1)
+        box.text = "e\u{0301}"
+        // Trigger a wrapper update even though Swift String equality ignores normalization.
+        host.rootView = NativeTextViewWrapper(text: binding, isEditable: false)
+        host.view.layoutIfNeeded()
+        await drainMainQueue()
+        #expect(Harness.find(MarkdownUITextView.self, in: window) === tv)
+        #expect(tv.isEditable == false)
+        #expect(tv.string.utf16.count == 2)
+        #expect(tv.string.utf16.elementsEqual(box.text.utf16))
+        #expect(tv.markdownCoordinator?.lastSyncedText.utf16.count == 2)
+    }
+
+    @Test func toolbarReusesHostAcrossFocusChanges() async throws {
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+        let controller = MarkdownEditorController()
+        let editor = NativeTextViewWrapper(text: .constant("Text"), controller: controller)
+            .toolbar { _ in Format(.bold) }
+        window.rootViewController = UIHostingController(rootView: editor)
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        await drainMainQueue()
+        let container = try #require(Harness.find(MarkdownEditorUIContainerView.self, in: window))
+        let tv = container.textView
+        let inset = tv.contentInset.bottom
+        try #require(tv.becomeFirstResponder())
+        await drainMainQueue()
+        window.layoutIfNeeded()
+        let first = try #require(builtInToolbarViews(in: window).first)
+        #expect(controller.isEditingAnything)
+        #expect(tv.contentInset.bottom > inset)
+        try #require(tv.resignFirstResponder())
+        await drainMainQueue()
+        window.layoutIfNeeded()
+        #expect(controller.isEditingAnything == false)
+        #expect(first.superview == nil)
+        #expect(tv.contentInset.bottom == inset)
+        try #require(tv.becomeFirstResponder())
+        await drainMainQueue()
+        #expect(first.superview === container)
+        #expect(builtInToolbarCount(in: window) == 1)
+        container.detach()
+        #expect(first.superview == nil)
+    }
+
+    private final class ViewportCounter: NSObject, NSTextViewportLayoutControllerDelegate {
+        var passes = 0
+
+        func viewportBounds(for controller: NSTextViewportLayoutController) -> CGRect {
+            CGRect(x: 0, y: 0, width: 390, height: 300)
+        }
+
+        func textViewportLayoutController(
+            _ controller: NSTextViewportLayoutController,
+            configureRenderingSurfaceFor fragment: NSTextLayoutFragment
+        ) {}
+
+        func textViewportLayoutControllerWillLayout(_ controller: NSTextViewportLayoutController) {
+            passes += 1
+        }
+    }
+
+    @Test func highlightCallbackCannotLayOutDuringStorageEditing() async {
+        let tv = MarkdownUITextView()
+        tv.text = "alpha beta"
+        let content = NSTextContentStorage()
+        content.textStorage = NSTextStorage(string: tv.string)
+        let manager = NSTextLayoutManager()
+        content.addTextLayoutManager(manager)
+        manager.textContainer = NSTextContainer(size: CGSize(width: 390, height: 300))
+        let counter = ViewportCounter()
+        manager.textViewportLayoutController.delegate = counter
+        tv.layoutBridge = LayoutBridge(manager)
+        defer { withExtendedLifetime(content) {} }
+        tv.highlights = [EditorHighlight(color: .yellow, id: "a", range: NSRange(location: 1, length: 3))]
+        let before = counter.passes
+        tv.onHighlightsShifted = { [weak tv] in
+            tv?.highlights[0].color = .blue
+            #expect(counter.passes == before)
+        }
+        tv.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
+        #expect(counter.passes == before)
+        await drainMainQueue()
+        #expect(tv.highlights.first?.color == .blue)
+        #expect(tv.highlights.first?.range.location == 2)
+        #expect(counter.passes == before + 2)
+    }
+
+    // A visible segment is unavailable until the layout manager receives the
+    // exact range. This makes the one-frame gap reproducible without timing.
+    private final class DeferredLayout: NSTextLayoutManager {
+        var ensured: [NSRange] = []
+
+        override func ensureLayout(for range: NSTextRange) {
+            guard let content = textContentManager else { return }
+            ensured.append(NSRange(
+                location: content.offset(from: documentRange.location, to: range.location),
+                length: content.offset(from: range.location, to: range.endLocation)
+            ))
+        }
+
+        override func enumerateTextSegments(
+            in range: NSTextRange,
+            type: NSTextLayoutManager.SegmentType,
+            options: NSTextLayoutManager.SegmentOptions,
+            using block: (NSTextRange?, CGRect, CGFloat, NSTextContainer) -> Bool
+        ) {
+            guard !ensured.isEmpty, let textContainer else { return }
+            _ = block(range, CGRect(x: 5, y: 10, width: 40, height: 20), 15, textContainer)
+        }
+    }
+
+    @Test func newlyVisibleAnnotationGetsLayoutInTheSamePass() throws {
+        let tv = MarkdownUITextView()
+        tv.frame = CGRect(x: 0, y: 0, width: 390, height: 300)
+        let prefix = String(repeating: "Text above the annotation\n", count: 200)
+        tv.text = prefix + "badge"
+        tv.layoutIfNeeded()
+        let target = prefix.utf16.count..<tv.textStorage.length
+        tv.reconcileAnnotations([MarkdownAnnotation(target, highlight: .yellow) {
+            Color.red.frame(width: 10, height: 10)
+        }])
+        let badge = try #require(tv.subviews.first { String(describing: type(of: $0)).contains("UIHostingView") })
+        #expect(badge.isHidden)
+        #expect(tv.annotationOverlays.hasDeferredOffscreenEntries)
+
+        let content = NSTextContentStorage()
+        content.textStorage = NSTextStorage(string: tv.string)
+        let layout = DeferredLayout()
+        content.addTextLayoutManager(layout)
+        layout.textContainer = NSTextContainer(size: tv.bounds.size)
+        defer { withExtendedLifetime(content) {} }
+        tv.layoutBridge = LayoutBridge(layout)
+        tv.setContentOffset(CGPoint(x: 0, y: tv.contentSize.height - tv.bounds.height), animated: false)
+        let offset = tv.contentOffset
+        try #require(offset.y > 0)
+        tv.repositionAnnotationOverlays(forceAll: false)
+        #expect(tv.contentOffset == offset)
+        #expect(layout.ensured == [NSRange(location: target.lowerBound, length: target.count)])
+        #expect(badge.isHidden == false)
+        #expect(badge.frame.width > 0)
+        #expect(tv.annotationOverlays.hasDeferredOffscreenEntries == false)
+    }
+
     @Test func everyTableGetsAGrid() async throws {
         let h = await makeHarness(doc)
         let grid = try #require(h.grid)
@@ -83,7 +349,7 @@ struct EditorUIKitTests {
 
     @Test func editingACellAndReturnRewritesTheMarkdown() async throws {
         let h = await makeHarness(doc)
-        try #require(h.grid).beginEditing(row: 0, column: 1)
+        try #require(h.grid).beginEditing(column: 1, row: 0)
         await h.spin()
         let field = try #require(h.field)
         #expect(field.text == "b")
@@ -101,7 +367,7 @@ struct EditorUIKitTests {
 
     @Test func returnInTheLastRowAddsARow() async throws {
         let h = await makeHarness(doc)
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         _ = field.delegate?.textFieldShouldReturn?(field)
@@ -125,7 +391,7 @@ struct EditorUIKitTests {
 
     @Test func cellEditIsOneUndoStep() async throws {
         let h = await makeHarness(doc)
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         field.text = "9"
@@ -199,7 +465,7 @@ struct EditorUIKitTests {
     @Test func tableCellEditingUpdatesCurrentInlineStyles() async throws {
         let controller = MarkdownEditorController()
         let h = await makeHarness(doc, controller: controller)
-        try #require(h.grid).beginEditing(row: 0, column: 1)
+        try #require(h.grid).beginEditing(column: 1, row: 0)
         await h.spin()
         let field = try #require(h.field)
         #expect(controller.currentInlineStyles.isEmpty)
@@ -242,7 +508,7 @@ struct EditorUIKitTests {
             }
         })
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.6)
 
         let tv = try #require(h.textView)
@@ -387,7 +653,7 @@ struct EditorUIKitTests {
             Annotation(swiftRange(highlightOnlyNS), id: "plain", highlight: .orangeHighlighter)
         })
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.6)
 
         let tv = try #require(h.textView)
@@ -471,7 +737,7 @@ struct EditorUIKitTests {
             window.rootViewController = UIHostingController(rootView: editor)
         }
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
         return h
     }
@@ -556,7 +822,7 @@ struct EditorUIKitTests {
         #expect(!controller.isEditingAnything)
 
         // Removing overlays while a cell is focused clears tableCell and keeps controller.isEditing synced with UIKit focus.
-        try #require(h.grid).beginEditing(row: 0, column: 1)
+        try #require(h.grid).beginEditing(column: 1, row: 0)
         await h.spin()
         #expect(controller.tableCell != nil)
         #expect(!controller.isEditing)
@@ -577,7 +843,7 @@ struct EditorUIKitTests {
         let h = await makeToolbarHarness(doc, controller: controller)
         let tv = try #require(h.textView)
 
-        try #require(h.grid).beginEditing(row: 0, column: 1)
+        try #require(h.grid).beginEditing(column: 1, row: 0)
         await h.spin()
         #expect(controller.tableCell != nil)
 
@@ -619,7 +885,7 @@ struct EditorUIKitTests {
         let host = UIHostingController(rootView: AnyView(MarkdownToolbar(controller: controllerA)))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: Box(""))
+        let h = Harness(box: Box(""), window: window)
         await h.spin(0.2)
         #expect(controllerA.externalToolbarHostCount == 1)
         #expect(controllerB.externalToolbarHostCount == 0)
@@ -654,7 +920,7 @@ struct EditorUIKitTests {
             }
         })
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
         let tv = try #require(h.textView)
@@ -685,7 +951,7 @@ struct EditorUIKitTests {
             }
         }
 
-        try #require(h.grid).beginEditing(row: 0, column: 1)
+        try #require(h.grid).beginEditing(column: 1, row: 0)
         await h.spin()
         let field = try #require(h.field)
         #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 0, column: 1))
@@ -718,10 +984,10 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = anyHost
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         field.text = "DIRTY"
@@ -754,10 +1020,10 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
-        try #require(h.grid).beginEditing(row: 2, column: 2)
+        try #require(h.grid).beginEditing(column: 2, row: 2)
         await h.spin()
         #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 2, column: 2))
 
@@ -785,10 +1051,10 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         #expect(controllerA.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
 
@@ -835,7 +1101,7 @@ struct EditorUIKitTests {
                 }
         )
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
         let tv = try #require(h.textView)
@@ -863,7 +1129,7 @@ struct EditorUIKitTests {
         let h = await makeToolbarHarness(doc, controller: controllerA)
         let tv = try #require(h.textView)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         #expect(controllerA.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
 
@@ -893,10 +1159,10 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         writes.removeAll()
         let field = try #require(h.field)
@@ -913,7 +1179,7 @@ struct EditorUIKitTests {
         #expect(writes.count == 1)
         #expect(writes.first?.contains("DIRTY") == true)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         writes.removeAll()
         let fieldTwo = try #require(h.field)
@@ -955,10 +1221,10 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         field.text = "STALE"
@@ -987,7 +1253,7 @@ struct EditorUIKitTests {
         let h = await makeToolbarHarness(doc, controller: controllerA)
         let tv = try #require(h.textView)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         #expect(field.isFirstResponder)
@@ -1022,7 +1288,7 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: boxB)
+        let h = Harness(box: boxB, window: window)
         await h.spin(0.4)
 
         host.rootView = AnyView(
@@ -1031,7 +1297,7 @@ struct EditorUIKitTests {
         )
         await h.spin(0.4)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         field.text = "DIRTYB"
@@ -1061,10 +1327,10 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: box)
+        let h = Harness(box: box, window: window)
         await h.spin(0.5)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         field.text = "MATCHING"
@@ -1114,10 +1380,10 @@ struct EditorUIKitTests {
         ))
         window.rootViewController = host
         window.makeKeyAndVisible()
-        let h = Harness(window: window, box: boxA)
+        let h = Harness(box: boxA, window: window)
         await h.spin(0.5)
 
-        try #require(h.grid).beginEditing(row: 1, column: 0)
+        try #require(h.grid).beginEditing(column: 0, row: 1)
         await h.spin()
         let field = try #require(h.field)
         field.text = "COMMITTED"

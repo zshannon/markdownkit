@@ -131,19 +131,20 @@ extension PlatformTextView {
 
     /// Replaces `range` with `string` as a single undoable user-level edit,
     /// flagged as programmatic for the coordinator.
-    func mdReplace(_ range: NSRange, with string: String) {
+    @discardableResult
+    func mdReplace(_ range: NSRange, with string: String) -> Bool {
         let tracker = mdEditTracker
         tracker?.isProgrammaticEdit = true
         defer { tracker?.isProgrammaticEdit = false }
         #if os(macOS)
-        guard shouldChangeText(in: range, replacementString: string) else { return }
-        textStorage?.replaceCharacters(in: range, with: string)
+        guard let textStorage, shouldChangeText(in: range, replacementString: string) else { return false }
+        textStorage.replaceCharacters(in: range, with: string)
         didChangeText()
         #else
         // Write the storage directly: `replace(_:withText:)` runs the text
         // through input processing (smart dashes turn a table's `---` into `—`).
         let storage = textStorage
-        guard NSMaxRange(range) <= storage.length else { return }
+        guard NSMaxRange(range) <= storage.length else { return false }
         let previous = storage.attributedSubstring(from: range).string
         let inserted = NSRange(location: range.location, length: (string as NSString).length)
         undoManager?.registerUndo(withTarget: self) { tv in
@@ -160,6 +161,7 @@ extension PlatformTextView {
             selectedRange = NSRange(location: NSMaxRange(inserted), length: 0)
         }
         #endif
+        return true
     }
 }
 

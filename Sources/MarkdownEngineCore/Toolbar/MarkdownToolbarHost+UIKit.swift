@@ -19,7 +19,6 @@ final class MarkdownEditorUIContainerView: UIView {
 
     private var appliedToolbarBottomInset: CGFloat = 0
     private weak var controller: MarkdownEditorController?
-    private weak var hostedController: MarkdownEditorController?
     private var hostingController: UIHostingController<MarkdownToolbarHostView>?
     private lazy var observer = ToolbarHostObserver { [weak self] in
         self?.refreshVisibility()
@@ -46,12 +45,13 @@ final class MarkdownEditorUIContainerView: UIView {
     }
 
     func attach(controller: MarkdownEditorController?) {
-        if self.controller !== controller {
-            self.controller = controller
-            observer.attach(to: window == nil ? nil : controller)
-        } else if window != nil {
-            observer.attach(to: controller)
-        }
+        // ToolbarHostObserver owns same-controller visibility changes. Reading
+        // observable editing state here subscribes the SwiftUI wrapper as well.
+        guard self.controller !== controller else { return }
+        hideToolbar()
+        hostingController = nil
+        self.controller = controller
+        observer.attach(to: window == nil ? nil : controller)
         scheduleVisibilityRefresh()
     }
 
@@ -61,6 +61,7 @@ final class MarkdownEditorUIContainerView: UIView {
         observer.detach()
         controller = nil
         hideToolbar()
+        hostingController = nil
     }
 
     private func scheduleVisibilityRefresh() {
@@ -84,7 +85,7 @@ final class MarkdownEditorUIContainerView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        if let hostingController {
+        if let hostingController, hostingController.view.superview === self {
             let measuredHeight = hostingController.view.frame.height
             setAppliedBottomInset(measuredHeight > 0.5 ? measuredHeight + Self.edgePadding : 0)
         } else {
@@ -103,11 +104,22 @@ final class MarkdownEditorUIContainerView: UIView {
             hideToolbar()
             return
         }
-        if hostingController != nil, hostedController === controller {
-            return
-        }
-        hideToolbar()
+        guard hostingController?.view.superview == nil else { return }
+        let host = hostingController ?? makeHost(controller: controller)
+        hostingController = host
+        addSubview(host.view)
 
+        let constraints = [
+            host.view.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Self.edgePadding),
+            host.view.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -Self.edgePadding),
+            host.view.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor, constant: -Self.edgePadding),
+        ]
+        NSLayoutConstraint.activate(constraints)
+        toolbarConstraints = constraints
+        setNeedsLayout()
+    }
+
+    private func makeHost(controller: MarkdownEditorController) -> UIHostingController<MarkdownToolbarHostView> {
         let host = UIHostingController(
             rootView: MarkdownToolbarHostView(
                 controller: controller,
@@ -120,27 +132,14 @@ final class MarkdownEditorUIContainerView: UIView {
         host.sizingOptions = [.intrinsicContentSize]
         host.view.backgroundColor = .clear
         host.view.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(host.view)
-
-        let constraints = [
-            host.view.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: Self.edgePadding),
-            host.view.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -Self.edgePadding),
-            host.view.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor, constant: -Self.edgePadding),
-        ]
-        NSLayoutConstraint.activate(constraints)
-        hostedController = controller
-        hostingController = host
-        toolbarConstraints = constraints
-        setNeedsLayout()
+        return host
     }
 
     private func hideToolbar() {
-        if hostingController != nil {
+        if hostingController?.view.superview != nil {
             NSLayoutConstraint.deactivate(toolbarConstraints)
             toolbarConstraints = []
             hostingController?.view.removeFromSuperview()
-            hostingController = nil
-            hostedController = nil
         }
         setAppliedBottomInset(0)
     }
