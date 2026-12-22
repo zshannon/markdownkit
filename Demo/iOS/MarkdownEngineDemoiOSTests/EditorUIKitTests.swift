@@ -422,5 +422,732 @@ struct EditorUIKitTests {
         tv.setNeedsDisplay()
         snapshot(h, "annotations-dark")
     }
+
+    private struct TestGlassStyle: MarkdownToolbarStyle {
+        func makeBar(content: MarkdownToolbarBarContent) -> some View {
+            content
+                .padding(6)
+                .background(.ultraThinMaterial, in: Capsule())
+        }
+
+        func makeItem(configuration: MarkdownToolbarItemConfiguration) -> some View {
+            configuration.label
+                .frame(minWidth: 36, minHeight: 36)
+                .background(configuration.isActive ? Color.accentColor.opacity(0.2) : .clear, in: Circle())
+        }
+    }
+
+    private func makeToolbarHarness(
+        _ text: String,
+        controller: MarkdownEditorController,
+        includeExternalHost: Bool = false,
+        onSelectionAction: @escaping @MainActor () -> Void = {}
+    ) async -> Harness {
+        let box = Box(text)
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let editor = NativeTextViewWrapper(text: binding, fontSize: 15, controller: controller)
+            .toolbar(style: TestGlassStyle()) { editor in
+                DefaultFormatting()
+                Spacer(minLength: 0)
+                if editor.hasSelection {
+                    ToolbarButton("Selection Action", id: "selection-action") {
+                        onSelectionAction()
+                    }
+                }
+                Pinned {
+                    Format(.find)
+                    Format(.dismissKeyboard)
+                }
+            }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        if includeExternalHost {
+            window.rootViewController = UIHostingController(rootView: VStack(spacing: 0) {
+                editor
+                MarkdownToolbar(controller: controller)
+            })
+        } else {
+            window.rootViewController = UIHostingController(rootView: editor)
+        }
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+        return h
+    }
+
+    private func builtInToolbarViews(in window: UIWindow) -> [UIView] {
+        guard let container = Harness.find(MarkdownEditorUIContainerView.self, in: window) else { return [] }
+        return container.subviews.filter { String(describing: type(of: $0)).contains("UIHostingView") }
+    }
+
+    private func builtInToolbarCount(in window: UIWindow) -> Int {
+        builtInToolbarViews(in: window).count
+    }
+
+    @Test func declarativeToolbarMountsReactsToSelectionAndRunsActions() async throws {
+        let controller = MarkdownEditorController()
+        var customActionCount = 0
+        let h = await makeToolbarHarness("Hello world", controller: controller) {
+            customActionCount += 1
+        }
+        let tv = try #require(h.textView)
+        let baselineInset = tv.contentInset.bottom
+        let baselineIndicatorInset = tv.verticalScrollIndicatorInsets.bottom
+        #expect(builtInToolbarCount(in: h.window) == 0)
+
+        tv.becomeFirstResponder()
+        await h.spin()
+        h.window.layoutIfNeeded()
+        #expect(controller.isEditingAnything)
+        let bars = builtInToolbarViews(in: h.window)
+        #expect(bars.count == 1)
+        let bar = try #require(bars.first)
+        #expect(bar.frame.width > 300)
+        #expect(abs(bar.frame.width - (h.window.bounds.width - 16)) < 2)
+        #expect(tv.contentInset.bottom > baselineInset + 30)
+        #expect(tv.verticalScrollIndicatorInsets.bottom > baselineIndicatorInset + 30)
+
+        // With empty selection, conditional item is omitted.
+        let context = MarkdownToolbarContext(controller: controller)
+        let config = try #require(controller.toolbarConfiguration)
+        let emptyItems = config.items(context)
+        #expect(!emptyItems.contains {
+            if case let .button(spec) = $0.kind { return spec.title == "Selection Action" }
+            return false
+        })
+
+        // Selecting "world" enables the conditional item and triggers bold/custom actions.
+        let worldRange = ("Hello world" as NSString).range(of: "world")
+        tv.selectedRange = worldRange
+        await h.spin()
+        #expect(context.hasSelection)
+        let selectionItems = config.items(context)
+        let selectionButton = selectionItems.compactMap { item -> MarkdownToolbarItem.ButtonSpec? in
+            if case let .button(spec) = item.kind, spec.title == "Selection Action" { return spec }
+            return nil
+        }.first
+        try #require(selectionButton).action()
+        #expect(customActionCount == 1)
+
+        MarkdownToolbarFormat.bold.trigger(in: context)
+        await h.spin()
+        #expect(h.box.text == "Hello **world**")
+        #expect(MarkdownToolbarFormat.bold.isActive(in: context))
+
+        tv.resignFirstResponder()
+        await h.spin()
+        h.window.layoutIfNeeded()
+        #expect(builtInToolbarCount(in: h.window) == 0)
+        #expect(abs(tv.contentInset.bottom - baselineInset) < 0.5)
+        #expect(abs(tv.verticalScrollIndicatorInsets.bottom - baselineIndicatorInset) < 0.5)
+    }
+
+    @Test func failedTableFocusAndRemoveOverlaysClearTransitionState() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeToolbarHarness(doc, controller: controller)
+        let tv = try #require(h.textView)
+
+        controller.beginTableCellTransition()
+        tv.pendingTableFocus = TableCellFocus(tableLocation: 9999, row: 0, column: 0)
+        #expect(controller.isEditingAnything)
+        tv.performTableOverlayUpdate()
+        #expect(tv.pendingTableFocus == nil)
+        #expect(!controller.isEditingAnything)
+
+        // Removing overlays while a cell is focused clears tableCell and keeps controller.isEditing synced with UIKit focus.
+        try #require(h.grid).beginEditing(row: 0, column: 1)
+        await h.spin()
+        #expect(controller.tableCell != nil)
+        #expect(!controller.isEditing)
+
+        controller.beginTableCellTransition()
+        tv.removeAllTableOverlays()
+        #expect(controller.tableCell == nil)
+        #expect(controller.isEditing == tv.isFirstResponder)
+        if tv.isFirstResponder {
+            tv.resignFirstResponder()
+            await h.spin()
+        }
+        #expect(!controller.isEditingAnything)
+    }
+
+    @Test func vanishedSingleTableOverlayClearsTableCellState() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeToolbarHarness(doc, controller: controller)
+        let tv = try #require(h.textView)
+
+        try #require(h.grid).beginEditing(row: 0, column: 1)
+        await h.spin()
+        #expect(controller.tableCell != nil)
+
+        // Strip table attributes and run overlay reconciliation so the single edited overlay vanishes.
+        let fullRange = NSRange(location: 0, length: tv.textStorage.length)
+        tv.textStorage.removeAttribute(.scrollableBlockSourceID, range: fullRange)
+        tv.textStorage.removeAttribute(.tableRenderInfo, range: fullRange)
+        tv.performTableOverlayUpdate()
+
+        #expect(tv.tableOverlays.isEmpty)
+        #expect(controller.tableCell == nil)
+        if tv.isFirstResponder {
+            tv.resignFirstResponder()
+            await h.spin()
+        }
+        #expect(!controller.isEditingAnything)
+    }
+
+    @Test func externalMarkdownToolbarSuppressesBuiltInHost() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeToolbarHarness("Hello world", controller: controller, includeExternalHost: true)
+        let tv = try #require(h.textView)
+        tv.becomeFirstResponder()
+        await h.spin()
+
+        #expect(controller.hasExternalToolbarHost)
+        #expect(builtInToolbarCount(in: h.window) == 0)
+    }
+
+    @Test func externalMarkdownToolbarSwapAndUnmountUpdateHostCounts() async throws {
+        let controllerA = MarkdownEditorController()
+        let controllerB = MarkdownEditorController()
+        controllerA.setToolbarConfiguration(MarkdownToolbarConfiguration(items: { _ in [Format(.bold)] }, style: nil))
+        controllerB.setToolbarConfiguration(MarkdownToolbarConfiguration(items: { _ in [Format(.italic)] }, style: nil))
+
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 120)
+        let host = UIHostingController(rootView: AnyView(MarkdownToolbar(controller: controllerA)))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: Box(""))
+        await h.spin(0.2)
+        #expect(controllerA.externalToolbarHostCount == 1)
+        #expect(controllerB.externalToolbarHostCount == 0)
+
+        host.rootView = AnyView(MarkdownToolbar(controller: controllerB))
+        await h.spin(0.2)
+        #expect(controllerA.externalToolbarHostCount == 0)
+        #expect(controllerB.externalToolbarHostCount == 1)
+
+        host.rootView = AnyView(EmptyView())
+        await h.spin(0.2)
+        #expect(controllerA.externalToolbarHostCount == 0)
+        #expect(controllerB.externalToolbarHostCount == 0)
+    }
+
+    @Test func hostsToolbarExternallyAndNilStyleWorkCleanly() async throws {
+        let controller = MarkdownEditorController()
+        controller.hostsToolbarExternally = true
+        let box = Box("Nil style test")
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let editor = NativeTextViewWrapper(text: binding, fontSize: 15, controller: controller)
+            .toolbar(style: nil) { _ in
+                DefaultFormatting()
+            }
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.rootViewController = UIHostingController(rootView: VStack(spacing: 0) {
+            editor
+            if false {
+                MarkdownToolbar(controller: controller)
+            }
+        })
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        let tv = try #require(h.textView)
+        tv.becomeFirstResponder()
+        await h.spin()
+        #expect(controller.toolbarConfiguration != nil)
+        #expect(controller.toolbarConfiguration?.style == nil)
+        #expect(controller.hasExternalToolbarHost)
+        #expect(builtInToolbarCount(in: h.window) == 0)
+    }
+
+    @Test func tableCellHopKeepsIsEditingAnythingTrueAndClearsSelection() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeToolbarHarness(doc, controller: controller)
+        let tv = try #require(h.textView)
+        tv.becomeFirstResponder()
+        tv.selectedRange = NSRange(location: 0, length: 5)
+        await h.spin()
+        #expect(controller.selection.length == 5)
+
+        var sawFalseDuringHop = false
+        let monitor = Task { @MainActor in
+            while !Task.isCancelled {
+                if !controller.isEditingAnything {
+                    sawFalseDuringHop = true
+                }
+                await Task.yield()
+            }
+        }
+
+        try #require(h.grid).beginEditing(row: 0, column: 1)
+        await h.spin()
+        let field = try #require(h.field)
+        #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 0, column: 1))
+        #expect(!MarkdownToolbarContext(controller: controller).hasSelection)
+        #expect(controller.selection == NSRange(location: 0, length: 0))
+
+        // Commit cell edit that rewrites the table and hops to row 1, col 1.
+        field.text = "B updated"
+        field.sendActions(for: .editingChanged)
+        _ = field.delegate?.textFieldShouldReturn?(field)
+        await h.spin()
+        monitor.cancel()
+
+        #expect(!sawFalseDuringHop)
+        #expect(controller.isEditingAnything)
+        #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 1, column: 1))
+        #expect(!MarkdownToolbarContext(controller: controller).hasSelection)
+    }
+
+    @Test func appearanceChangePreservesDirtyTableEdit() async throws {
+        let controller = MarkdownEditorController()
+        let box = Box(doc)
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let anyHost = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = anyHost
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        let field = try #require(h.field)
+        field.text = "DIRTY"
+        field.sendActions(for: .editingChanged)
+
+        var updatedConfig = MarkdownEditorConfiguration()
+        updatedConfig.appearanceRevision = "rev-2"
+        anyHost.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: updatedConfig, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        let tv = try #require(h.textView)
+        #expect(tv.string.contains("DIRTY"))
+        #expect(box.text.contains("DIRTY"))
+    }
+
+    @Test func boundTextShrinkTearsDownOutOfBoundsCellCleanly() async throws {
+        let largeDoc = "Intro\n\n| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |\n| 4 | 5 | 6 |\n\nOutro"
+        let smallDoc = "Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro"
+        let controller = MarkdownEditorController()
+        let box = Box(largeDoc)
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let host = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        try #require(h.grid).beginEditing(row: 2, column: 2)
+        await h.spin()
+        #expect(controller.tableCell == MarkdownEditorController.TableCell(row: 2, column: 2))
+
+        box.text = smallDoc
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        window.layoutIfNeeded()
+        #expect(controller.tableCell == nil)
+    }
+
+    @Test func controllerSwapWhileEditingTableCellPreservesSession() async throws {
+        let controllerA = MarkdownEditorController()
+        let controllerB = MarkdownEditorController()
+        let box = Box(doc)
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let host = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controllerA)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        #expect(controllerA.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
+
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controllerB)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        #expect(controllerA.tableCell == nil)
+        #expect(!controllerA.isEditingAnything)
+        #expect(controllerB.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
+        #expect(controllerB.isEditingAnything)
+    }
+
+    @Test func endEditingCancelsPendingTableFocus() async throws {
+        let controller = MarkdownEditorController()
+        let h = await makeToolbarHarness(doc, controller: controller)
+        let tv = try #require(h.textView)
+
+        let tableLoc = (doc as NSString).range(of: "| a").location
+        tv.pendingTableFocus = TableCellFocus(tableLocation: tableLoc, row: 0, column: 0)
+        controller.beginTableCellTransition()
+        controller.endEditing()
+        #expect(tv.pendingTableFocus == nil)
+
+        tv.performTableOverlayUpdate()
+        #expect(controller.tableCell == nil)
+        #expect(!controller.isEditingAnything)
+    }
+
+    @Test func conditionalSelectionBarUpdatesBottomInset() async throws {
+        let controller = MarkdownEditorController()
+        let box = Box("Hello world")
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.rootViewController = UIHostingController(rootView:
+            NativeTextViewWrapper(text: binding, fontSize: 15, controller: controller)
+                .toolbar(style: TestGlassStyle()) { editor in
+                    if editor.hasSelection {
+                        Format(.bold)
+                    }
+                }
+        )
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        let tv = try #require(h.textView)
+        let baselineInset = tv.contentInset.bottom
+        tv.becomeFirstResponder()
+        tv.selectedRange = NSRange(location: 0, length: 0)
+        await h.spin()
+        window.layoutIfNeeded()
+        #expect(abs(tv.contentInset.bottom - baselineInset) < 0.5)
+
+        tv.selectedRange = NSRange(location: 0, length: 5)
+        await h.spin()
+        window.layoutIfNeeded()
+        #expect(tv.contentInset.bottom > baselineInset + 20)
+
+        tv.selectedRange = NSRange(location: 0, length: 0)
+        await h.spin()
+        window.layoutIfNeeded()
+        #expect(abs(tv.contentInset.bottom - baselineInset) < 0.5)
+    }
+
+    @Test func overlayUpdateDuringDeferredControllerSwapPreservesSessionRestoration() async throws {
+        let controllerA = MarkdownEditorController()
+        let controllerB = MarkdownEditorController()
+        let h = await makeToolbarHarness(doc, controller: controllerA)
+        let tv = try #require(h.textView)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        #expect(controllerA.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
+
+        controllerA.detachTextView(tv, deferUpdates: true)
+        controllerB.attachTextView(tv, deferUpdates: true)
+        tv.performTableOverlayUpdate()
+        await h.spin(0.2)
+
+        #expect(controllerB.tableCell == MarkdownEditorController.TableCell(row: 1, column: 0))
+        #expect(controllerB.isEditingAnything)
+    }
+
+    @Test func appearanceChangePublishesOnceAndDocSwitchCancelsPendingPublish() async throws {
+        let controller = MarkdownEditorController()
+        let box = Box(doc)
+        var writes: [String] = []
+        let binding = Binding(get: { box.text }, set: { next in
+            writes.append(next)
+            box.text = next
+        })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let host = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        writes.removeAll()
+        let field = try #require(h.field)
+        field.text = "DIRTY"
+        field.sendActions(for: .editingChanged)
+
+        var updatedConfig = MarkdownEditorConfiguration()
+        updatedConfig.appearanceRevision = "rev-2"
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: updatedConfig, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        #expect(writes.count == 1)
+        #expect(writes.first?.contains("DIRTY") == true)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        writes.removeAll()
+        let fieldTwo = try #require(h.field)
+        fieldTwo.text = "CANCELLED"
+        fieldTwo.sendActions(for: .editingChanged)
+
+        var thirdConfig = MarkdownEditorConfiguration()
+        thirdConfig.appearanceRevision = "rev-3"
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: thirdConfig, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let tv = try #require(h.textView)
+        #expect(tv.string.contains("CANCELLED"))
+        #expect(!box.text.contains("CANCELLED"))
+
+        box.text = "New document"
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: thirdConfig, fontSize: 15, documentId: "doc-2", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        #expect(tv.string == "New document")
+        #expect(writes.filter { $0.contains("CANCELLED") }.isEmpty)
+    }
+
+    @Test func deferredPublishDoesNotOverwriteNewerLiveBinding() async throws {
+        let controller = MarkdownEditorController()
+        let box = Box(doc)
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let host = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        let field = try #require(h.field)
+        field.text = "STALE"
+        field.sendActions(for: .editingChanged)
+
+        var updatedConfig = MarkdownEditorConfiguration()
+        updatedConfig.appearanceRevision = "rev-2"
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: updatedConfig, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let tv = try #require(h.textView)
+        #expect(tv.string.contains("STALE"))
+        #expect(!box.text.contains("STALE"))
+
+        box.text = "EXTERNAL"
+        await h.spin(0.4)
+        #expect(box.text == "EXTERNAL")
+    }
+
+    @Test func endEditingDuringDeferredAttachResignsFocusedTableCell() async throws {
+        let controllerA = MarkdownEditorController()
+        let controllerB = MarkdownEditorController()
+        let h = await makeToolbarHarness(doc, controller: controllerA)
+        let tv = try #require(h.textView)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        let field = try #require(h.field)
+        #expect(field.isFirstResponder)
+
+        controllerA.detachTextView(tv, deferUpdates: true)
+        controllerB.attachTextView(tv, deferUpdates: true)
+        #expect(controllerB.tableCell == nil)
+
+        controllerB.endEditing()
+        #expect(!field.isFirstResponder)
+        #expect(controllerB.tableCell == nil)
+        #expect(!controllerB.isEditingAnything)
+
+        await h.spin(0.2)
+        #expect(!field.isFirstResponder)
+        #expect(controllerB.tableCell == nil)
+        #expect(!controllerB.isEditingAnything)
+    }
+
+    @Test func switchingToDistinctBindingPublishesToNewBindingOnly() async throws {
+        let controller = MarkdownEditorController()
+        let boxA = Box("Document A")
+        let boxB = Box(doc)
+        let bindingA = Binding(get: { boxA.text }, set: { boxA.text = $0 })
+        let bindingB = Binding(get: { boxB.text }, set: { boxB.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let host = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: bindingA, fontSize: 15, documentId: "doc-a", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: boxB)
+        await h.spin(0.4)
+
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: bindingB, fontSize: 15, documentId: "doc-b", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        let field = try #require(h.field)
+        field.text = "DIRTYB"
+        field.sendActions(for: .editingChanged)
+
+        var updatedConfig = MarkdownEditorConfiguration()
+        updatedConfig.appearanceRevision = "rev-2"
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: bindingB, configuration: updatedConfig, fontSize: 15, documentId: "doc-b", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        #expect(boxB.text.contains("DIRTYB"))
+        #expect(boxA.text == "Document A")
+    }
+
+    @Test func externalWriteMatchingPendingNativeEditAllowsSubsequentRevert() async throws {
+        let controller = MarkdownEditorController()
+        let box = Box(doc)
+        let binding = Binding(get: { box.text }, set: { box.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let host = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: binding, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: box)
+        await h.spin(0.5)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        let field = try #require(h.field)
+        field.text = "MATCHING"
+        field.sendActions(for: .editingChanged)
+
+        var updatedConfig = MarkdownEditorConfiguration()
+        updatedConfig.appearanceRevision = "rev-2"
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: updatedConfig, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        let tv = try #require(h.textView)
+        let committed = tv.string
+        #expect(committed.contains("MATCHING"))
+        #expect(box.text == doc)
+
+        box.text = committed
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: updatedConfig, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+        await h.spin(0.4)
+
+        box.text = doc
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: binding, configuration: updatedConfig, fontSize: 15, documentId: "doc-1", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        #expect(tv.string == doc)
+    }
+
+    @Test func documentSwitchClearsUndoHistoryEvenWhenContentsMatch() async throws {
+        let controller = MarkdownEditorController()
+        let boxA = Box(doc)
+        let bindingA = Binding(get: { boxA.text }, set: { boxA.text = $0 })
+        let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        let host = UIHostingController(rootView: AnyView(
+            NativeTextViewWrapper(text: bindingA, fontSize: 15, documentId: "doc-a", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        ))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        let h = Harness(window: window, box: boxA)
+        await h.spin(0.5)
+
+        try #require(h.grid).beginEditing(row: 1, column: 0)
+        await h.spin()
+        let field = try #require(h.field)
+        field.text = "COMMITTED"
+        field.sendActions(for: .editingChanged)
+
+        var updatedConfig = MarkdownEditorConfiguration()
+        updatedConfig.appearanceRevision = "rev-2"
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: bindingA, configuration: updatedConfig, fontSize: 15, documentId: "doc-a", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        let tv = try #require(h.textView)
+        let committed = boxA.text
+        #expect(committed.contains("COMMITTED"))
+        #expect(tv.undoManager?.canUndo == true)
+
+        let boxB = Box(committed)
+        let bindingB = Binding(get: { boxB.text }, set: { boxB.text = $0 })
+        host.rootView = AnyView(
+            NativeTextViewWrapper(text: bindingB, configuration: updatedConfig, fontSize: 15, documentId: "doc-b", controller: controller)
+                .toolbar(style: TestGlassStyle()) { _ in DefaultFormatting() }
+        )
+        await h.spin(0.4)
+        #expect(tv.undoManager?.canUndo == false)
+
+        tv.undoManager?.undo()
+        await h.spin(0.2)
+        #expect(tv.string == committed)
+        #expect(boxB.text == committed)
+    }
 }
 #endif
