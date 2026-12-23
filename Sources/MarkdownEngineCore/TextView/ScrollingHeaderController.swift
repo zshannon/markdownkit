@@ -220,18 +220,28 @@
         private var animationTargetHeight: CGFloat?
 
         private func animate(to target: CGFloat, expandedAfter: Bool, container: NativeTextViewContainer) {
-            guard let constantC = constantConstraint else { return }
+            guard let clip = clipView, let constantC = constantConstraint else { return }
             animationToken += 1
             let token = animationToken
             animationTargetHeight = target
 
-            // ALWAYS go through the animator, even for a no-distance move: a direct
-            // property set would not cancel an animation already in flight on the
-            // constant, which would keep ticking toward its stale target underneath us.
             let start = constantC.constant
-            let instant = abs(target - start) <= 0.5
+            let instant = container.window == nil || animationDuration <= 0 || abs(target - start) <= 0.5
+            if instant {
+                // Even a zero-duration animator waits for a display tick, which never comes
+                // without an active display. Setting the constant directly would leave an
+                // animation in flight ticking toward its stale target, so retire the
+                // constraint it drives and settle on a fresh one.
+                constantC.isActive = false
+                let settledC = clip.heightAnchor.constraint(equalToConstant: target)
+                settledC.isActive = true
+                constantConstraint = settledC
+                container.layoutSubtreeIfNeeded()
+                settle(container, expanded: expandedAfter, token: token)
+                return
+            }
             NSAnimationContext.runAnimationGroup { context in
-                context.duration = instant ? 0 : animationDuration
+                context.duration = animationDuration
                 context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
                 // Animating the constraint's constant marks the container needing layout
                 // each frame; the window's display cycle runs the layout pass, the clip's
@@ -240,7 +250,6 @@
             } completionHandler: {
                 MainActor.assumeIsolated { self.settle(container, expanded: expandedAfter, token: token) }
             }
-            if instant { container.layoutSubtreeIfNeeded() }
         }
 
         private func settle(_ container: NativeTextViewContainer, expanded: Bool, token: Int) {

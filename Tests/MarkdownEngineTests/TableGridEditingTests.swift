@@ -35,13 +35,6 @@
             var grid: TableGridView? { textView.flatMap { Self.find(TableGridView.self, in: $0) } }
             var field: TableCellField? { grid.flatMap { Self.find(TableCellField.self, in: $0) } }
 
-            /// Lets queued main-queue work (restyles, overlay updates) run. The
-            /// test itself is a main-actor job, so it has to suspend for that;
-            /// a nested `RunLoop.run` can't drain the main queue.
-            func spin(_ seconds: Double = 0.25) async {
-                try? await Task.sleep(for: .seconds(seconds))
-            }
-
             /// Types into the focused cell and sends a key command (`insertTab:` …).
             func type(_ text: String, then command: Selector?) async {
                 guard let field, let editor = field.currentEditor() as? NSTextView else {
@@ -50,13 +43,22 @@
                 }
                 editor.insertText(text, replacementRange: editor.selectedRange())
                 if let command { editor.doCommand(by: command) }
-                await spin()
+                await drainEditorCallbacks()
             }
         }
 
-        private func makeHarness(_ text: String, controller: MarkdownEditorController? = nil) async -> Harness {
+        /// Mounts the editor and lays it out until it shows `grids` tables, for at most 5 seconds.
+        private func makeHarness(
+            _ text: String, controller: MarkdownEditorController? = nil, grids: Int = 1,
+        ) async -> Harness {
             let harness = mount(text, controller: controller)
-            await harness.spin(0.5)
+            let deadline = ContinuousClock.now + .seconds(5)
+            while harness.textView?.grids.count != grids, ContinuousClock.now < deadline {
+                harness.window.layoutIfNeeded()
+                harness.textView?.layoutSubtreeIfNeeded()
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            await drainEditorCallbacks()
             return harness
         }
 
@@ -158,7 +160,7 @@
             defer { h.window.close() }
             let grid = try #require(h.grid)
             grid.beginEditing(column: 0, row: 1)
-            await h.spin()
+            await drainEditorCallbacks()
             #expect(h.field?.stringValue == "1")
             snapshot(h, "grid-editing")
 
@@ -191,7 +193,7 @@
             let h = await makeHarness(doc)
             defer { h.window.close() }
             try #require(h.grid).beginEditing(column: 1, row: 1)
-            await h.spin()
+            await drainEditorCallbacks()
             await h.type("", then: #selector(NSResponder.insertTab(_:)))
             let table = try #require(MarkdownTable(source: h.box.text.components(separatedBy: "\n\n")[1]))
             #expect(table.rows == [["1", "2"], ["", ""]])
@@ -202,7 +204,7 @@
             let h = await makeHarness(doc)
             defer { h.window.close() }
             try #require(h.grid).beginEditing(column: 0, row: 1)
-            await h.spin()
+            await drainEditorCallbacks()
             await h.type("changed", then: #selector(NSResponder.cancelOperation(_:)))
             #expect(h.box.text == doc)
             #expect(h.window.firstResponder === h.textView)
@@ -212,13 +214,13 @@
             let h = await makeHarness(doc)
             defer { h.window.close() }
             try #require(h.grid).beginEditing(column: 1, row: 0)
-            await h.spin()
+            await drainEditorCallbacks()
             await h.type("B", then: #selector(NSResponder.insertNewline(_:)))
             #expect(h.box.text.contains("| a   | bB  |"))
             h.window.makeFirstResponder(h.textView)
             #expect(h.textView?.undoManager?.undoActionName == "Edit Table")
             h.textView?.undoManager?.undo()
-            await h.spin()
+            await drainEditorCallbacks()
             #expect(h.box.text == doc, "\(h.box.text.debugDescription)")
         }
 
@@ -227,10 +229,10 @@
             defer { h.window.close() }
             h.window.makeFirstResponder(h.textView)
             h.textView?.setSelectedRange(NSRange(location: 0, length: 0))
-            await h.spin()
+            await drainEditorCallbacks()
             // Move the caret onto the table's first line, as Down-arrow would.
             h.textView?.setSelectedRange(NSRange(location: (doc as NSString).range(of: "| a").location, length: 0))
-            await h.spin()
+            await drainEditorCallbacks()
             #expect(h.grid?.editingCell?.row == 0)
             #expect(h.field != nil)
         }
@@ -253,9 +255,9 @@
             let h = await makeHarness(doc)
             defer { h.window.close() }
             try runMenu(h, "Insert Column Right", row: 1, column: 0)
-            await h.spin()
+            await drainEditorCallbacks()
             try runMenu(h, "Align Right", row: 0, column: 2)
-            await h.spin()
+            await drainEditorCallbacks()
             let table = try #require(MarkdownTable(source: h.box.text.components(separatedBy: "\n\n")[1]))
             #expect(table.header == ["a", "", "b"])
             #expect(table.alignments == [.none, .none, .right])
@@ -266,7 +268,7 @@
             let h = await makeHarness(doc)
             defer { h.window.close() }
             try runMenu(h, "Edit as Markdown", row: 1, column: 0)
-            await h.spin()
+            await drainEditorCallbacks()
             let tv = try #require(h.textView)
             let start = (doc as NSString).range(of: "| a").location
             #expect(tv.session.table.revealed == start)
@@ -275,7 +277,7 @@
             snapshot(h, "edit-as-markdown")
 
             tv.setSelectedRange(NSRange(location: 0, length: 0))
-            await h.spin()
+            await drainEditorCallbacks()
             #expect(tv.session.table.revealed == nil)
             #expect(h.grid != nil)
         }
@@ -436,6 +438,7 @@
             let controller = MarkdownEditorController()
             let h = await makeHarness(
                 "| plain |\n|---|\n| x |\n\nBetween\n\n| **bold** |\n|---|\n| y |\n\nOutro", controller: controller,
+                grids: 2,
             )
             defer { h.window.close() }
             let tv = try #require(h.textView)

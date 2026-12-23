@@ -92,5 +92,5 @@ jobs:
           simulator=$(xcrun simctl list devices available --json | jq -er '
             first(.devices | to_entries[] | select(.key | contains(".iOS-")) |
               .value[] | select(.name | startswith("iPhone")) | .udid)')
-          xcodebuild test -project MarkdownEngineDemoiOS.xcodeproj \
+          xcodebuild test -skipMacroValidation -project MarkdownEngineDemoiOS.xcodeproj \
             -scheme MarkdownEngineDemoiOS -destination "id=$simulator"
