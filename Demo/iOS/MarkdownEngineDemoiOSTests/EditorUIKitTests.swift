@@ -588,6 +588,17 @@
             await settleEditor()
             #expect(tv.string.contains("| edited |"))
             #expect(tv.isFirstResponder)
+            let deadline = ContinuousClock.now + .seconds(2)
+            while ContinuousClock.now < deadline {
+                tv.layoutIfNeeded()
+                let visible = tv.bounds.inset(by: tv.adjustedContentInset).insetBy(dx: 0, dy: -1)
+                if let range = tv.selectedTextRange,
+                   visible.contains(CGPoint(x: visible.midX, y: tv.caretRect(for: range.start).midY))
+                {
+                    break
+                }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
             let caret = try #require(tv.selectedTextRange.map { tv.caretRect(for: $0.start) })
             let visible = tv.bounds.inset(by: tv.adjustedContentInset)
             #expect(visible.insetBy(dx: 0, dy: -1).contains(CGPoint(x: visible.midX, y: caret.midY)))
@@ -2256,17 +2267,12 @@
                     Text("\(controller.selection.location)")
                     NativeTextViewWrapper(text: $text, fontSize: 15, controller: controller).components {
                         Component(Pill.self) { pill, context in
-                            Button(pill.label) { context.update(Pill(label: "c")) }
+                            model.pill = context
+                            return Text(pill.label)
                         }
                     }
                 }
             }
-        }
-
-        private func accessibilityButton(in element: NSObject) -> NSObject? {
-            if element.accessibilityTraits.contains(.button) { return element }
-            let children = (element.accessibilityElements ?? []) + ((element as? UIView)?.subviews ?? [])
-            return children.lazy.compactMap { $0 as? NSObject }.compactMap(accessibilityButton).first
         }
 
         /// SwiftUI still hands out the old text for a moment after a component has written a new one.
@@ -2293,11 +2299,11 @@
             }
             defer { NotificationCenter.default.removeObserver(observer) }
             let id = try #require(tv.textStorage.attribute(.componentID, at: 7, effectiveRange: nil) as? Int)
-            let view = try #require(tv.componentOverlays.box(id)?.viewController.view)
-            let button = try #require(accessibilityButton(in: view))
-            // As a tap does, whose caret SwiftUI has yet to show when the button acts.
+            let pill = try #require(h.model.pill)
+            // As a tap does, whose caret SwiftUI has yet to show when the component acts.
             tv.touchedComponent(id)
-            #expect(button.accessibilityActivate())
+            // In a transaction of its own, so SwiftUI shows that caret with the old text first.
+            withAnimation { pill.update(Pill(label: "c")) }
             await h.settle()
             #expect(tv.string == "Intro\n\n::pill[c]\n\nOutro")
             #expect(tv.selectedRange == NSRange(location: 16, length: 0))

@@ -92,5 +92,7 @@ jobs:
           simulator=$(xcrun simctl list devices available --json | jq -er '
             first(.devices | to_entries[] | select(.key | contains(".iOS-")) |
               .value[] | select(.name | startswith("iPhone")) | .udid)')
-          xcodebuild test -skipMacroValidation -project MarkdownEngineDemoiOS.xcodeproj \
-            -scheme MarkdownEngineDemoiOS -destination "id=$simulator"
+          # Collecting diagnostics after a failure hangs for 10 minutes on the runner's fresh simulator.
+          xcodebuild test -skipMacroValidation -collect-test-diagnostics never \
+            -project MarkdownEngineDemoiOS.xcodeproj -scheme MarkdownEngineDemoiOS \
+            -destination "id=$simulator"
