@@ -94,6 +94,8 @@
                 runtime.send(.baseline)
             }
             let changed = !(tv.string as NSString).isEqual(to: text)
+            // Wherever UIKit leaves a caret it was dragging, that was in the old text.
+            withStorageMutation { tv.cancelCaretDrag() }
             if changed {
                 withStorageMutation {
                     tv.text = text
@@ -120,9 +122,9 @@
             load(text, into: view, syncsBindingBaseline: syncsBindingBaseline)
         }
 
-        /// `revealed` is what to keep showing as Markdown. Callers pass it because
-        /// a change they just sent may still be queued behind the turn that called them.
-        func rebuildAll(_ tv: MarkdownUITextView, revealed: RevealedSource) {
+        /// `revealed` is what to keep showing as Markdown, and `held` what a drag keeps styled. Callers pass
+        /// them because a change they just sent may still be queued behind the turn that called them.
+        func rebuildAll(_ tv: MarkdownUITextView, held: StyledCaret? = nil, revealed: RevealedSource) {
             let (baseFont, paragraph) = baseFontAndStyle(tv)
             tv.baseFont = baseFont
             tv.configuration = configuration
@@ -130,10 +132,10 @@
             let ns = string as NSString
             let full = NSRange(location: 0, length: ns.length)
             let tokens = tokens(for: string, in: tv)
-            let active = hasActiveCaret(tv)
-            let activeTokens = active ? activeIndices(
-                in: ns, revealed: revealed, selection: tv.selectedRange, tokens: tokens,
-            ) : []
+            let caret = styledCaret(
+                held: held, in: string, revealed: revealed, selection: tv.selectedRange,
+                showsCaret: hasActiveCaret(tv), tokens: tokens,
+            )
 
             let baseAttrs: [NSAttributedString.Key: Any] = [
                 .font: baseFont,
@@ -145,10 +147,10 @@
                 fontName: fontName,
                 fontSize: fontSize,
                 layoutBridge: tv.layoutBridge,
-                caretLocation: active ? tv.selectedRange.location : -1,
-                activeTokenIndices: activeTokens,
+                caretLocation: caret.context?.location ?? -1,
+                activeTokenIndices: caret.activeTokens,
                 precomputedTokens: tokens,
-                components: styledComponents(active: activeTokens, in: tv, tokens: tokens),
+                components: styledComponents(active: caret.activeTokens, in: tv, tokens: tokens),
                 configuration: configuration,
             )
             // Write each character range once, left to right, with one complete
@@ -175,8 +177,8 @@
             // Once the styling is in, because an observer may answer the session by editing.
             observe(tv)
             runtime.send(RebuiltDocument(
-                activeTokens: activeTokens,
-                caret: active ? CaretContext(location: tv.selectedRange.location, string: string) : nil,
+                activeTokens: caret.activeTokens,
+                caret: caret.context,
                 fences: FenceCensus(in: ns),
                 selection: TextSpan(tv.selectedRange),
             ))
@@ -202,7 +204,7 @@
                 paragraphCandidates: paragraphs,
                 baseFont: baseFont,
                 paragraphStyle: paragraphStyle,
-                caretLocation: showsCaret ? tv.selectedRange.location : -1,
+                caretLocation: styledCaretLocation(in: tv, showsCaret: showsCaret),
                 activeTokenIndices: activeTokens,
                 precomputedTokens: tokens,
                 components: styledComponents(active: activeTokens, in: tv, paragraphs: paragraphs, tokens: tokens),
@@ -302,13 +304,17 @@
 
         public func textViewDidBeginEditing(_ textView: UITextView) {
             runtime.observe(isFocused: true)
-            guard let tv = textView as? MarkdownUITextView, tv.markedTextRange == nil else { return }
+            // A finger held on the text focuses it and goes on to drag the caret.
+            guard let tv = textView as? MarkdownUITextView, tv.markedTextRange == nil,
+                  !tv.followCaretDrag() else { return }
             focusChanged(in: tv)
         }
 
         public func textViewDidEndEditing(_ textView: UITextView) {
             runtime.observe(isFocused: false)
             guard let tv = textView as? MarkdownUITextView else { return }
+            // UIKit doesn't end the drag of a keyboard that goes away.
+            tv.cancelCaretDrag()
             tv.markerBar.hide()
             runtime.send(ComponentIntent.conceal)
             runtime.send(TableIntent.concealTable)
@@ -334,7 +340,9 @@
             tv.scheduleTableOverlayUpdate()
             guard tv.markedTextRange == nil else { return }
             observe(tv)
-            runtime.send(selectionChange(in: tv, tokens: documentTokens(in: tv)))
+            runtime.send(selectionChange(
+                in: tv, interaction: tv.followCaretDrag() ? .drag : .other, tokens: documentTokens(in: tv),
+            ))
         }
 
         // MARK: Tables

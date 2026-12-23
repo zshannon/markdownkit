@@ -62,6 +62,8 @@ struct RestylePlanningStage: Equatable, Sendable {
         let closedReveal: Int?
         var closesReveal: Bool { closedReveal != nil || componentStep?.closedReveal != nil }
         let componentStep: ComponentStep?
+        /// The tokens last styled, which stay until a drag ends. Nil if there is none.
+        let heldTokens: Set<Int>?
         let platform: EditorPlatform
         let revealed: Int?
         let revealedComponent: Int?
@@ -71,7 +73,7 @@ struct RestylePlanningStage: Equatable, Sendable {
         /// The one place that decides whether a directive's or a table's own tokens are active.
         func activeTokens(in facts: RestyleFacts) -> Set<Int> {
             guard showsCaret else { return [] }
-            var tokens = facts.activeTokens
+            var tokens = heldTokens ?? facts.activeTokens
             if let component = facts.component,
                component.location == revealedComponent { tokens.insert(component.token) }
             if let table = facts.table, table.span.location == revealed { tokens.formUnion(table.tokens) }
@@ -111,8 +113,12 @@ struct RestylePlanningStage: Equatable, Sendable {
         ), settling: .edit, to: next)
     }
 
-    static func rebuilt(_ document: RebuiltDocument) -> Self {
-        Self(activeTokens: document.activeTokens, caret: document.caret, fences: document.fences)
+    /// A dragged caret is only passing by, so what was styled before the drag stays until it ends.
+    func rebuilding(_ document: RebuiltDocument, isDragging: Bool) -> Self {
+        guard isDragging, document.caret != nil else {
+            return Self(activeTokens: document.activeTokens, caret: document.caret, fences: document.fences)
+        }
+        return Self(activeTokens: activeTokens, caret: caret, fences: document.fences, needsRestyleAfterDrag: true)
     }
 
     func receiving(_ change: Change?, in context: Context) -> (Self, RestyleStep?) {

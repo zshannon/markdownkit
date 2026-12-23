@@ -55,6 +55,19 @@
             #expect(clicks.isEmpty)
         }
 
+        @Test func aDragEndsWithItsEditor() throws {
+            let view = try show("**start** here")
+            let coordinator = try #require(view.delegate as? NativeTextViewCoordinator)
+            coordinator.runtime.send(coordinator.selectionChange(
+                in: view, interaction: .drag, tokens: coordinator.documentTokens(in: view),
+            ))
+            try #require(coordinator.runtime.heldCaret != nil)
+            host.rootView = AnyView(EmptyView())
+            host.layoutSubtreeIfNeeded()
+            try #require(controller.textView == nil)
+            #expect(coordinator.runtime.heldCaret == nil)
+        }
+
         @Test func linkClicksReachTheLatestHandler() async throws {
             var clicks: [String] = []
             let view = try show("[a](a.md)") { clicks.append("old \($0)") }

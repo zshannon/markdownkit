@@ -235,6 +235,45 @@
             #expect(tv.string == text)
         }
 
+        /// A dragged caret is only passing by, so what it crosses stays as it is through a rebuild and a restyle.
+        @Test func aRebuildDuringADragKeepsTheStyling() throws {
+            let (coord, tv) = makeEditor()
+            let text = "**start** here\n\n**passed** there\n\n- item\n\n---\n\nOutro\n"
+            coord.rebuildTextStorageAndStyle(tv, from: text)
+            tv.setSelectedRange(NSRange(location: 4, length: 0))
+            let storage = try #require(tv.textStorage)
+            let before = NSAttributedString(attributedString: storage)
+            for passed in ["passed", "- item", "---"] {
+                coord.withStorageMutation { tv.setSelectedRange((text as NSString).range(of: passed)) }
+                coord.runtime.send(coord.selectionChange(
+                    in: tv, interaction: .drag, tokens: coord.documentTokens(in: tv),
+                ))
+                coord.rebuildTextStorageAndStyle(tv, from: text, held: coord.runtime.heldCaret)
+                #expect(storage.isEqual(to: before))
+                coord.restyleParagraphs([NSRange(location: 0, length: storage.length)], in: tv)
+                #expect(storage.isEqual(to: before))
+            }
+            tv.setSelectedRange(NSRange(location: storage.length, length: 0))
+            #expect(coord.runtime.heldCaret == nil)
+            #expect(!storage.isEqual(to: before))
+        }
+
+        @Test func aDragEndsWithTheFocus() throws {
+            let (coord, tv) = makeEditor()
+            let window = NSWindow(contentRect: tv.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            window.contentView = tv
+            coord.rebuildTextStorageAndStyle(tv, from: "**start** here\n")
+            try #require(window.makeFirstResponder(tv))
+            coord.runtime.send(coord.selectionChange(
+                in: tv, interaction: .drag, tokens: coord.documentTokens(in: tv),
+            ))
+            try #require(coord.runtime.heldCaret != nil)
+            try #require(window.makeFirstResponder(nil))
+            #expect(coord.runtime.heldCaret == nil)
+        }
+
         /// The guard is scoped to the rebuild only — a genuine caret move afterwards must
         /// still run the full handler (here: disabling spelling inside a code block).
         @Test func selectionChangeAfterRebuildStillRuns() {

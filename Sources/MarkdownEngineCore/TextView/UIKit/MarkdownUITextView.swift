@@ -72,6 +72,10 @@
             }
         }
 
+        /// A drag has moved the caret, and has yet to be settled; see `+Caret.swift`.
+        var isCaretDragged = false
+        /// The keyboard is a trackpad for the caret; see `+Caret.swift`.
+        var isCursorFloating = false
         var layoutBridge: LayoutBridge?
         /// The image / link bar; see `MarkerBar.swift`.
         lazy var markerBar: MarkerBarPresenter = {
@@ -248,7 +252,9 @@
             // Wide-table decisions and overlay frames depend on the column width.
             if abs(bounds.width - lastLayoutWidth) > 0.5 {
                 lastLayoutWidth = bounds.width
-                markdownCoordinator?.rebuildAll(self, revealed: session.revealed)
+                markdownCoordinator?.rebuildAll(
+                    self, held: markdownCoordinator?.runtime.heldCaret, revealed: session.revealed,
+                )
                 restoreAnchorAfterResize()
             }
             // Text above a table can change height without a restyle of the table
@@ -270,7 +276,9 @@
             if let name = configuration.services.syntaxHighlighter.appearanceDidChangeNotification {
                 NotificationCenter.default.post(name: name, object: self)
             }
-            markdownCoordinator?.rebuildAll(self, revealed: session.revealed)
+            markdownCoordinator?.rebuildAll(
+                self, held: markdownCoordinator?.runtime.heldCaret, revealed: session.revealed,
+            )
         }
 
         /// Range of the `[ ]` / `[x]` under `point` (view coordinates), if any.

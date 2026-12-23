@@ -563,6 +563,7 @@
                 coordinator.rebuildTextStorageAndStyle(
                     textView,
                     from: rebuildSource,
+                    held: coordinator.runtime.heldCaret,
                     invalidateLayout: isNodeSwitch,
                     revealed: coordinator.session.revealed,
                     syncsBindingBaseline: syncsBaseline,
@@ -586,6 +587,7 @@
         public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {
             coordinator.cancelChildWindowFix()
             coordinator.cancelLinkClick()
+            coordinator.runtime.cancelDrag()
             coordinator.setScrollViewObservers([])
             coordinator.toolbarHost?.detach()
             if let textView = nsView.nativeTextView {
@@ -637,6 +639,8 @@
                 native.configuration = configuration
                 native.removeAllWideTableOverlays(commitPendingEdits: true)
             }
+            // The new styling reveals nothing, not even what the drag began in.
+            coordinator.runtime.cancelDrag()
             coordinator.runtime.send(ComponentIntent.conceal)
             coordinator.runtime.send(TableIntent.concealTable)
             // Before the rebuild: assigning `font` re-fonts the whole storage.

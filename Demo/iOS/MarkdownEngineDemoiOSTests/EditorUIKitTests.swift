@@ -13,6 +13,7 @@
     import SwiftUI
     import Testing
     import UIKit
+    import UIKit.UIGestureRecognizerSubclass
 
     private extension NSAttributedString.Key {
         /// Stands in for the mark of UIKit's spell checker, which has no public name either.
@@ -1862,6 +1863,11 @@
         var label: String?
     }
 
+    /// Shows as a card that is one big button.
+    private struct Card: MarkdownComponent {
+        static let name = "card"
+    }
+
     private struct Pill: MarkdownComponent {
         static let name = "pill"
         var height: Double?
@@ -1873,6 +1879,41 @@
         let id: String
     }
 
+    /// Waits for UIKit to act on a gesture, which it does whenever its run loop gets there.
+    @MainActor
+    private final class GestureTurn: NSObject {
+        private var acted: CheckedContinuation<Void, Never>?
+
+        func move(_ gesture: UIGestureRecognizer, to state: UIGestureRecognizer.State) async {
+            await withCheckedContinuation { continuation in
+                acted = continuation
+                gesture.addTarget(self, action: #selector(act))
+                gesture.state = state
+            }
+            gesture.removeTarget(self, action: #selector(act))
+        }
+
+        @objc private func act() {
+            acted?.resume()
+            acted = nil
+        }
+    }
+
+    /// One finger that stays where it is.
+    private final class StillTouch: UITouch {
+        private let point: CGPoint
+
+        /// `point` is in the window's coordinates.
+        init(at point: CGPoint) {
+            self.point = point
+            super.init()
+        }
+
+        override func location(in view: UIView?) -> CGPoint {
+            view?.convert(point, from: nil) ?? point
+        }
+    }
+
     /// Directives shown as SwiftUI views in the real wrapper.
     @MainActor
     @Suite("Components in the UIKit editor", .serialized)
@@ -1882,6 +1923,7 @@
         final class Model {
             @ObservationIgnored fileprivate var callout: MarkdownContainerContext<Callout>?
             var calloutHeight: CGFloat = 60
+            @ObservationIgnored var cardTaps = 0
             var configuration = MarkdownEditorConfiguration.default
             var documentId = "a"
             /// Identities SwiftUI gave the callouts, which only survive an update in place.
@@ -1911,6 +1953,17 @@
             }
         }
 
+        private struct CardButton: UIViewRepresentable {
+            let model: Model
+
+            func makeUIView(context _: Context) -> UIButton {
+                let model = model
+                return UIButton(primaryAction: UIAction(title: "Tap") { _ in model.cardTaps += 1 })
+            }
+
+            func updateUIView(_: UIButton, context _: Context) {}
+        }
+
         private struct Root: View {
             let controller: MarkdownEditorController
             let model: Model
@@ -1926,6 +1979,9 @@
                 )
                 .components {
                     if isRegistered {
+                        Component(Card.self) { _, _ in
+                            CardButton(model: model).frame(height: 300)
+                        }
                         Component(Pill.self) { pill, context in
                             model.pill = context
                             return Text(pill.label).frame(height: pill.height ?? 12)
@@ -1970,6 +2026,12 @@
                 }
             }
 
+            /// Where UIKit puts a caret that is dropped at `point`.
+            func drop(at point: CGPoint) throws -> NSRange {
+                let position = try #require(tv.closestPosition(to: point))
+                return NSRange(location: tv.offset(from: tv.beginningOfDocument, to: position), length: 0)
+            }
+
             func isHidden(_ range: NSRange) -> Bool {
                 guard range.location != NSNotFound else { return false }
                 return (range.location ..< NSMaxRange(range)).allSatisfy { index in
@@ -1977,6 +2039,11 @@
                     let font: UIFont? = attribute(.font, at: index)
                     return color == .clear && ((font?.pointSize ?? 15) <= 0.2 || space(at: index) != nil)
                 }
+            }
+
+            /// Whether the syntax in `range` shows, like the asterisks around a caret in bold text.
+            func isMarkerShown(_ range: NSRange) -> Bool {
+                (attribute(.font, at: range.location) as UIFont?).map { $0.pointSize > 0.2 } ?? false
             }
 
             /// Marks `range` where UIKit's spell checker does, on top of the text instead of in it. The checker
@@ -2165,6 +2232,459 @@
             await h.settle()
             #expect(h.tv.selectedRange == caret)
             #expect(!h.isHidden(after))
+        }
+
+        /// What a drag must not change on its way: the height of the text, and what shows as a component.
+        private struct DragStep: Equatable {
+            let height: CGFloat
+            let isComponentShown: Bool
+            let isSourceHidden: Bool
+
+            @MainActor
+            init(_ h: Mounted, source: NSRange, view: UIView) {
+                h.window.layoutIfNeeded()
+                height = h.tv.contentSize.height
+                isComponentShown = !view.isHidden
+                isSourceHidden = h.isHidden(source)
+            }
+        }
+
+        /// Corners of a component, and the text's own margin beside it, which leads to the end of the line.
+        private nonisolated static let dropPoints = [
+            UnitPoint(x: 0.02, y: 0.02), UnitPoint(x: 0.02, y: 0.98), UnitPoint(x: 0.98, y: 0.02),
+            UnitPoint(x: 0.98, y: 0.98), UnitPoint(x: 1.03, y: 0.5),
+        ]
+
+        private nonisolated static let tallSources = ["::pill[x]{height=300}", ":::callout[A]\nbody\n:::"]
+
+        /// Mounts a component of about 300 points with the caret in the text `above` it, or else below.
+        private func mountTall(
+            _ source: String, above: String = "# Intro\n\nAbove\n\n",
+        ) async throws -> (Mounted, NSRange, UIView) {
+            let h = try await mount("\(above)\(source)\n\nBelow **bold**\n\nOutro")
+            h.model.calloutHeight = 300
+            await h.settle()
+            let range = h.range(of: source)
+            let view = try #require(h.box(at: range.location)?.viewController.view)
+            try #require(view.frame.height >= 300)
+            try #require(h.tv.becomeFirstResponder())
+            let start = h.range(of: above.isEmpty ? "Outro" : "Above").location
+            h.tv.selectedRange = NSRange(location: start, length: 0)
+            await h.settle()
+            return (h, range, view)
+        }
+
+        /// The component is over its space in the same turn, so that no frame is without it.
+        private func expectComponentInPlace(_ h: Mounted, source: NSRange, view: UIView) throws {
+            #expect(!view.isHidden)
+            #expect(h.isHidden(source))
+            let anchor = try #require((source.location ..< NSMaxRange(source)).first { h.space(at: $0) != nil })
+            let segment = try #require(h.tv.layoutBridge?.segment(at: anchor))
+            #expect(abs(view.frame.minY - h.tv.textContainerInset.top - segment.rect.minY) < 0.5)
+        }
+
+        @Test(arguments: tallSources)
+        func aDragAcrossAComponentChangesNothing(source: String) async throws {
+            let (h, range, view) = try await mountTall(source)
+            defer { h.window.isHidden = true }
+            let identities = Set(h.model.identities)
+            let before = DragStep(h, source: range, view: view)
+            h.tv.beginFloatingCursor(at: .zero)
+            for location in [
+                h.range(of: "Intro").location, range.location, range.location + 3, NSMaxRange(range) - 1,
+                NSMaxRange(range), h.range(of: "bold").location,
+            ] {
+                // The keyboard may begin again without having ended.
+                h.tv.beginFloatingCursor(at: .zero)
+                h.tv.selectedRange = NSRange(location: location, length: 0)
+                await h.settle()
+                #expect(DragStep(h, source: range, view: view) == before)
+                #expect(h.tv.session.component.revealed == nil)
+            }
+            h.tv.endFloatingCursor()
+            try expectComponentInPlace(h, source: range, view: view)
+            #expect(h.tv.session.component.revealed == nil)
+            // What the drag held back.
+            #expect(h.isMarkerShown(NSRange(location: h.range(of: "bold").location - 2, length: 2)))
+            await h.settle()
+            #expect(h.box(at: range.location)?.viewController.view === view)
+            #expect(Set(h.model.identities) == identities)
+        }
+
+        private func point(_ unit: UnitPoint, in frame: CGRect) -> CGPoint {
+            CGPoint(x: frame.minX + unit.x * frame.width, y: frame.minY + unit.y * frame.height)
+        }
+
+        /// The source is open, once and for all, with the caret among its characters.
+        private func expectOpened(_ h: Mounted, before: DragStep, source: NSRange, view: UIView) async {
+            let after = DragStep(h, source: source, view: view)
+            #expect(!after.isComponentShown && !after.isSourceHidden && after.height < before.height)
+            #expect(h.tv.session.component.revealed == source.location)
+            let caret = h.tv.selectedRange
+            #expect(caret.length == 0 && caret.location > source.location && caret.location < NSMaxRange(source))
+            await h.settle()
+            #expect(DragStep(h, source: source, view: view) == after)
+            #expect(h.tv.selectedRange == caret)
+        }
+
+        @Test(arguments: tallSources, dropPoints)
+        func aDragOntoAComponentOpensItOnRelease(source: String, unit: UnitPoint) async throws {
+            for above in ["# Intro\n\nAbove\n\n", ""] {
+                let (h, range, view) = try await mountTall(source, above: above)
+                defer { h.window.isHidden = true }
+                let before = DragStep(h, source: range, view: view)
+                h.tv.beginFloatingCursor(at: .zero)
+                h.tv.selectedRange = try h.drop(at: point(unit, in: view.frame))
+                await h.settle()
+                #expect(DragStep(h, source: range, view: view) == before)
+                h.tv.endFloatingCursor()
+                await expectOpened(h, before: before, source: range, view: view)
+            }
+        }
+
+        /// UIKit has a place on either side of a block's hidden source.
+        @Test(arguments: tallSources)
+        func aCaretDroppedBesideABlockOpensIt(source: String) async throws {
+            for (above, isBehind) in [("", false), ("", true), ("Above\n\n", false), ("Above\n\n", true)] {
+                let (h, range, view) = try await mountTall(source, above: above)
+                defer { h.window.isHidden = true }
+                let before = DragStep(h, source: range, view: view)
+                let caret = NSRange(location: isBehind ? NSMaxRange(range) : range.location, length: 0)
+                h.tv.beginFloatingCursor(at: .zero)
+                h.tv.selectedRange = caret
+                h.tv.endFloatingCursor()
+                await expectOpened(h, before: before, source: range, view: view)
+
+                // Only a drag does.
+                h.tv.selectedRange = NSRange(location: h.range(of: "Outro").location, length: 0)
+                h.tv.selectedRange = NSRange(location: NSMaxRange(range), length: 0)
+                h.tv.beginFloatingCursor(at: .zero)
+                h.tv.endFloatingCursor()
+                await h.settle()
+                #expect(DragStep(h, source: range, view: view) == before)
+            }
+        }
+
+        /// Text goes right beside a component inside a line.
+        @Test func aCaretDroppedBesideAPillStaysThere() async throws {
+            let h = try await mount("See :pill[x] here")
+            defer { h.window.isHidden = true }
+            let range = h.range(of: ":pill[x]")
+            try #require(h.tv.becomeFirstResponder())
+            for location in [range.location, NSMaxRange(range)] {
+                h.tv.beginFloatingCursor(at: .zero)
+                h.tv.selectedRange = NSRange(location: location, length: 0)
+                h.tv.endFloatingCursor()
+                await h.settle()
+                #expect(h.tv.selectedRange == NSRange(location: location, length: 0))
+                #expect(h.isHidden(range))
+            }
+        }
+
+        /// A component can take another size at any time, which restyles text around a caret that is elsewhere.
+        @Test func aComponentThatResizesDuringADragOpensAndClosesNothing() async throws {
+            let h = try await mount("::pill[x]{height=300}\n\n:::callout[A]\nbody\n:::\n\nOutro")
+            defer { h.window.isHidden = true }
+            let open = h.range(of: "::pill[x]{height=300}"), resized = h.range(of: ":::callout[A]\nbody\n:::")
+            let pill = try #require(h.box(at: open.location)?.viewController.view)
+            let callout = try #require(h.box(at: resized.location)?.viewController.view)
+            try #require(h.tv.becomeFirstResponder())
+            h.tv.selectedRange = NSRange(location: open.location + 3, length: 0)
+            await h.settle()
+            try #require(!h.isHidden(open) && pill.isHidden)
+            h.tv.beginFloatingCursor(at: .zero)
+            for location in [resized.location + 3, h.range(of: "Outro").location] {
+                h.tv.selectedRange = NSRange(location: location, length: 0)
+                let height = callout.frame.height
+                h.model.calloutHeight += 80
+                await h.settle()
+                #expect(callout.frame.height == height + 80)
+                #expect(!callout.isHidden && h.isHidden(resized))
+                #expect(pill.isHidden && !h.isHidden(open))
+                #expect(h.tv.session.component.revealed == open.location)
+            }
+            h.tv.endFloatingCursor()
+            #expect(h.tv.session.component.revealed == nil)
+            try expectComponentInPlace(h, source: open, view: pill)
+            try expectComponentInPlace(h, source: resized, view: callout)
+        }
+
+        @Test(arguments: [(0, "Above"), (2, "Below")])
+        func aDragIntoATableEntersItFromTheSideItCameFrom(row: Int, start: String) async throws {
+            let table = "| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |"
+            let h = try await mount("Above\n\n\(table)\n\nBelow")
+            defer { h.window.isHidden = true }
+            let range = h.range(of: table)
+            let grid = try #require(h.tv.tableOverlays.values.first?.gridView)
+            try #require(h.tv.becomeFirstResponder())
+            h.tv.selectedRange = NSRange(location: h.range(of: start).location, length: 0)
+            await h.settle()
+            h.tv.beginFloatingCursor(at: .zero)
+            for location in [NSMaxRange(range), range.location + 12, range.location + 4] {
+                h.tv.selectedRange = NSRange(location: location, length: 0)
+                await h.settle()
+                #expect(grid.editingCell == nil)
+            }
+            h.tv.endFloatingCursor()
+            await h.settle()
+            #expect(grid.editingCell?.row == row)
+            #expect(grid.field?.isFirstResponder == true)
+        }
+
+        @Test(arguments: tallSources)
+        func aDragOutOfOpenSourceClosesItOnRelease(source: String) async throws {
+            let (h, range, view) = try await mountTall(source)
+            defer { h.window.isHidden = true }
+            h.tv.selectedRange = NSRange(location: range.location + 3, length: 0)
+            await h.settle()
+            let before = DragStep(h, source: range, view: view)
+            try #require(!before.isComponentShown && !before.isSourceHidden)
+            h.tv.beginFloatingCursor(at: .zero)
+            for location in [range.location + 5, NSMaxRange(range) + 1, h.range(of: "Outro").location] {
+                h.tv.selectedRange = NSRange(location: location, length: 0)
+                await h.settle()
+                #expect(DragStep(h, source: range, view: view) == before)
+                #expect(h.tv.session.component.revealed == range.location)
+            }
+            h.tv.endFloatingCursor()
+            try expectComponentInPlace(h, source: range, view: view)
+            #expect(h.tv.session.component.revealed == nil)
+            let after = DragStep(h, source: range, view: view)
+            await h.settle()
+            #expect(DragStep(h, source: range, view: view) == after)
+        }
+
+        private func loupe(of tv: UITextView) throws -> UIGestureRecognizer {
+            try #require(tv.gestureRecognizers?.first {
+                $0.delegate is UITextInteraction && $0 is UILongPressGestureRecognizer
+            })
+        }
+
+        /// UIKit's own loupe gesture puts the caret under the finger, which without a touch is in the middle of
+        /// the view, and so on the component.
+        @Test(.timeLimit(.minutes(1)), arguments: [UIGestureRecognizer.State.ended, .cancelled], tallSources)
+        func aFingerDragsTheCaretLikeTheKeyboard(end: UIGestureRecognizer.State, source: String) async throws {
+            let (h, range, view) = try await mountTall(source)
+            defer { h.window.isHidden = true }
+            let loupe = try loupe(of: h.tv)
+            let before = DragStep(h, source: range, view: view)
+            await GestureTurn().move(loupe, to: .began)
+            await h.settle()
+            try #require(view.frame.contains(loupe.location(in: h.tv)))
+            for start in ["Intro", "Outro"] {
+                h.tv.selectedRange = NSRange(location: h.range(of: start).location, length: 0)
+                await GestureTurn().move(loupe, to: .changed)
+                await h.settle()
+                let caret = h.tv.selectedRange
+                #expect(caret.length == 0 && caret.location >= range.location && caret.location <= NSMaxRange(range))
+                #expect(h.tv.isCaretDragged)
+                #expect(DragStep(h, source: range, view: view) == before)
+            }
+            await GestureTurn().move(loupe, to: end)
+            await h.settle()
+            #expect(!h.tv.isCaretDragged)
+            await expectOpened(h, before: before, source: range, view: view)
+        }
+
+        /// UIKit doesn't end the drag then, and the next caret is no part of it.
+        @Test func aDragEndsWithTheFocus() async throws {
+            let (h, range, _) = try await mountTall(Self.tallSources[0])
+            defer { h.window.isHidden = true }
+            h.tv.beginFloatingCursor(at: .zero)
+            try #require(h.tv.resignFirstResponder())
+            try #require(h.tv.becomeFirstResponder())
+            h.tv.selectedRange = NSRange(location: range.location + 3, length: 0)
+            #expect(h.tv.session.component.revealed == range.location)
+        }
+
+        /// How a drag can be left without an end.
+        enum Drag: CaseIterable {
+            case cancelledFinger
+            case finger
+            case keyboard
+        }
+
+        /// The next document has the same text view, and nobody is dragging in it.
+        @Test(.timeLimit(.minutes(1)), arguments: Drag.allCases, [false, true])
+        func aDragEndsWithItsDocument(drag: Drag, isSwitch: Bool) async throws {
+            let (h, range, _) = try await mountTall(Self.tallSources[0])
+            defer { h.window.isHidden = true }
+            let loupe = try loupe(of: h.tv)
+            if drag == .keyboard {
+                h.tv.beginFloatingCursor(at: .zero)
+            } else {
+                await GestureTurn().move(loupe, to: .began)
+            }
+            h.tv.selectedRange = NSRange(location: range.location + 3, length: 0)
+            #expect(h.tv.isCaretDragged)
+            #expect(h.tv.session.component.revealed == nil)
+            if drag == .cancelledFinger { await GestureTurn().move(loupe, to: .cancelled) }
+            if isSwitch { h.model.documentId = "b" }
+            h.model.text = "New\n\n\(Self.tallSources[0])\n\nOutro"
+            await h.settle()
+            try #require(h.tv.string == h.model.text)
+            #expect(!h.tv.isCaretDragged && !h.tv.isCursorFloating && !h.tv.followCaretDrag())
+            #expect(h.tv.session.component.revealed == nil)
+            // The end UIKit may still report is that of the old drag.
+            h.tv.endFloatingCursor()
+            #expect(h.tv.selectedRange == NSRange(location: 0, length: 0))
+            try #require(h.tv.isFirstResponder)
+            h.tv.selectedRange = NSRange(location: h.range(of: Self.tallSources[0]).location + 3, length: 0)
+            #expect(h.tv.session.component.revealed == h.range(of: Self.tallSources[0]).location)
+        }
+
+        @Test func aDragEndsWithItsEditor() async throws {
+            let (h, range, _) = try await mountTall(Self.tallSources[0])
+            defer { h.window.isHidden = true }
+            h.tv.beginFloatingCursor(at: .zero)
+            h.tv.selectedRange = NSRange(location: range.location + 3, length: 0)
+            let coordinator = try #require(h.tv.markdownCoordinator)
+            try #require(h.tv.isCaretDragged && h.tv.isCursorFloating && coordinator.runtime.heldCaret != nil)
+            #expect(h.tv.session.component.revealed == nil)
+            let container = try #require(h.tv.superview as? MarkdownEditorUIContainerView)
+            NativeTextViewWrapper.dismantleUIView(container, coordinator: coordinator)
+            #expect(!h.tv.isCaretDragged && !h.tv.isCursorFloating)
+            #expect(coordinator.runtime.heldCaret == nil)
+            // The next caret is no part of the drag, so it opens what it lands in.
+            h.tv.selectedRange = NSRange(location: range.location + 4, length: 0)
+            #expect(coordinator.runtime.heldCaret == nil)
+            #expect(h.tv.session.component.revealed == range.location)
+        }
+
+        /// A width, an appearance or a font can change at any time, which styles the whole text anew.
+        @Test func aRebuildDuringADragKeepsTheStyling() async throws {
+            let h = try await mount("**start** here\n\n**passed** there\n\n- item\n\n- [ ] task\n\n---\n\nOutro")
+            defer { h.window.isHidden = true }
+            try #require(h.tv.becomeFirstResponder())
+            h.tv.selectedRange = NSRange(location: h.range(of: "start").location, length: 0)
+            await h.settle()
+            let before = NSAttributedString(attributedString: h.tv.textStorage)
+            let passed = NSRange(location: h.range(of: "passed").location - 2, length: 2)
+            let start = NSRange(location: 0, length: 2)
+            try #require(h.isMarkerShown(start) && !h.isMarkerShown(passed))
+            h.tv.beginFloatingCursor(at: .zero)
+            for location in ["passed", "- item", "- [ ] task", "---"].map({ h.range(of: $0).location }) {
+                h.tv.selectedRange = NSRange(location: location, length: 0)
+                h.tv.textStorage.addAttribute(
+                    .testSpellingMark, value: true, range: NSRange(location: 0, length: h.tv.textStorage.length),
+                )
+                h.window.overrideUserInterfaceStyle = h.tv.traitCollection.userInterfaceStyle == .dark ? .light : .dark
+                await h.settle()
+                // Without the mark, so it has been rebuilt.
+                #expect(h.tv.textStorage.isEqual(to: before))
+                h.tv.markdownCoordinator?.restyleParagraphs(
+                    [NSRange(location: 0, length: h.tv.textStorage.length)], in: h.tv,
+                )
+                #expect(h.tv.textStorage.isEqual(to: before))
+            }
+            h.tv.selectedRange = NSRange(location: passed.location + 3, length: 0)
+            h.tv.endFloatingCursor()
+            #expect(h.isMarkerShown(passed) && !h.isMarkerShown(start))
+        }
+
+        /// Nothing keeps an app from taking more off a line than there is.
+        @Test(arguments: [CGFloat(-1000), -20, -5])
+        func negativeExtraSpacingLeavesTheCaretItsHeight(spacing: CGFloat) async throws {
+            let (h, range, _) = try await mountTall(Self.tallSources[0])
+            defer { h.window.isHidden = true }
+            h.model.configuration.paragraph.lineHeightExtraSpacing = spacing
+            h.model.configuration.appearanceRevision = "spaced"
+            await h.settle()
+            try #require(h.tv.configuration.paragraph.lineHeightExtraSpacing == spacing)
+            func caret(at location: Int) throws -> CGRect {
+                try h.tv.caretRect(for: #require(h.tv.position(from: h.tv.beginningOfDocument, offset: location)))
+            }
+            let line = try caret(at: h.range(of: "Above").location)
+            for location in [range.location, NSMaxRange(range)] {
+                // `CGRect.height` hides a negative one.
+                let height = try caret(at: location).size.height
+                #expect(height > 0)
+                #expect(abs(height - line.size.height) < 1.5)
+            }
+        }
+
+        @Test(arguments: tallSources)
+        func theCaretBesideAComponentIsAsTallAsALine(source: String) async throws {
+            let (h, range, view) = try await mountTall(source)
+            defer { h.window.isHidden = true }
+            func caret(at location: Int) throws -> CGRect {
+                try h.tv.caretRect(for: #require(h.tv.position(from: h.tv.beginningOfDocument, offset: location)))
+            }
+            let line = try caret(at: h.range(of: "Above").location)
+            let behind = try caret(at: NSMaxRange(range))
+            #expect(abs(behind.height - line.height) < 0.5)
+            #expect(abs(behind.maxY - view.frame.maxY) < 2)
+            let front = try caret(at: range.location)
+            #expect(front.height < line.height + 0.5)
+            #expect(abs(front.minY - view.frame.minY) < line.height)
+        }
+
+        /// The line of a component can be shorter than the component until it has been laid out.
+        @Test func aShortCaretStaysInItsLine() async throws {
+            let (h, _, _) = try await mountTall(Self.tallSources[0])
+            defer { h.window.isHidden = true }
+            let above = h.range(of: "Above")
+            let position = try #require(h.tv.position(from: h.tv.beginningOfDocument, offset: NSMaxRange(above)))
+            let line = h.tv.caretRect(for: position)
+            h.tv.markdownCoordinator?.withStorageMutation {
+                h.tv.textStorage.addAttribute(
+                    .componentAnchor, value: NSValue(cgRect: CGRect(x: 0, y: 0, width: 10, height: 300)), range: above,
+                )
+            }
+            let caret = h.tv.caretRect(for: position)
+            #expect(caret.size.height > 0 && caret.size.height <= line.size.height)
+            #expect(abs(caret.maxY - line.maxY) < 0.5)
+        }
+
+        /// UIKit can ask for a position that is older than the text, or for the one place in no text at all.
+        @Test func theCaretHasAPlaceAtTheEdgesOfTheText() async throws {
+            let (h, _, _) = try await mountTall(Self.tallSources[0])
+            defer { h.window.isHidden = true }
+            let stale = h.tv.endOfDocument
+            #expect(h.tv.caretRect(for: h.tv.beginningOfDocument).height > 0)
+            #expect(h.tv.caretRect(for: stale).height > 0)
+            h.tv.markdownCoordinator?.withStorageMutation {
+                h.tv.textStorage.replaceCharacters(in: NSRange(location: 0, length: h.tv.textStorage.length), with: "")
+            }
+            try #require(!h.tv.componentOverlays.isEmpty)
+            for position in [stale, h.tv.beginningOfDocument, h.tv.endOfDocument] {
+                #expect(h.tv.caretRect(for: position).size.height >= 0)
+            }
+        }
+
+        /// The whole way of a finger, from what it hits to the action of a button.
+        @Test func aTapOnAButtonActsAndLeavesItsCardOnShow() async throws {
+            let (h, range, view) = try await mountTall("::card")
+            defer { h.window.isHidden = true }
+            let before = DragStep(h, source: range, view: view)
+            let button = try #require(EditorUIKitTests.Harness.find(UIButton.self, in: view))
+            for taps in 1 ... 3 {
+                // The third one comes after the caret has been dragged elsewhere.
+                if taps == 3 {
+                    h.tv.beginFloatingCursor(at: .zero)
+                    h.tv.selectedRange = NSRange(location: h.range(of: "Outro").location, length: 0)
+                    h.tv.endFloatingCursor()
+                    await h.settle()
+                }
+                let point = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.maxY - 20), to: nil)
+                try #require(h.window.hitTest(point, with: nil) === button)
+                let touch = StillTouch(at: point), event = UIEvent()
+                // Those between the button and the text, which come before the button itself.
+                let recognizers = sequence(first: button as UIView, next: \.superview).prefix { $0 !== h.tv }
+                    .flatMap { $0.gestureRecognizers ?? [] }
+                for recognizer in recognizers { recognizer.touchesBegan([touch], with: event) }
+                #expect(DragStep(h, source: range, view: view) == before)
+                for recognizer in recognizers { recognizer.touchesEnded([touch], with: event) }
+                // The card is still under the finger, so UIKit lets the button act.
+                try #require(h.window.hitTest(point, with: nil) === button)
+                button.sendActions(for: .touchUpInside)
+                #expect(h.model.cardTaps == taps)
+                #expect(h.tv.selectedRange == NSRange(location: NSMaxRange(range), length: 0))
+                #expect(DragStep(h, source: range, view: view) == before)
+                await h.settle()
+                #expect(DragStep(h, source: range, view: view) == before)
+                #expect(h.tv.session.component.revealed == nil)
+            }
         }
 
         /// Swift says that both labels are equal, but only one of them has two UTF-16 units.

@@ -15,11 +15,12 @@
 
     extension NativeTextViewCoordinator {
         /// Atomically rebuilds contents + base attrs + Markdown styling from `text`.
-        /// `revealed` is what to keep showing as Markdown. Callers pass it because
-        /// a change they just sent may still be queued behind the turn that called them.
+        /// `revealed` is what to keep showing as Markdown, and `held` what a drag keeps styled. Callers pass
+        /// them because a change they just sent may still be queued behind the turn that called them.
         func rebuildTextStorageAndStyle(
             _ textView: NSTextView,
             from text: String,
+            held: StyledCaret? = nil,
             invalidateLayout: Bool = false,
             revealed: RevealedSource = RevealedSource(),
             syncsBindingBaseline: Bool = true,
@@ -28,14 +29,17 @@
                 lastSyncedText = text
                 runtime.send(.baseline)
             }
-            applyStyledDocument(text, invalidateLayout: invalidateLayout, revealed: revealed, to: textView)
+            applyStyledDocument(
+                text, held: held, invalidateLayout: invalidateLayout, revealed: revealed, to: textView,
+            )
         }
 
         /// Shows `text` once a Writing Tools session is over.
         func reload(_ text: String, in view: NativeTextView, syncsBindingBaseline: Bool) {
             if syncsBindingBaseline { view.discardWideTableOverlays() }
             rebuildTextStorageAndStyle(
-                view, from: text, revealed: session.revealed, syncsBindingBaseline: syncsBindingBaseline,
+                view, from: text, held: runtime.heldCaret, revealed: session.revealed,
+                syncsBindingBaseline: syncsBindingBaseline,
             )
             if let scrollView = view.enclosingScrollView {
                 view.recalcOverscroll(for: scrollView)
@@ -46,7 +50,11 @@
         }
 
         private func applyStyledDocument(
-            _ displayText: String, invalidateLayout: Bool, revealed: RevealedSource, to textView: NSTextView,
+            _ displayText: String,
+            held: StyledCaret?,
+            invalidateLayout: Bool,
+            revealed: RevealedSource,
+            to textView: NSTextView,
         ) {
             (textView as? NativeTextView)?.needsFullLayoutOnClamp = true
             let textChanged = !(textView.string as NSString).isEqual(to: displayText)
@@ -87,21 +95,21 @@
             let tokens = parsed.tokens
             cacheCodeBlocks(tokens)
             // Hide caret from styling when read-only, else clicks reveal raw token syntax.
-            let caretLocation = textView.isEditable ? textView.selectedRange().location : -1
-            let activeTokenIndices = textView.isEditable ? activeIndices(
-                in: nsDisplay, revealed: revealed, selection: textView.selectedRange(), tokens: tokens,
-            ) : []
+            let caret = styledCaret(
+                held: held, in: displayText, revealed: revealed, selection: textView.selectedRange(),
+                showsCaret: textView.isEditable, tokens: tokens,
+            )
 
             let ranges = MarkdownStyler.styleAttributes(
                 text: displayText,
                 fontName: fontName,
                 fontSize: fontSize,
                 layoutBridge: layoutBridge,
-                caretLocation: caretLocation,
-                activeTokenIndices: activeTokenIndices,
+                caretLocation: caret.context?.location ?? -1,
+                activeTokenIndices: caret.activeTokens,
                 precomputedTokens: tokens,
                 components: (textView as? NativeTextView).map {
-                    styledComponents(active: activeTokenIndices, in: $0, tokens: tokens)
+                    styledComponents(active: caret.activeTokens, in: $0, tokens: tokens)
                 } ?? [:],
                 configuration: configuration,
             )
@@ -156,9 +164,8 @@
             let finalSelection = textView.selectedRange()
             observe(textView)
             runtime.send(RebuiltDocument(
-                activeTokens: activeTokenIndices,
-                caret: textView.isEditable
-                    ? CaretContext(location: finalSelection.location, string: displayText) : nil,
+                activeTokens: caret.activeTokens,
+                caret: caret.context,
                 fences: FenceCensus(in: nsDisplay),
                 selection: TextSpan(finalSelection),
             ))
@@ -222,7 +229,7 @@
                 paragraphCandidates: paragraphs,
                 baseFont: baseFont,
                 paragraphStyle: paragraphStyle,
-                caretLocation: showsCaret ? textView.selectedRange().location : -1,
+                caretLocation: styledCaretLocation(in: textView, showsCaret: showsCaret),
                 activeTokenIndices: activeTokens,
                 precomputedTokens: tokens,
                 components: styledComponents(

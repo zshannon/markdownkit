@@ -177,6 +177,15 @@ directive's whole source carries `.componentID`, which moves with the text, surv
 the directive, and leads to the view. Whether a directive is open as Markdown is the pipe's to
 know (`ComponentSessionStage`).
 
+**Invariant:** Nothing takes another height while the caret is dragged. The stages hold every
+`.drag` until another interaction reports where it ended, and `CaretStage` keeps where it began.
+A component that takes another size on its own meanwhile restyles with what the drag left open, and
+so does a rebuild: both style with the pipe's `heldCaret`, never with the live selection.
+AppKit reports the end on mouse up. UIKit says nothing, so `MarkdownUITextView+Caret` watches the
+floating cursor and the loupe gesture. `cancelCaretDrag` forgets both, and the pipe's drag with
+them, when the document, the rendering mode, the focus or the editor itself goes. On either platform
+the pipe ends its drag when the focus or the document goes, and the shell calls `cancelDrag` for the rest.
+
 Application of `[StyledRange]` to text storage happens in
 `Coordinator/NativeTextViewCoordinator+Restyling.swift` →
 `rebuildTextStorageAndStyle()`, which tokenizes via `parseTokensViaAST` and

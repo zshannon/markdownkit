@@ -28,6 +28,11 @@ enum TextStylingService {
         ]
     }
 
+    /// The height of a line of body text.
+    static func baseLineHeight(configuration: MarkdownEditorConfiguration, defaultLineHeight: CGFloat) -> CGFloat {
+        ceil(defaultLineHeight) + configuration.paragraph.lineHeightExtraSpacing
+    }
+
     static func makeBaseFontAndStyle(
         fontName: String,
         fontSize: CGFloat,
@@ -39,7 +44,7 @@ enum TextStylingService {
             : PlatformFont.md(named: fontName, size: fontSize)
         let defaultLineHeight = layoutBridgeDefaultLineHeight(for: baseFont, using: layoutBridge)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = ceil(defaultLineHeight) + configuration.paragraph.lineHeightExtraSpacing
+        paragraph.minimumLineHeight = baseLineHeight(configuration: configuration, defaultLineHeight: defaultLineHeight)
         paragraph.lineSpacing = 0
         let baseParagraphSpacing = ceil(defaultLineHeight * configuration.paragraph.spacingFactor)
         paragraph.paragraphSpacing = baseParagraphSpacing

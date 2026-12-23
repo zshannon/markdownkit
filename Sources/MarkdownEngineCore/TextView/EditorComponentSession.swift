@@ -117,6 +117,17 @@ extension PlatformEditorTextView {
             }) else { return }
             setSelectedRange(NSRange(location: NSMaxRange(token.range), length: 0))
         }
+    #else
+        /// Opens the source of the block the caret was dropped on. Its hidden source has no width, so UIKit
+        /// drops the caret at the end the finger was closer to. False if there is no block.
+        func openComponentUnderDrop() -> Bool {
+            let caret = mdSelectedRange.location
+            guard isEditable, mdSelectedRange.length == 0, let source = shownComponents.first(where: {
+                $0.kind != .textDirective && [$0.range.location, NSMaxRange($0.range)].contains(caret)
+            })?.range else { return false }
+            openComponent(source, caret: min(max(caret, source.location + 1), NSMaxRange(source) - 1))
+            return true
+        }
     #endif
 
     /// The directives whose source is hidden behind their component right now.

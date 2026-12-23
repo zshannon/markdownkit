@@ -1014,6 +1014,21 @@
             #expect(h.isHidden(h.range(of: source)))
         }
 
+        /// No frame may show the space without the view that belongs there.
+        @Test func aViewIsBackInTheTurnThatClosesItsSource() async throws {
+            let source = "::youtube[Demo]{id=abc}"
+            let h = try await mount("Intro\n\n\(source)\n\nOutro")
+            defer { h.window.close() }
+            let range = h.range(of: source)
+            let view = try #require(h.box(at: range.location)).viewController.view
+            h.tv.setSelectedRange(NSRange(location: range.location + 3, length: 0))
+            await h.settle()
+            try #require(view.isHidden && !h.isHidden(range))
+            h.tv.setSelectedRange(NSRange(location: 0, length: 0))
+            #expect(h.isHidden(range))
+            #expect(!view.isHidden)
+        }
+
         @Test func anEditorInAContainerWritesItsBody() async throws {
             let h = try await mount("Intro\n\n:::callout[A]{tone=info}\nbody\n:::\n\nOutro", showsEditor: true)
             defer { h.window.close() }

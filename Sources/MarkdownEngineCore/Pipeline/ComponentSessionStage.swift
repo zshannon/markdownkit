@@ -41,10 +41,10 @@ struct ComponentSessionStage: Equatable, Sendable {
         return (Self(revealed: next), ComponentStep(closedReveal: revealed, openedReveal: next))
     }
 
-    /// Opens the source a caret moves into, and closes the one it has left.
+    /// Opens the source a caret moves into, and closes the one it has left. A drag does neither until it ends.
     func selecting(_ change: SelectionChange, isEditPending: Bool, showsCaret: Bool) -> (Self, ComponentStep?) {
         // The edit may have moved the revealed directive, which `typing` finds once it commits.
-        guard !isEditPending else { return (self, nil) }
+        guard !isEditPending, change.interaction != .drag else { return (self, nil) }
         let component = change.facts.component
         if change.interaction.opensComponents, change.selection.length == 0, component?.position == .inside {
             return focusing(component, showsCaret: showsCaret)

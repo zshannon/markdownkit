@@ -26,6 +26,12 @@ struct CaretContext: Equatable, Sendable {
     }
 }
 
+/// What the editor styles around its caret, which is nothing while it shows none.
+struct StyledCaret: Equatable, Sendable {
+    var activeTokens: Set<Int> = []
+    var context: CaretContext?
+}
+
 /// The directive around or beside the caret, if the editor has a component for it.
 struct CaretComponent: Equatable, Sendable {
     enum Position: Sendable {

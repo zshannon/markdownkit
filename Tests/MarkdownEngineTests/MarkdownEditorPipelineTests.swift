@@ -288,6 +288,21 @@ struct MarkdownEditorPipelineTests {
         }
     }
 
+    @Test func aDragEntersAGridFromTheSideItBeganOn() async {
+        for (start, row) in [(0, 0), (60, 3)] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.isFocused, true)
+            await pipe.send(\.rebuilt, rebuilt(at: start))
+            for caret in [50, 38, 20, 10] {
+                await pipe.send(\.selectionChange, select(caret, interaction: .drag, table: caret > 38 ? nil : table))
+            }
+            #expect(log.tableWrites.isEmpty)
+            await pipe.send(\.selectionChange, select(10, table: table))
+            #expect(log.tableWrites == [.editCell(TableCellFocus(column: 0, row: row, tableLocation: 8))])
+        }
+    }
+
     @Test func caretStaysOutOfUnrenderedUnfocusedAndRevealedTables() async {
         let unfocused = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
         await unfocused.send(\.selectionChange, select(10, table: table))
@@ -352,7 +367,7 @@ struct MarkdownEditorPipelineTests {
             #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [])
         }
         for change in [
-            select(50), select(50, followsLink: true), select(50, interaction: .drag), select(95, table: grid),
+            select(50), select(50, followsLink: true), select(50, interaction: .click), select(95, table: grid),
         ] {
             let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
             await reveal(in: pipe)
@@ -532,7 +547,7 @@ struct MarkdownEditorPipelineTests {
     @Test func leavingARevealedDirectiveRestylesIt() async {
         let other = CaretComponent(location: 90, token: 7)
         for change in [
-            select(50), select(50, followsLink: true), select(50, interaction: .drag), select(95, component: other),
+            select(50), select(50, followsLink: true), select(50, interaction: .click), select(95, component: other),
         ] {
             let pipe = TestPipe(MarkdownEditorPipeline(platform: .macOS)) { TestClock() }
             await reveal(directive, in: pipe)
@@ -545,6 +560,99 @@ struct MarkdownEditorPipelineTests {
             #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == nil)
             #expect(pipe.session.activeTokens.isEmpty)
         }
+    }
+
+    /// Whatever a drag passes stays as it is, or the text would jump under the finger.
+    @Test(arguments: [EditorPlatform.iOS, .macOS])
+    func aDragOpensAndClosesNothingUntilItEnds(platform: EditorPlatform) async {
+        let inside = CaretComponent(location: 90, position: .inside, token: 7)
+        for (end, opened) in [(select(50), nil), (select(95, component: inside), 90)] as [(SelectionChange, Int?)] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+            let log = ActionLog(pipe)
+            await pipe.send(\.isFocused, true)
+            await pipe.send(\.rebuilt, rebuilt(at: 14))
+            await reveal(directive, in: pipe)
+            let session = pipe.session
+            log.actions = []
+            for change in [
+                select(14, component: directive, interaction: .drag),
+                select(50, activeTokens: [1], interaction: .drag, task: TextSpan(length: 5, location: 48)),
+                select(95, component: inside, interaction: .drag),
+                select(10, interaction: .drag, table: table),
+            ] {
+                await pipe.send(\.selectionChange, change)
+            }
+            #expect(pipe.session == session)
+            #expect(!log.decisions.contains { ["refreshComponent", "refreshTable", "restyle"].contains($0.name) })
+            #expect(log.tableWrites.isEmpty)
+
+            log.actions = []
+            await pipe.send(\.selectionChange, end)
+            #expect(pipe.session.component.revealed == opened)
+            #expect(pipe.session.activeTokens == (opened == nil ? [] : [7]))
+            #expect(pipe.value(\.restyleStep)?.plan?.closedComponent == 8)
+            #expect(log.decisions.map(\.name) == ["restyle", "settle"])
+            await pipe.send(\.selectionChange, end)
+            #expect(pipe.value(\.restyleStep)?.plan == nil)
+        }
+    }
+
+    @Test func aDragLeavesARevealedTableOpenUntilItEnds() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        await pipe.send(\.isFocused, true)
+        await reveal(in: pipe)
+        await pipe.send(\.selectionChange, select(50, interaction: .drag))
+        #expect(pipe.session.table.revealed == 8)
+        #expect(pipe.value(\.restyleStep)?.plan == nil)
+        await pipe.send(\.selectionChange, select(50))
+        #expect(pipe.session.table.revealed == nil)
+        #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == 8)
+    }
+
+    /// A component that takes another size during a drag restyles around a caret that is only passing by.
+    @Test(arguments: [EditorPlatform.iOS, .macOS])
+    func aRefreshDuringADragOpensAndClosesNothing(platform: EditorPlatform) async {
+        let passed = select(
+            95, activeTokens: [1], component: CaretComponent(location: 90, position: .inside, token: 7),
+            interaction: .drag,
+        )
+        for change in [passed, select(50, activeTokens: [1], interaction: .drag)] {
+            for isTable in [false, true] {
+                let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+                if isTable { await reveal(in: pipe) } else { await reveal(directive, in: pipe) }
+                await pipe.send(\.selectionChange, change)
+                let session = pipe.session
+                // The text keeps its styling through a rebuild, whatever the caret passes then, and the drag goes on.
+                for isRebuilt in [false, true] {
+                    if isRebuilt {
+                        await pipe.send(\.rebuilt, rebuilt(
+                            activeTokens: change.facts.activeTokens, at: change.selection.location,
+                        ))
+                        #expect(pipe.session.activeTokens == session.activeTokens)
+                    }
+                    await pipe.send(\.restyleChange, .refresh(facts: change.facts, keepsTopLine: true, spans: []))
+                    #expect(pipe.session.revealed == session.revealed)
+                    #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == session.activeTokens)
+                    #expect(pipe.value(\.restyleStep)?.plan?.closedComponent == nil)
+                    #expect(pipe.value(\.restyleStep)?.plan?.closedReveal == nil)
+                }
+                await pipe.send(\.selectionChange, select(50))
+                #expect(pipe.session.revealed == RevealedSource())
+                #expect(pipe.session.activeTokens.isEmpty)
+            }
+        }
+    }
+
+    /// The app can open a directive whenever it wants to, which puts the caret there.
+    @Test func sourceOpenedDuringADragIsStyledAtOnce() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        let inside = select(12, component: directive, interaction: .drag)
+        await pipe.send(\.isFocused, true)
+        await pipe.send(\.selectionChange, inside)
+        await pipe.send(\.componentIntent, .reveal(source: 8))
+        await pipe.send(\.restyleChange, .refresh(facts: inside.facts, spans: []))
+        #expect(pipe.session.component.revealed == 8)
+        #expect(pipe.value(\.restyleStep)?.plan?.activeTokens == [5])
     }
 
     @Test func editsAboveARevealedDirectiveMoveItWithItsCaret() async {
@@ -629,6 +737,73 @@ struct MarkdownEditorPipelineTests {
         #expect(pipe.value(\.caret) == CaretStage(current: TextSpan(location: 2)))
         await pipe.send(\.change, update("a", externalChanged: true))
         #expect(pipe.value(\.caret) == CaretStage())
+    }
+
+    @Test func aDragRemembersWhereItBegan() async {
+        let drags = [select(9, interaction: .drag), select(20, interaction: .drag)]
+        for (end, caret) in [
+            (nil, CaretStage(current: TextSpan(location: 20), isDragging: true, previous: TextSpan(location: 4))),
+            (select(20), CaretStage(current: TextSpan(location: 20), previous: TextSpan(location: 4))),
+        ] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+            await pipe.send(\.selectionChange, each: [select(4)] + drags + [end].compactMap(\.self))
+            #expect(pipe.value(\.caret) == caret)
+        }
+        // An edit and an editor that lets go of its drag end it too.
+        for isEdit in [false, true] {
+            let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+            await pipe.send(\.selectionChange, each: drags)
+            #expect(pipe.value(\.caret)?.isDragging == true)
+            if isEdit {
+                await pipe.send(\.editChange, edited(12))
+            } else {
+                await pipe.send(\.dragCancelled)
+            }
+            #expect(pipe.value(\.caret)?.isDragging == false)
+            await pipe.send(\.selectionChange, drags[0])
+            await pipe.send(\.change, update("a"))
+            await pipe.send(\.change, update("a", externalChanged: true))
+            #expect(pipe.value(\.caret) == CaretStage())
+        }
+    }
+
+    /// A finger or a mouse button can focus the editor it goes on to drag in, so only losing the focus ends a drag.
+    @Test(arguments: [EditorPlatform.iOS, .macOS])
+    func aDragEndsWithTheFocus(platform: EditorPlatform) async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: platform)) { TestClock() }
+        await pipe.send(\.selectionChange, each: [select(4), select(9, interaction: .drag)])
+        await pipe.send(\.isFocused, true)
+        #expect(pipe.value(\.caret)?.isDragging == true)
+        #expect(pipe.heldCaret != nil)
+        await pipe.send(\.isFocused, false)
+        #expect(pipe.value(\.caret) == CaretStage(
+            current: TextSpan(location: 9), previous: TextSpan(location: 4),
+        ))
+        #expect(pipe.heldCaret == nil)
+    }
+
+    /// The shell styles a rebuild and a refresh with the caret from before the drag, too.
+    @Test func aDragHoldsTheCaretThatWasStyled() async {
+        let pipe = TestPipe(MarkdownEditorPipeline(platform: .iOS)) { TestClock() }
+        let start = StyledCaret(activeTokens: [2], context: CaretContext(location: 4))
+        await pipe.send(\.isFocused, true)
+        await pipe.send(\.selectionChange, select(4, activeTokens: [2]))
+        #expect(pipe.heldCaret == nil)
+        await pipe.send(\.selectionChange, select(9, activeTokens: [1], interaction: .drag))
+        #expect(pipe.heldCaret == start)
+        await pipe.send(\.rebuilt, rebuilt(activeTokens: [1], at: 9))
+        #expect(pipe.heldCaret == start)
+        await pipe.send(\.selectionChange, select(9, activeTokens: [1]))
+        #expect(pipe.heldCaret == nil)
+        #expect(pipe.value(\.restyleStep)?.plan?.previousActiveTokens == [2])
+        #expect(pipe.value(\.restyleStep)?.plan?.previousCaret == 4)
+        #expect(pipe.session.activeTokens == [1])
+
+        await pipe.send(\.selectionChange, select(4, interaction: .drag))
+        await pipe.send(\.dragCancelled)
+        #expect(pipe.heldCaret == nil)
+        await pipe.send(\.rebuilt, rebuilt(activeTokens: [2], at: 4))
+        #expect(pipe.session.activeTokens == [2])
     }
 
     @Test func aKeyboardMoveIsRevealedFromWhereItStarted() async {

@@ -36,6 +36,10 @@ struct MarkdownEditorPipeline {
                 writingTools: turn.writingTools,
             )
         }
+        Output(\.heldCaret, StyledCaret?.self) { turn in
+            turn.caret.isDragging
+                ? StyledCaret(activeTokens: turn.restyle.activeTokens, context: turn.restyle.caret) : nil
+        }
         Output(\.session, EditorSession.self) { turn in turn.committed }
 
         PresentationStages
@@ -109,7 +113,9 @@ struct MarkdownEditorPipeline {
             if let edit = turn.finishedEdit { return state.typing(edit) }
             switch turn.restyleChange {
             case let .focus(facts, _): return state.focusing(facts.component, showsCaret: turn.sample.showsCaret)
-            case let .refresh(facts, _, _): return state.following(facts.component)
+            case let .refresh(facts, _, _):
+                // A component can take another size at any time, and a dragged caret is only passing by.
+                return turn.sample.caret.isDragging ? (state, nil) : state.following(facts.component)
             case nil: return state.receiving(turn.componentIntent)
             }
         }
@@ -172,6 +178,7 @@ struct MarkdownEditorPipeline {
     }
 
     private var EditingStages: some Pipeline {
+        Event(\.dragCancelled)
         Event(\.editChange, PendingEditStage.Change.self)
         Event(\.finishedEdit, FinishedEdit.self)
         Scan(
@@ -180,10 +187,14 @@ struct MarkdownEditorPipeline {
         ) { state, turn in
             state.receiving(turn.editChange, isRebuilt: turn.rebuilt != nil)
         }
+        Pairwise(\.focusChange, of: \.isFocused)
         Scan(\.caret, CaretStage.self, initial: CaretStage(), reset: \.contentReset) { state, turn in
             state.receiving(
-                moved: turn.selectionChange?.selection ?? turn.finishedEdit?.selection,
+                // A drag can begin before the editor has the focus, but doesn't go on without it.
+                dragCancelled: turn.dragCancelled || turn.focusChange?.current == false,
+                edited: turn.finishedEdit?.selection,
                 rebuilt: turn.rebuilt?.selection,
+                selected: turn.selectionChange,
             )
         }
     }
@@ -218,11 +229,14 @@ struct MarkdownEditorPipeline {
             \.restyle, RestylePlanningStage.self, emits: \.restyleStep, initial: RestylePlanningStage(),
             reset: \.contentReset,
         ) { state, turn in
-            if let document = turn.rebuilt { return (.rebuilt(document), nil) }
+            if let document = turn.rebuilt {
+                return (state.rebuilding(document, isDragging: turn.sample.caret.isDragging), nil)
+            }
             let table = turn.tableStep
             let context = RestylePlanningStage.Context(
                 closedReveal: table?.closedReveal,
                 componentStep: turn.componentStep,
+                heldTokens: turn.sample.caret.isDragging ? state.activeTokens : nil,
                 platform: turn.sample.platform,
                 revealed: turn.sample.table.revealed,
                 revealedComponent: turn.sample.component.revealed,
@@ -265,7 +279,7 @@ struct MarkdownEditorPipeline {
                 )
             }
             if let facts = turn.finishedEdit?.facts ?? turn.restyleChange?.facts {
-                return state.following(facts.table)
+                return turn.sample.caret.isDragging ? (state, nil) : state.following(facts.table)
             }
             return state.receiving(turn.tableIntent, platform: turn.sample.platform)
         }

@@ -9,6 +9,8 @@ protocol EditorHost: AnyObject {
 /// Values go in, ordered actions come out. Nothing here answers a caller.
 @MainActor
 final class MarkdownEditorRuntime {
+    /// What a dragged caret leaves styled as it was. Nil if none is dragged.
+    private(set) var heldCaret: StyledCaret?
     /// Plain storage, not the observable output: SwiftUI updates the editor from
     /// inside its own tracking, and must not subscribe to every caret move.
     private(set) var session: EditorSession
@@ -23,11 +25,18 @@ final class MarkdownEditorRuntime {
         session = mounted.outputs.snapshot().session
         pipe.didCommit = { [weak self] turn, _ in
             guard let self else { return }
-            session = pipe.outputs.snapshot().session
+            let outputs = pipe.outputs.snapshot()
+            heldCaret = outputs.heldCaret
+            session = outputs.session
             for action in MarkdownEditorPipeline.EffectSnapshot(turn: turn).actions ?? [] {
                 self.host?.perform(action)
             }
         }
+    }
+
+    /// Ends a drag the platform won't end, without a caret to report.
+    func cancelDrag() {
+        pipe.send(\.dragCancelled)
     }
 
     func observe(isEditable: Bool) {

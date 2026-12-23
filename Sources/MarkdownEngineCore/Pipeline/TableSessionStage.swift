@@ -155,7 +155,7 @@ struct TableSessionStage: Equatable, Sendable {
     }
 
     /// Closes revealed source the caret has left, and hands a caret that lands in
-    /// a table's hidden source to its grid.
+    /// a table's hidden source to its grid. A drag does neither until it ends.
     func selecting(
         _ change: SelectionChange,
         isEditPending: Bool,
@@ -163,6 +163,7 @@ struct TableSessionStage: Equatable, Sendable {
         platform: EditorPlatform,
         previousCaret: Int?,
     ) -> (Self, TableStep?) {
+        guard change.interaction != .drag else { return (self, nil) }
         // The edit may have moved the revealed table, which `following` finds once it commits.
         if isEditPending, platform == .iOS || revealed != nil { return (self, nil) }
         var next = self

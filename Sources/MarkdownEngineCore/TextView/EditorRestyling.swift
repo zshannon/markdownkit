@@ -67,17 +67,45 @@ extension PlatformEditorCoordinator {
         )
     }
 
+    /// What a rebuild styles around the caret, with `revealed` as Markdown. `held` is what a drag keeps.
+    func styledCaret(
+        held: StyledCaret?,
+        in string: String,
+        revealed: RevealedSource,
+        selection: NSRange,
+        showsCaret: Bool,
+        tokens: [MarkdownToken],
+    ) -> StyledCaret {
+        guard showsCaret else { return StyledCaret() }
+        return held ?? StyledCaret(
+            activeTokens: activeIndices(
+                in: string as NSString, revealed: revealed, selection: selection, tokens: tokens,
+            ),
+            context: CaretContext(location: selection.location, string: string),
+        )
+    }
+
+    /// Where a scoped restyle takes the caret to be: a dragged one stays where it was last styled.
+    func styledCaretLocation(in view: PlatformTextView, showsCaret: Bool) -> Int {
+        guard showsCaret else { return -1 }
+        guard let held = runtime.heldCaret else { return view.mdSelectedRange.location }
+        return held.context?.location ?? -1
+    }
+
     func restyle(_ plan: RestylePlan, in view: PlatformEditorTextView) {
-        guard plan.keepsTopLine else { return apply(plan, to: view) }
-        view.keepingTopLine {
+        if plan.keepsTopLine {
+            view.keepingTopLine {
+                apply(plan, to: view)
+                #if os(macOS)
+                    if let scrollView = view.enclosingScrollView {
+                        view.recalcOverscroll(for: scrollView, forceFullLayout: false)
+                    }
+                #endif
+            }
+        } else {
             apply(plan, to: view)
-            #if os(macOS)
-                if let scrollView = view.enclosingScrollView {
-                    view.recalcOverscroll(for: scrollView, forceFullLayout: false)
-                }
-            #endif
         }
-        // The components move with the text at once, instead of with the next update.
+        // The components show and move with the text at once, instead of with the next update.
         _ = view.componentOverlays.update(in: view)
     }
 

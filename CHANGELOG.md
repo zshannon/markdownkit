@@ -128,6 +128,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checking is enabled.
 
 ### Fixed
+- Dragging the caret (iOS: with a finger or the keyboard as a trackpad) no longer changes
+  the height of the text on the way. A component or table it passes stays as it is, open
+  source stays open, and what the caret was dropped on opens once the drag ends.
+- A component is back in the same frame its source closes in, instead of leaving a gap.
+- iOS: the caret beside a block component is as tall as a line of text, not as the component.
 - Switching documents while `onDropFiles` is still storing a dropped file no
   longer inserts its markdown into the new document.
 - Typing right beside a `$$` block no longer joins the text to a line that isn't

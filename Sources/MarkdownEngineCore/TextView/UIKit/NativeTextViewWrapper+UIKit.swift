@@ -202,6 +202,8 @@
                     y: tv.contentOffset.y + tv.textContainerInset.top + 1,
                 ))
                 let topOffset = top.map { tv.caretRect(for: $0).minY - tv.contentOffset.y } ?? 0
+                // The new styling reveals nothing, not even what the drag began in.
+                tv.cancelCaretDrag()
                 coordinator.runtime.send(ComponentIntent.conceal)
                 coordinator.runtime.send(TableIntent.concealTable)
                 tv.removeAllTableOverlays(commitPendingEdits: true)
@@ -219,7 +221,9 @@
                     )
                 }
             } else if componentsChanged || contentChanged || editableChanged || fontChanged {
-                coordinator.rebuildAll(tv, revealed: coordinator.session.revealed)
+                coordinator.rebuildAll(
+                    tv, held: coordinator.runtime.heldCaret, revealed: coordinator.session.revealed,
+                )
             }
             tv.reconcileAnnotations(annotations)
         }
@@ -227,6 +231,7 @@
         public static func dismantleUIView(_ uiView: UIView, coordinator _: Coordinator) {
             guard let container = uiView as? MarkdownEditorUIContainerView else { return }
             container.detach()
+            container.textView.cancelCaretDrag()
             container.textView.cancelFileDrops()
             container.textView.cancelHighlightLayout()
             container.textView.editorController?.detachTextView(container.textView, deferUpdates: true)
