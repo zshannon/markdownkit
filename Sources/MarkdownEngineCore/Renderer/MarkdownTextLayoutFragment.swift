@@ -93,6 +93,9 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         drawLatexImages(at: point, in: context)
 
         // 3. Normal text
+        #if os(iOS) || os(visionOS)
+            stripSpellingMarks()
+        #endif
         super.draw(at: point, in: context)
 
         // 4. Task checkboxes (on top of hidden [ ]/[x] markers)
@@ -178,6 +181,50 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         }
         return nil
     }
+
+    #if os(iOS) || os(visionOS)
+
+        // MARK: - Spelling marks
+
+        /// The public attributes a search, a highlight or a link may put on top of the text, which have to stay.
+        private static let publicAttributes: Set<NSAttributedString.Key> = {
+            var keys: Set<NSAttributedString.Key> = [
+                .attachment, .backgroundColor, .baselineOffset, .font, .foregroundColor, .kern, .ligature, .link,
+                .paragraphStyle, .shadow, .strikethroughColor, .strikethroughStyle, .strokeColor, .strokeWidth,
+                .textEffect, .tracking, .underlineColor, .underlineStyle, .writingDirection,
+            ]
+            if #available(visionOS 2.0, *) {
+                keys.formUnion([.textHighlightColorScheme, .textHighlightStyle])
+            }
+            return keys
+        }()
+
+        /// UIKit's spell checker marks words with a rendering attribute that has no public name and doesn't ask the
+        /// text whether it wants it, so text with a `.spellingState` of 0 loses everything there that isn't public.
+        private func stripSpellingMarks() {
+            guard let manager = textLayoutManager, let range = fragmentNSRange, let storage = textStorage,
+                  range.location >= 0, NSMaxRange(range) <= storage.length else { return }
+            var marked: [(kept: [NSAttributedString.Key: Any], subrange: NSTextRange)] = []
+            storage.enumerateAttribute(.spellingState, in: range) { value, hidden, _ in
+                guard value as? Int == 0,
+                      let start = manager.location(manager.documentRange.location, offsetBy: hidden.location),
+                      let end = manager.location(start, offsetBy: hidden.length),
+                      let hiddenRange = NSTextRange(location: start, end: end) else { return }
+                manager.enumerateRenderingAttributes(from: start, reverse: false) { _, attributes, run in
+                    guard run.location.compare(end) == .orderedAscending else { return false }
+                    let kept = attributes.filter { Self.publicAttributes.contains($0.key) }
+                    if kept.count < attributes.count, let subrange = run.intersection(hiddenRange) {
+                        marked.append((kept, subrange))
+                    }
+                    return true
+                }
+            }
+            for (kept, subrange) in marked {
+                manager.setRenderingAttributes(kept, for: subrange)
+            }
+        }
+
+    #endif
 
     // MARK: - Embedder highlights
 

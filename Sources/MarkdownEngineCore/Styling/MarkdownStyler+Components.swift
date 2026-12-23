@@ -91,9 +91,7 @@ extension MarkdownStyler {
             paragraphSpacing: ctx.configuration.images.paragraphSpacing,
             paraRange: ctx.nsText.paragraphRange(for: token.range),
         )
-        attrs.append((token.range, [
-            .font: ctx.latexMarkerFont, .foregroundColor: PlatformColor.clear, .spellingState: 0,
-        ]))
+        attrs.append(collapsedSource(ctx: ctx, token: token))
         attrs.append(collapsedAnchor(
             advanceWidth: size.width,
             at: token.componentAnchor,
@@ -151,15 +149,21 @@ extension MarkdownStyler {
                 attrs.append((ctx.nsText.paragraphRange(for: token.range), [.paragraphStyle: uncapped]))
             }
         }
-        let sourceWidth = HeadingHelpers.textWidth(ctx.nsText.substring(with: token.range), font: ctx.latexMarkerFont)
-        attrs.append((token.range, [
-            .font: ctx.latexMarkerFont,
-            .foregroundColor: PlatformColor.clear,
-            .kern: -sourceWidth / CGFloat(token.range.length),
-            .spellingState: 0,
-        ]))
+        attrs.append(collapsedSource(ctx: ctx, token: token))
         attrs.append(collapsedAnchor(
             advanceWidth: size.width, at: token.componentAnchor, attributes: attributes, ctx: ctx, font: anchorFont,
         ))
+    }
+
+    /// The source of a component, invisible and without a width of its own, so that nothing but the space at
+    /// its anchor counts.
+    private static func collapsedSource(ctx: StylingContext, token: MarkdownToken) -> StyledRange {
+        let width = HeadingHelpers.textWidth(ctx.nsText.substring(with: token.range), font: ctx.latexMarkerFont)
+        return (token.range, [
+            .font: ctx.latexMarkerFont,
+            .foregroundColor: PlatformColor.clear,
+            .kern: -width / CGFloat(token.range.length),
+            .spellingState: 0,
+        ])
     }
 }

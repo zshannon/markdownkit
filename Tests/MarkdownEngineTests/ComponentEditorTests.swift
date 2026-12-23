@@ -271,6 +271,18 @@
             #expect(ids.count == 1)
         }
 
+        /// Whatever marks the hidden source would otherwise show next to the view.
+        @Test func aHiddenSourceIsNoWiderThanItsView() async throws {
+            let source = "::youtube{id=\(String(repeating: "abc-", count: 40))}"
+            let h = try await mount("\(source)\n\nOutro")
+            defer { h.window.close() }
+            let range = h.range(of: source)
+            try #require(h.isHidden(range))
+            let column = try #require(h.tv.textContainer?.size.width)
+            let end = try #require(h.tv.layoutBridge?.segment(at: NSMaxRange(range) - 1))
+            #expect(end.rect.maxX < column + 0.5)
+        }
+
         @Test func anInlineComponentTakesItsPlaceInTheLine() async throws {
             let h = try await mount("One :badge[Beta] two\n\n- item :badge[Tall]{height=60} end\n\nplain")
             defer { h.window.close() }

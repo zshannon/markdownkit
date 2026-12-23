@@ -209,8 +209,8 @@ extension PlatformFont {
 
 #if os(iOS) || os(visionOS)
     extension NSAttributedString.Key {
-        /// AppKit's spelling-state key. UIKit has no equivalent; the attribute is
-        /// inert there but keeps the styler's output identical across platforms.
+        /// AppKit's spelling-state key. UIKit has no equivalent and ignores it;
+        /// `MarkdownTextLayoutFragment` reads it to take spelling marks away.
         static let spellingState = NSAttributedString.Key("NSSpellingState")
     }
 #endif

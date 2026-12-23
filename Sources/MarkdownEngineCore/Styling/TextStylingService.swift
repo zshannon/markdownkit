@@ -94,10 +94,13 @@ enum TextStylingService {
             attrs[.spellingState] as? Int == 0 ? range : nil
         }
 
-        // Remove existing spelling markers before reapplying disabled ranges.
-        for disabledRange in spellingDisabledRanges {
-            layoutBridge?.removeTemporaryAttribute(.spellingState, forCharacterRange: disabledRange)
-        }
+        #if os(macOS)
+            // Remove existing spelling markers before reapplying disabled ranges. UIKit marks words with
+            // attributes of its own, which `MarkdownTextLayoutFragment` takes away when it draws.
+            for disabledRange in spellingDisabledRanges {
+                layoutBridge?.removeTemporaryAttribute(.spellingState, forCharacterRange: disabledRange)
+            }
+        #endif
 
         textView.mdTextStorage?.beginEditing()
         for disabledRange in spellingDisabledRanges {

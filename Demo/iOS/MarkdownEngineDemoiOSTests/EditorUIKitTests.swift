@@ -14,6 +14,11 @@
     import Testing
     import UIKit
 
+    private extension NSAttributedString.Key {
+        /// Stands in for the mark of UIKit's spell checker, which has no public name either.
+        static let testSpellingMark = NSAttributedString.Key("MarkdownKitTestSpellingMark")
+    }
+
     @MainActor
     @Suite("UIKit editor", .serialized)
     struct EditorUIKitTests {
@@ -1954,6 +1959,17 @@
                 attribute(.componentID, at: location).flatMap { tv.componentOverlays.box($0) }
             }
 
+            /// Draws the paragraph at `location` the way its fragment does on screen.
+            func draw(at location: Int) throws {
+                let manager = try #require(tv.textLayoutManager)
+                let range = try textRange(NSRange(location: location, length: 0))
+                manager.ensureLayout(for: range)
+                let fragment = try #require(manager.textLayoutFragment(for: range.location))
+                _ = UIGraphicsImageRenderer(size: fragment.layoutFragmentFrame.size).image { context in
+                    fragment.draw(at: .zero, in: context.cgContext)
+                }
+            }
+
             func isHidden(_ range: NSRange) -> Bool {
                 guard range.location != NSNotFound else { return false }
                 return (range.location ..< NSMaxRange(range)).allSatisfy { index in
@@ -1961,6 +1977,13 @@
                     let font: UIFont? = attribute(.font, at: index)
                     return color == .clear && ((font?.pointSize ?? 15) <= 0.2 || space(at: index) != nil)
                 }
+            }
+
+            /// Marks `range` where UIKit's spell checker does, on top of the text instead of in it. The checker
+            /// itself only runs for a real keyboard.
+            func markMisspelled(_ range: NSRange) throws {
+                let manager = try #require(tv.textLayoutManager)
+                try manager.addRenderingAttribute(.testSpellingMark, value: true, for: textRange(range))
             }
 
             func range(of string: String) -> NSRange {
@@ -1980,6 +2003,18 @@
                 if text.isEmpty { tv.deleteBackward() } else { tv.insertText(text) }
             }
 
+            /// What is drawn on top of the text at `location`.
+            func renderingAttributes(at location: Int) throws -> [NSAttributedString.Key: Any] {
+                let manager = try #require(tv.textLayoutManager)
+                let position = try textRange(NSRange(location: location, length: 0)).location
+                var found: [NSAttributedString.Key: Any] = [:]
+                manager.enumerateRenderingAttributes(from: position, reverse: false) { _, attributes, range in
+                    if range.contains(position) { found = attributes }
+                    return false
+                }
+                return found
+            }
+
             /// Runs whatever SwiftUI and the pipe have put off, without waiting on the clock.
             func settle() async {
                 for _ in 0 ..< 4 {
@@ -1988,6 +2023,12 @@
                         await Task { @MainActor in }.value
                     }
                 }
+            }
+
+            func textRange(_ range: NSRange) throws -> NSTextRange {
+                let manager = try #require(tv.textLayoutManager)
+                let start = try #require(manager.location(manager.documentRange.location, offsetBy: range.location))
+                return try #require(NSTextRange(location: start, end: manager.location(start, offsetBy: range.length)))
             }
         }
 
@@ -2403,6 +2444,76 @@
             #expect(far.isHidden == false)
             #expect(far.frame.intersects(h.tv.bounds))
             #expect(near.isHidden)
+        }
+
+        /// UIKit marks words without asking what they are, so whatever isn't prose loses the mark when it is drawn.
+        @Test func onlyProseKeepsItsSpellingMarks() async throws {
+            let h = try await mount("I recieve\n\n::video{id=/parrott-counter}\n\nRun `wrnogg` alwyas")
+            defer { h.window.isHidden = true }
+            let block = h.range(of: "::video{id=/parrott-counter}")
+            let code = h.range(of: "`wrnogg`")
+            let prose = [h.range(of: "recieve"), h.range(of: "alwyas")]
+            try #require(h.isHidden(block))
+            try h.markMisspelled(h.range(of: "parrott"))
+            try h.markMisspelled(prose[0])
+            // One mark over code and prose alike only leaves the code.
+            try h.markMisspelled(NSUnionRange(code, prose[1]))
+            for range in [block, code, prose[0]] { try h.draw(at: range.location) }
+            for location in [block.location ..< NSMaxRange(block), code.location ..< NSMaxRange(code)].joined() {
+                #expect(try h.renderingAttributes(at: location).isEmpty)
+            }
+            for location in prose.flatMap({ $0.location ..< NSMaxRange($0) }) {
+                #expect(try h.renderingAttributes(at: location)[.testSpellingMark] as? Bool == true)
+            }
+        }
+
+        @Test func publicAttributesOutliveTheSpellingMarkUnderThem() async throws {
+            let h = try await mount("Run `wrnogg` or `teh`, see [example](https://example.com) alwyas")
+            defer { h.window.isHidden = true }
+            let code = h.range(of: "wrnogg"), link = h.range(of: "example"), prose = h.range(of: "alwyas")
+            let unmarked = h.range(of: "teh")
+            let url: URL? = h.attribute(.link, at: link.location)
+            #expect(url == URL(string: "https://example.com"))
+            let manager = try #require(h.tv.textLayoutManager)
+            for range in [code, link, prose, unmarked] {
+                let textRange = try h.textRange(range)
+                manager.addRenderingAttribute(.backgroundColor, value: UIColor.yellow, for: textRange)
+                manager.addRenderingAttribute(.foregroundColor, value: UIColor.green, for: textRange)
+                manager.addRenderingAttribute(
+                    .underlineStyle, value: NSUnderlineStyle.double.rawValue, for: textRange,
+                )
+            }
+            for range in [code, link, prose] { try h.markMisspelled(range) }
+            try h.draw(at: 0)
+            for range in [code, link, prose, unmarked] {
+                for location in range.location ..< NSMaxRange(range) {
+                    let attributes = try h.renderingAttributes(at: location)
+                    #expect(attributes[.backgroundColor] as? UIColor == .yellow)
+                    #expect(attributes[.foregroundColor] as? UIColor == .green)
+                    #expect(attributes[.underlineStyle] as? Int == NSUnderlineStyle.double.rawValue)
+                    #expect(attributes[.testSpellingMark] as? Bool == (range == prose ? true : nil))
+                }
+            }
+        }
+
+        /// The word is marked while the directive is still source, before its component takes the place.
+        @Test func aTypedDirectiveLosesTheMarkItsSourceGot() async throws {
+            let source = "::video{id=/parrott-counter}"
+            let h = try await mount("")
+            defer { h.window.isHidden = true }
+            try #require(h.tv.becomeFirstResponder())
+            for character in source { h.press(String(character)) }
+            try h.markMisspelled(h.range(of: "parrott"))
+            for character in "\n\nI recieve" { h.press(String(character)) }
+            try h.markMisspelled(h.range(of: "recieve"))
+            await h.settle()
+            let directive = h.range(of: source), prose = h.range(of: "recieve")
+            try #require(h.isHidden(directive))
+            for range in [directive, prose] { try h.draw(at: range.location) }
+            for location in directive.location ..< NSMaxRange(directive) {
+                #expect(try h.renderingAttributes(at: location).isEmpty)
+            }
+            #expect(try h.renderingAttributes(at: prose.location)[.testSpellingMark] as? Bool == true)
         }
     }
 #endif
