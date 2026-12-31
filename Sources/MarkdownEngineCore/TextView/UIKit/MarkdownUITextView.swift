@@ -97,6 +97,8 @@
         var isCaretDragged = false
         /// The keyboard is a trackpad for the caret; see `+Caret.swift`.
         var isCursorFloating = false
+        /// SwiftUI is applying an update to the representable; see `+Tables.swift`.
+        var isInSwiftUIUpdate = false
         var layoutBridge: LayoutBridge?
         /// The image / link bar; see `MarkerBar.swift`.
         lazy var markerBar: MarkerBarPresenter = {
@@ -111,6 +113,8 @@
         var onHighlightsShifted: (() -> Void)?
         /// Embedder hook for pasted images; see `+Paste.swift`.
         var onPasteImage: ((UIPasteboard) -> String?)?
+        /// Focused cell fields an update closed; see `+Tables.swift`.
+        var parkedFields: [UITextField] = []
         /// Extra items for the edit menu when text is selected (the host's "Highlight").
         var selectionMenu: (() -> [EditorMenuEntry])?
         // Table grid state; see `MarkdownUITextView+Tables.swift`.

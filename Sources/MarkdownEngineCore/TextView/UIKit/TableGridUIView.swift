@@ -346,8 +346,12 @@
             guard let field else { return }
             field.delegate = nil
             if holdsKeyboard { textView?.holdKeyboard() }
-            field.resignFirstResponder()
-            field.removeFromSuperview()
+            if let textView, textView.isInSwiftUIUpdate, field.isFirstResponder {
+                textView.park(field)
+            } else {
+                field.resignFirstResponder()
+                field.removeFromSuperview()
+            }
             self.field = nil
             editingCell = nil
             updateHandleButtons()

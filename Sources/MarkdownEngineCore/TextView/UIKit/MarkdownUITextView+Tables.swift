@@ -220,5 +220,26 @@
             if keyboardKeeper.superview == nil { addSubview(keyboardKeeper) }
             keyboardKeeper.becomeFirstResponder()
         }
+
+        /// Takes a closed cell field that still has the focus out of its grid.
+        /// UIKit hands the focus on when it resigns, and a hosting view that sees
+        /// that inside SwiftUI's update reads its view graph back and meets a
+        /// cycle, so the field waits hidden here until the update has finished.
+        func park(_ field: UITextField) {
+            field.isHidden = true
+            addSubview(field)
+            parkedFields.append(field)
+            guard parkedFields.count == 1 else { return }
+            Task { @MainActor [weak self] in self?.releaseParkedFields() }
+        }
+
+        func releaseParkedFields() {
+            let fields = parkedFields
+            parkedFields = []
+            for field in fields {
+                field.resignFirstResponder()
+                field.removeFromSuperview()
+            }
+        }
     }
 #endif

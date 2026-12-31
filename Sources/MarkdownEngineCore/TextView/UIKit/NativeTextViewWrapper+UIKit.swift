@@ -123,6 +123,8 @@
         public func updateUIView(_ view: UIView, context: Context) {
             guard let container = view as? MarkdownEditorUIContainerView else { return }
             let tv = container.textView
+            tv.isInSwiftUIUpdate = true
+            defer { tv.isInSwiftUIUpdate = false }
             let coordinator = context.coordinator
             let systemWritingTools: Bool = if #available(visionOS 2.4, *) {
                 tv.isWritingToolsActive
