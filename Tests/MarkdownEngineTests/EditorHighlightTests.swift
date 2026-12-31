@@ -163,7 +163,7 @@ import Testing
             }
         }
 
-        @Test func viewportQueriesReadExistingLayoutInUTF16() throws {
+        @Test func viewportQueriesReadExistingLayoutInUTF16() {
             let content = NSTextContentStorage()
             let text = "Hello 🌍"
             content.textStorage = NSTextStorage(string: text)

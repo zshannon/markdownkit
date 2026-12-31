@@ -17,7 +17,7 @@ struct ContinuousHighlightContourTests {
         path.applyWithBlock { elementPointer in
             elementCount += 1
             let element = elementPointer.pointee
-            let pointCount: Int = switch element.type {
+            let pointCount = switch element.type {
             case .addCurveToPoint:
                 3
             case .addLineToPoint, .moveToPoint:
@@ -78,10 +78,10 @@ struct ContinuousHighlightContourTests {
         // Oversized corner radius clamps to half the adjacent edge lengths without NaN/Inf.
         let clampedPaths = ContinuousHighlightContour.paths(cornerRadius: 500, from: lines)
         #expect(clampedPaths.count == 1)
-        expectAllPathPointsFinite(try #require(clampedPaths.first))
+        try expectAllPathPointsFinite(#require(clampedPaths.first))
     }
 
-    @Test func nonOverlappingTwoLineWrapSplitsIntoDisjointPills() throws {
+    @Test func nonOverlappingTwoLineWrapSplitsIntoDisjointPills() {
         let lines = [
             CGRect(x: 250, y: 0, width: 70, height: 18),
             CGRect(x: 0, y: 22, width: 80, height: 18),
@@ -292,10 +292,9 @@ struct ContinuousHighlightContourTests {
             let expectedUnion = wrappedFrames.dropFirst().reduce(wrappedFrames[0]) { $0.union($1) }
             #expect(controller.frame(ofAnnotation: "wrapped") == expectedUnion)
 
-            let seamPoint = CGPoint(
-                x: (max(wrappedFrames[0].minX, wrappedFrames[1].minX) + min(wrappedFrames[0].maxX, wrappedFrames[1].maxX)) / 2,
-                y: wrappedFrames[1].minY,
-            )
+            let overlapMinX = max(wrappedFrames[0].minX, wrappedFrames[1].minX)
+            let overlapMaxX = min(wrappedFrames[0].maxX, wrappedFrames[1].maxX)
+            let seamPoint = CGPoint(x: (overlapMinX + overlapMaxX) / 2, y: wrappedFrames[1].minY)
             #expect(controller.annotationID(at: seamPoint) == AnyHashable("wrapped"))
 
             // `frame(ofHighlight:)` also resolves annotation highlights by highlight ID.

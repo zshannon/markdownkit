@@ -352,8 +352,8 @@
             await drainMainQueue()
             #expect(tv.highlights.first?.color == .blue)
             #expect(tv.highlights.first?.range.location == 2)
-            // The move and the recoloring wait for the same turn.
-            #expect(counter.passes == before + 1)
+            // The move and the recoloring repaint without laying out the viewport.
+            #expect(counter.passes == before)
         }
 
         @Test func switchingDocumentsLeavesTheHighlightsAlone() async throws {
@@ -375,7 +375,6 @@
             controller.onHighlightsShifted = { shifts += 1 }
             tv.textStorage.replaceCharacters(in: NSRange(location: 0, length: 0), with: "x")
             try #require(shifts == 1)
-            try #require(tv.highlightLayoutTask != nil)
 
             // The host hands over the incoming document's highlights along with its text.
             let incoming = [EditorHighlight(color: .blue, id: "b", range: NSRange(location: 0, length: 5))]
@@ -385,7 +384,6 @@
             try #require(controller.textView === tv)
             try #require(tv.string == "gamma delta epsilon")
             #expect(shifts == 1)
-            #expect(tv.highlightLayoutTask == nil)
             #expect(controller.highlights == incoming)
             await settleEditor()
             #expect(shifts == 1)

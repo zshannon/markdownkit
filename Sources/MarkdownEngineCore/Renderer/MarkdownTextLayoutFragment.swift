@@ -865,7 +865,7 @@ extension NSTextLayoutFragment {
 }
 
 /// Pure rectilinear contour builder for `.continuousBlock` multi-line highlights.
-struct ContinuousHighlightContour {
+enum ContinuousHighlightContour {
     static let edgeSnapTolerance: CGFloat = 1.5
 
     /// Groups adjacent wrapped line rects that horizontally overlap

@@ -186,8 +186,8 @@
             setContentOffset(CGPoint(x: 0, y: min(max(top, -adjustedContentInset.top), maxY)), animated: false)
         }
 
-        // TextKit draws into both view-backed and standalone layers. Repaint the
-        // existing surfaces without remeasuring text or moving the viewport.
+        /// TextKit draws into both view-backed and standalone layers. Repaint the
+        /// existing surfaces without remeasuring text or moving the viewport.
         private func invalidateHighlightDisplay() {
             func invalidateView(_ view: UIView) {
                 view.setNeedsDisplay()

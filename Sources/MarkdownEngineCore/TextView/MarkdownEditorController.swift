@@ -581,7 +581,7 @@ public final class MarkdownEditorController {
     public func frame(ofHighlight id: String) -> CGRect? {
         guard let textView,
               let h = textView.highlights.first(where: { $0.id == id })
-                  ?? textView.annotationHighlights.first(where: { $0.id == id })
+              ?? textView.annotationHighlights.first(where: { $0.id == id })
         else { return nil }
         #if os(macOS)
             guard let rect = textView.viewRect(forCharacterRange: h.range, using: textView.layoutBridge),
