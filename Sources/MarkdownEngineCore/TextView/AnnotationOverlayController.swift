@@ -56,6 +56,7 @@ final class AnnotationOverlayController {
         let color: Color
         let key: AnnotationKey
         let range: NSRange
+        let style: MarkdownHighlightStyle
     }
 
     private final class HostedEntry {
@@ -72,6 +73,8 @@ final class AnnotationOverlayController {
     }
 
     private var entries: [AnnotationKey: HostedEntry] = [:]
+    private var explicitIDByHighlightID: [String: AnyHashable] = [:]
+    private var highlightIDByExplicitID: [AnyHashable: String] = [:]
     private var lastHighlightSignatures: [HighlightSignature] = []
 
     var hasDeferredOffscreenEntries: Bool {
@@ -80,6 +83,14 @@ final class AnnotationOverlayController {
 
     var isEmpty: Bool {
         entries.isEmpty
+    }
+
+    func explicitID(forHighlightID id: String) -> AnyHashable? {
+        explicitIDByHighlightID[id]
+    }
+
+    func highlightID(forExplicitID id: AnyHashable) -> String? {
+        highlightIDByExplicitID[id]
     }
 
     private func resolveKeys(_ annotations: [MarkdownAnnotation]) -> [AnnotationKey] {
@@ -106,6 +117,8 @@ final class AnnotationOverlayController {
             entry.host.view.removeFromSuperview()
         }
         entries.removeAll()
+        explicitIDByHighlightID.removeAll()
+        highlightIDByExplicitID.removeAll()
         lastHighlightSignatures.removeAll()
     }
 
@@ -119,13 +132,27 @@ final class AnnotationOverlayController {
         let keys = resolveKeys(annotations)
 
         var newSignatures: [HighlightSignature] = []
+        var newExplicitIDByHighlightID: [String: AnyHashable] = [:]
+        var newHighlightIDByExplicitID: [AnyHashable: String] = [:]
         var activeViewKeys: Set<AnnotationKey> = []
 
         for (annotation, key) in zip(annotations, keys) {
             guard let clamped = annotation.clampedNSRange(documentLength: docLength) else {
                 continue
             }
-            newSignatures.append(HighlightSignature(color: annotation.highlight, key: key, range: clamped))
+            newSignatures.append(HighlightSignature(
+                color: annotation.highlight,
+                key: key,
+                range: clamped,
+                style: annotation.highlightStyle,
+            ))
+            if case let .explicit(explicitID, _) = key {
+                let highlightID = key.highlightId
+                newExplicitIDByHighlightID[highlightID] = explicitID
+                if newHighlightIDByExplicitID[explicitID] == nil {
+                    newHighlightIDByExplicitID[explicitID] = highlightID
+                }
+            }
 
             guard let content = annotation.content else { continue }
             activeViewKeys.insert(key)
@@ -145,10 +172,18 @@ final class AnnotationOverlayController {
             }
         }
 
+        explicitIDByHighlightID = newExplicitIDByHighlightID
+        highlightIDByExplicitID = newHighlightIDByExplicitID
+
         if newSignatures != lastHighlightSignatures {
             lastHighlightSignatures = newSignatures
             applyHighlights(newSignatures.map {
-                EditorHighlight(color: .mdVerbatim($0.color), id: $0.key.highlightId, range: $0.range)
+                EditorHighlight(
+                    color: .mdVerbatim($0.color),
+                    id: $0.key.highlightId,
+                    range: $0.range,
+                    style: $0.style,
+                )
             })
         }
 

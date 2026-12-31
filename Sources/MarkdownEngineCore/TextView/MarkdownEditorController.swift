@@ -48,6 +48,13 @@ public final class MarkdownEditorController {
     /// Set while a table cell is edited; formatting and formula buttons act on it.
     public private(set) var tableCell: TableCell?
 
+    /// Collaborative undo/redo hooks that replace native character-offset undo when set.
+    @ObservationIgnored public var collaborativeUndo: MarkdownCollaborativeUndo? {
+        didSet {
+            storedTextView?.collaborativeUndo = collaborativeUndo
+        }
+    }
+
     /// A plain click or tap landed on a highlight (its id).
     @ObservationIgnored public var onHighlightClick: ((String) -> Void)?
     /// Typing moved the highlights; read `highlights` and re-anchor them.
@@ -75,6 +82,7 @@ public final class MarkdownEditorController {
     /// What this controller has yet to tell its observers. It outlives any editor,
     /// so an update it promised survives moving to another one.
     private struct Delivery {
+        var highlightRevision = false
         var session = false
         var toolbarContent = false
         var toolbarPresence = false
@@ -129,6 +137,7 @@ public final class MarkdownEditorController {
     func attachTextView(_ next: PlatformEditorTextView, deferUpdates: Bool = false) {
         if storedTextView === next {
             next.editorController = self
+            next.collaborativeUndo = collaborativeUndo
             return
         }
         let oldValue = storedTextView
@@ -153,10 +162,12 @@ public final class MarkdownEditorController {
     private func handleTextViewChange(deferUpdates: Bool, oldValue: PlatformEditorTextView?) {
         lastStyleInput = nil
         if oldValue !== storedTextView, oldValue?.editorController === self {
+            oldValue?.collaborativeUndo = nil
             oldValue?.editorController = nil
         }
         if storedTextView == nil { storedAnnotations = [] }
         storedTextView?.editorController = self
+        storedTextView?.collaborativeUndo = collaborativeUndo
         observeEditing()
         attachHighlights()
         if deferUpdates {
@@ -202,6 +213,7 @@ public final class MarkdownEditorController {
         guard let delivery else { return }
         self.delivery = nil
         if delivery.session { apply(session) }
+        if delivery.highlightRevision { highlightRevision &+= 1 }
         if delivery.toolbarPresence { toolbarPresenceRevision &+= 1 }
         if delivery.toolbarContent { toolbarContentRevision &+= 1 }
         let refresh = refreshToolbar
@@ -485,11 +497,21 @@ public final class MarkdownEditorController {
         #endif
     }
 
+    func noteAnnotationHighlightsChanged(deferUpdates: Bool = false) {
+        if deferUpdates {
+            deliverLater { $0.highlightRevision = true }
+        } else {
+            highlightRevision &+= 1
+        }
+    }
+
     #if os(iOS) || os(visionOS)
         /// KVO misses some drag and deceleration frames. Only consumers of those
         /// frames need a display link in addition to the normal offset observation.
-        private func updateScrollPoller() {
-            guard let textView, !storedHighlights.isEmpty || onScroll != nil else {
+        func updateScrollPoller() {
+            guard let textView,
+                  !storedHighlights.isEmpty || !textView.annotationOverlays.isEmpty || onScroll != nil
+            else {
                 scrollPoller?.stop()
                 scrollPoller = nil
                 return
@@ -555,37 +577,129 @@ public final class MarkdownEditorController {
     }
 
     /// Where highlight `id` is, in the editor view's coordinates (origin top left), or nil when it
-    /// isn't in the text or its layout isn't there yet. Spans every line the highlight covers.
+    /// isn't in the text or its layout isn't there yet. On iOS this covers only lines in the viewport.
     public func frame(ofHighlight id: String) -> CGRect? {
-        guard let textView, let h = textView.highlights.first(where: { $0.id == id }) else { return nil }
+        guard let textView,
+              let h = textView.highlights.first(where: { $0.id == id })
+                  ?? textView.annotationHighlights.first(where: { $0.id == id })
+        else { return nil }
         #if os(macOS)
             guard let rect = textView.viewRect(forCharacterRange: h.range, using: textView.layoutBridge),
                   rect != .zero else { return nil }
             return rect
         #else
-            guard let bridge = textView.layoutBridge else { return nil }
-            // Measuring a highlight lays its text out, and doing that for notes far off screen (each frame
-            // while scrolling) shifted the content size under the reader: the view jumped to the end or back.
-            // So only ask about the ones within the screen's characters.
-            if let top = textView.closestPosition(to: CGPoint(
-                   x: textView.textContainerInset.left + 8,
-                   y: textView.contentOffset.y,
-               )),
-               let bottom = textView.closestPosition(to: CGPoint(
-                   x: textView.textContainerInset.left + 8,
-                   y: textView.contentOffset.y + textView.bounds.height,
-               ))
-            {
-                let first = textView.offset(from: textView.beginningOfDocument, to: top)
-                let last = textView.offset(from: textView.beginningOfDocument, to: bottom)
-                guard NSMaxRange(h.range) >= first - 200, h.range.location <= last + 200 else { return nil }
-            }
-            let box = bridge.boundingRect(forCharacterRange: h.range, in: textView.textContainer)
-            guard box != .zero else { return nil }
-            return box.offsetBy(dx: textView.textContainerInset.left - textView.bounds.minX,
-                                dy: textView.textContainerInset.top - textView.bounds.minY)
+            let frames = lineFrames(for: h, in: textView, layout: highlightLayout(in: textView))
+            guard let first = frames.first else { return nil }
+            return frames.dropFirst().reduce(first) { $0.union($1) }
         #endif
     }
+
+    /// Returns the explicit `AnyHashable` ID of the topmost visible annotation whose painted
+    /// line frames contain `pointInEditorView` and satisfy `filter`, or `nil` when none match.
+    /// Hit-tests strictly against painted per-line rectangles (never snapping blank trailing space).
+    public func annotationID(
+        at pointInEditorView: CGPoint,
+        matching filter: (AnyHashable) -> Bool = { _ in true },
+    ) -> AnyHashable? {
+        guard let textView, !textView.annotationHighlights.isEmpty else { return nil }
+        let layout = highlightLayout(in: textView)
+        for highlight in textView.annotationHighlights.reversed() {
+            guard let id = textView.annotationOverlays.explicitID(forHighlightID: highlight.id),
+                  filter(id) else { continue }
+            let frames = lineFrames(for: highlight, in: textView, layout: layout)
+            if frames.contains(where: { $0.contains(pointInEditorView) }) {
+                return id
+            }
+        }
+        return nil
+    }
+
+    /// Painted per-line rectangles for annotation `id` in the editor view's coordinates
+    /// (bridged across wrapped lines for `.continuousBlock` highlights), or empty when
+    /// absent, offscreen, or not yet laid out.
+    public func lineFrames(ofAnnotation id: AnyHashable) -> [CGRect] {
+        guard let textView,
+              let highlightID = textView.annotationOverlays.highlightID(forExplicitID: id),
+              let highlight = textView.annotationHighlights.first(where: { $0.id == highlightID })
+        else { return [] }
+        return lineFrames(for: highlight, in: textView, layout: highlightLayout(in: textView))
+    }
+
+    /// Union bounding rectangle of `lineFrames(ofAnnotation: id)` in the editor view's
+    /// coordinates, or `nil` when empty.
+    public func frame(ofAnnotation id: AnyHashable) -> CGRect? {
+        let frames = lineFrames(ofAnnotation: id)
+        guard let first = frames.first else { return nil }
+        return frames.dropFirst().reduce(first) { $0.union($1) }
+    }
+
+    private func highlightLayout(in textView: PlatformEditorTextView) -> (window: NSRange?, ensuresLayout: Bool) {
+        #if os(macOS)
+            return (nil, true)
+        #else
+            if textView.window != nil, let viewport = textView.layoutBridge?.viewportCharacterRange() {
+                // The end location is the boundary before the next fragment.
+                return (NSRange(viewport.lowerBound ..< viewport.upperBound), false)
+            }
+            let window = visibleCharacterWindow(in: textView).map {
+                NSRange(max(0, $0.lowerBound) ... $0.upperBound)
+            }
+            return (window, true)
+        #endif
+    }
+
+    private func lineFrames(
+        for highlight: EditorHighlight,
+        in textView: PlatformEditorTextView,
+        layout: (window: NSRange?, ensuresLayout: Bool),
+    ) -> [CGRect] {
+        guard let bridge = textView.layoutBridge else { return [] }
+        let targetRange = layout.window.map { NSIntersectionRange(highlight.range, $0) } ?? highlight.range
+        guard targetRange.length > 0 else { return [] }
+        let padding = max(0, textView.highlightConfig.padding)
+        let continuousPadding: CGFloat? = highlight.style == .continuousBlock ? padding : nil
+        let containerRects = bridge.lineRects(
+            forCharacterRange: targetRange,
+            continuousPadding: continuousPadding,
+            ensuresLayout: layout.ensuresLayout,
+        )
+        return containerRects.map { editorViewRect(fromContainerRect: $0, in: textView) }
+    }
+
+    #if os(macOS)
+        private func editorViewRect(fromContainerRect rect: CGRect, in textView: NativeTextView) -> CGRect {
+            let inTextView = rect.offsetBy(
+                dx: textView.textContainerOrigin.x,
+                dy: textView.textContainerOrigin.y,
+            )
+            if let scrollView = textView.enclosingScrollView {
+                return textView.convert(inTextView, to: scrollView)
+            }
+            return inTextView
+        }
+    #else
+        private func editorViewRect(fromContainerRect rect: CGRect, in textView: MarkdownUITextView) -> CGRect {
+            rect.offsetBy(
+                dx: textView.textContainerInset.left - textView.bounds.minX,
+                dy: textView.textContainerInset.top - textView.bounds.minY,
+            )
+        }
+
+        private func visibleCharacterWindow(in textView: MarkdownUITextView) -> ClosedRange<Int>? {
+            guard let top = textView.closestPosition(to: CGPoint(
+                      x: textView.textContainerInset.left + 8,
+                      y: textView.contentOffset.y,
+                  )),
+                  let bottom = textView.closestPosition(to: CGPoint(
+                      x: textView.textContainerInset.left + 8,
+                      y: textView.contentOffset.y + textView.bounds.height,
+                  ))
+            else { return nil }
+            let first = textView.offset(from: textView.beginningOfDocument, to: top)
+            let last = textView.offset(from: textView.beginningOfDocument, to: bottom)
+            return min(first, last) - 200 ... max(first, last) + 200
+        }
+    #endif
 
     private func observeEditing() {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -801,6 +915,105 @@ public final class MarkdownEditorController {
         #else
             textView?.selectedRange
         #endif
+    }
+
+    /// Applies non-overlapping UTF-16 `edits` atomically in descending order,
+    /// preserving relative selection, restyling only affected paragraphs, and
+    /// keeping the SwiftUI binding synchronized without a full reload.
+    @discardableResult
+    public func applyEdits(_ edits: [MarkdownTextEdit], registersUndo: Bool = false) -> Bool {
+        guard let textView, let storage = textView.mdTextStorage, !session.table.isEditing,
+              !textView.mdHasMarkedText else { return false }
+        guard !edits.isEmpty else { return true }
+
+        let originalLength = storage.length
+        guard let descendingEdits = MarkdownTextEdit.validatedDescending(
+            documentLength: originalLength,
+            edits: edits,
+        ) else {
+            return false
+        }
+
+        let originalSelection = textView.mdSelectedRange
+        let shouldRegisterUndo = registersUndo && collaborativeUndo == nil
+        let originalNS = storage.string as NSString
+        let beforeFences = FenceCensus(in: originalNS)
+        let finalRanges = MarkdownTextEdit.finalRanges(for: descendingEdits)
+        let inverseEdits = shouldRegisterUndo
+            ? MarkdownTextEdit.inverseEdits(for: descendingEdits, in: originalNS)
+            : []
+        let totalDelta = descendingEdits.reduce(0) { partial, edit in
+            partial + edit.replacement.utf16.count - edit.range.length
+        }
+        let nextSelection = MarkdownTextEdit.shiftedSelection(
+            applying: descendingEdits,
+            resultingLength: originalLength + totalDelta,
+            to: originalSelection,
+        )
+
+        let tracker = textView.mdEditTracker
+        let applyBatch = {
+            let mutate = {
+                storage.beginEditing()
+                for edit in descendingEdits {
+                    storage.replaceCharacters(in: edit.range, with: edit.replacement)
+                }
+                storage.endEditing()
+                textView.setSelectedRange(nextSelection)
+            }
+            if let tracker {
+                tracker.withStorageMutation(mutate)
+            } else {
+                mutate()
+            }
+
+            if shouldRegisterUndo, let undoManager = textView.undoManager {
+                let isReplaying = undoManager.isUndoing || undoManager.isRedoing
+                #if os(macOS)
+                    if !isReplaying { textView.breakUndoCoalescing() }
+                #endif
+                undoManager.registerUndo(withTarget: self) { controller in
+                    controller.applyEdits(inverseEdits, registersUndo: true)
+                }
+                #if os(macOS)
+                    if !isReplaying { textView.breakUndoCoalescing() }
+                #endif
+            }
+
+            textView.markerBar.textDidChange()
+            #if os(macOS)
+                textView.needsFullLayoutOnClamp = true
+                textView.refreshPlaceholderVisibility()
+            #endif
+
+            let updatedText = textView.string
+            if let tracker {
+                let updatedNS = updatedText as NSString
+                tracker.adoptNativeBaseline(updatedText)
+                let afterFences = FenceCensus(in: updatedNS)
+                let restyleRanges = afterFences == beforeFences
+                    ? MarkdownTextEdit.affectedParagraphRanges(for: finalRanges, in: updatedNS)
+                    : [NSRange(location: 0, length: updatedNS.length)]
+                tracker.restyleParagraphs(restyleRanges, in: textView)
+                #if os(macOS)
+                    textView.updateWideTableOverlays()
+                    if let scrollView = textView.enclosingScrollView {
+                        textView.recalcOverscroll(for: scrollView, forceFullLayout: false)
+                        (scrollView as? ClampedScrollView)?.clampToInsets()
+                    }
+                #endif
+                tracker.runtime.present(PresentationWork(controller: true))
+            }
+        }
+
+        if let tracker {
+            tracker.runtime.withDeferredPresentation(applyBatch)
+            tracker.syncBindingIfNeeded(textView.string)
+        } else {
+            applyBatch()
+        }
+        refreshBlockStyle()
+        return true
     }
 
     /// Replaces the selection with `text` (raw markdown) as one undoable

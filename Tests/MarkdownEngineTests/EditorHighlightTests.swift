@@ -67,6 +67,29 @@ import Testing
     @MainActor
     @Suite("Editor highlights are drawn")
     struct EditorHighlightDrawingTests {
+        @Test func highlightBleedIsHorizontalAndIndependentOfHighlightPresence() throws {
+            let view = NativeTextView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+            let manager = try #require(view.textLayoutManager)
+            manager.delegate = view.layoutDelegate
+            view.string = "Plain text"
+            func surface() throws -> CGRect {
+                manager.ensureLayout(for: manager.documentRange)
+                let fragment = manager.textLayoutFragment(for: manager.documentRange.location)
+                return try #require(fragment as? MarkdownTextLayoutFragment).renderingSurfaceBounds
+            }
+
+            let original = try surface()
+            let highlight = EditorHighlight(color: .yellow, id: "h", range: NSRange(location: 0, length: 5))
+            view.highlights = [highlight]
+            #expect(try surface() == original)
+            view.highlights = []
+            #expect(try surface() == original)
+
+            view.highlightConfig = MarkdownHighlightConfig(padding: 6)
+            let extra = 6 + ContinuousHighlightContour.edgeSnapTolerance + 1 - 4
+            #expect(try surface() == original.insetBy(dx: -extra, dy: 0))
+        }
+
         @Test func highlightPaintsBehindTheText() throws {
             let viewport = CGSize(width: 500, height: 200)
             let scrollView = ClampedScrollView(frame: CGRect(origin: .zero, size: viewport))
@@ -138,6 +161,32 @@ import Testing
             func textViewportLayoutControllerWillLayout(_: NSTextViewportLayoutController) {
                 passes += 1
             }
+        }
+
+        @Test func viewportQueriesReadExistingLayoutInUTF16() throws {
+            let content = NSTextContentStorage()
+            let text = "Hello 🌍"
+            content.textStorage = NSTextStorage(string: text)
+            let manager = NSTextLayoutManager()
+            content.addTextLayoutManager(manager)
+            manager.textContainer = NSTextContainer(size: CGSize(width: 400, height: 200))
+            let counter = ViewportCounter()
+            let viewport = manager.textViewportLayoutController
+            viewport.delegate = counter
+            let bridge = LayoutBridge(manager)
+            defer { withExtendedLifetime(content) {} }
+
+            let range = NSRange(location: 0, length: text.utf16.count)
+            #expect(bridge.viewportCharacterRange() == nil)
+            #expect(bridge.lineRects(forCharacterRange: range, ensuresLayout: false).isEmpty)
+            #expect(counter.passes == 0)
+
+            viewport.layoutViewport()
+            #expect(bridge.viewportCharacterRange() == 0 ... text.utf16.count)
+            let cached = bridge.lineRects(forCharacterRange: range, ensuresLayout: false)
+            #expect(cached.count == 1)
+            #expect(cached == bridge.lineRects(forCharacterRange: range))
+            #expect(counter.passes == 1)
         }
 
         @Test func oneViewportPassPerBatchAndNoneInsideStorageEditing() async throws {

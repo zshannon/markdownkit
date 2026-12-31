@@ -114,7 +114,7 @@
             )
             apply(configuration, to: tv)
             coordinator.runtime.withDeferredPresentation { coordinator.load(text, into: tv) }
-            tv.reconcileAnnotations(annotations)
+            tv.reconcileAnnotations(annotations, deferUpdates: true)
             let container = MarkdownEditorUIContainerView(textView: tv)
             container.attach(controller: effectiveController)
             return container
@@ -184,9 +184,8 @@
                 if documentChanged {
                     tv.undoManager?.removeAllActions(withTarget: tv)
                     tv.cancelFileDrops()
-                    tv.cancelHighlightLayout()
                     tv.componentOverlays.removeAll()
-                    tv.removeAllAnnotationOverlays()
+                    tv.removeAllAnnotationOverlays(deferUpdates: true)
                 }
                 tv.discardTableOverlays()
                 if documentChanged {
@@ -225,7 +224,7 @@
                     tv, held: coordinator.runtime.heldCaret, revealed: coordinator.session.revealed,
                 )
             }
-            tv.reconcileAnnotations(annotations)
+            tv.reconcileAnnotations(annotations, deferUpdates: true)
         }
 
         public static func dismantleUIView(_ uiView: UIView, coordinator _: Coordinator) {
@@ -233,7 +232,6 @@
             container.detach()
             container.textView.cancelCaretDrag()
             container.textView.cancelFileDrops()
-            container.textView.cancelHighlightLayout()
             container.textView.editorController?.detachTextView(container.textView, deferUpdates: true)
         }
 

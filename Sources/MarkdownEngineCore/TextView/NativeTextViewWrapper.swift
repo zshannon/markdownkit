@@ -345,7 +345,7 @@
             }
             context.coordinator.setScrollViewObservers([frameObserver, boundsObserver])
             reconcileHeader(coordinator: context.coordinator, textView: textView)
-            textView.reconcileAnnotations(annotations)
+            textView.reconcileAnnotations(annotations, deferUpdates: true)
             if toolbarConfiguration != nil {
                 let toolbarHost = MarkdownToolbarAppKitHost(scrollView: scrollView, textView: textView)
                 context.coordinator.toolbarHost = toolbarHost
@@ -519,7 +519,7 @@
                     let fullRange = NSRange(location: 0, length: (textView.string as NSString).length)
                     coordinator.restyleParagraphs([fullRange], in: textView)
                 }
-                textView.reconcileAnnotations(annotations)
+                textView.reconcileAnnotations(annotations, deferUpdates: true)
                 return
             }
             let wasInitiallyFormatted = coordinator.session.hasStyledDocument
@@ -537,7 +537,7 @@
                 // Drop old document's component, wide-table and annotation overlays synchronously.
                 textView.componentOverlays.removeAll()
                 textView.discardWideTableOverlays()
-                textView.removeAllAnnotationOverlays()
+                textView.removeAllAnnotationOverlays(deferUpdates: true)
                 // Park at top during the rebuild; the new document's own saved offset
                 // (if any) is restored after its height is known (see below).
                 nsView.contentView.scroll(to: CGPoint(x: 0, y: -nsView.contentInsets.top))
@@ -581,7 +581,7 @@
             }
             // Document rebuilds bypass textDidChange — re-derive emptiness here.
             textView.refreshPlaceholderVisibility()
-            textView.reconcileAnnotations(annotations)
+            textView.reconcileAnnotations(annotations, deferUpdates: true)
         }
 
         public static func dismantleNSView(_ nsView: NSScrollView, coordinator: Coordinator) {

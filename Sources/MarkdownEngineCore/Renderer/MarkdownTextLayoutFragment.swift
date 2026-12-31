@@ -67,10 +67,13 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
             bounds.origin.x = -layoutFragmentFrame.origin.x
             bounds.size.width = containerWidth
         }
-        if hasIntersectingHighlight {
-            let pad = max(0, fromHost { $0.mdHighlightConfig.padding } ?? 0) + 1
-            bounds = bounds.insetBy(dx: -pad, dy: -pad)
-        }
+        // Changing a fragment's vertical surface when a highlight toggles shifts the viewport.
+        let highlightHorizontalBleed = max(
+            4,
+            max(0, fromHost { $0.mdHighlightConfig.padding } ?? 0)
+                + ContinuousHighlightContour.edgeSnapTolerance + 1,
+        )
+        bounds = bounds.insetBy(dx: -highlightHorizontalBleed, dy: 0)
         if let width = componentErrorWidth { bounds.size.width += width }
         // Extend bounds to cover block images that render below the text line
         // (visibleSource mode uses paragraphSpacing to create space for the image).
@@ -228,34 +231,6 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
 
     // MARK: - Embedder highlights
 
-    private var hasIntersectingHighlight: Bool {
-        guard let highlights = fromHost({ $0.mdHighlights }), !highlights.isEmpty,
-              let frag = fragmentNSRange else { return false }
-        return highlights.contains { NSIntersectionRange($0.range, frag).length > 0 }
-    }
-
-    /// Maximum cap height and positive descent across visible fonts in `range`.
-    private func highlightFontMetrics(in range: NSRange,
-                                      fallback: PlatformFont) -> (capHeight: CGFloat, descent: CGFloat)
-    {
-        guard let ts = textStorage, range.location >= 0, NSMaxRange(range) <= ts.length, range.length > 0 else {
-            return (fallback.capHeight, abs(fallback.descender))
-        }
-        var maxCapHeight: CGFloat = 0
-        var maxDescent: CGFloat = 0
-        var foundVisibleFont = false
-        ts.enumerateAttribute(.font, in: range, options: []) { value, _, _ in
-            guard let font = value as? PlatformFont, font.pointSize > 0.5 else { return }
-            foundVisibleFont = true
-            maxCapHeight = max(maxCapHeight, font.capHeight)
-            maxDescent = max(maxDescent, abs(font.descender))
-        }
-        if !foundVisibleFont {
-            return (fallback.capHeight, abs(fallback.descender))
-        }
-        return (maxCapHeight, maxDescent)
-    }
-
     private func drawHighlights(at point: CGPoint, in context: CGContext) {
         guard let highlights = fromHost({ $0.mdHighlights }), !highlights.isEmpty,
               let frag = fragmentNSRange,
@@ -264,38 +239,37 @@ final class MarkdownTextLayoutFragment: NSTextLayoutFragment {
         guard !hits.isEmpty else { return }
         mdPushGraphicsContext(context)
         defer { mdPopGraphicsContext() }
+        let padding = max(0, config.padding)
+        let radius = max(0, config.cornerRadius)
         for highlight in hits {
-            let clipped = NSIntersectionRange(highlight.range, frag)
-            guard clipped.length > 0 else { continue }
-            let local = NSRange(location: clipped.location - frag.location, length: clipped.length)
-            for line in textLineFragments {
-                let lr = line.characterRange
-                let part = NSIntersectionRange(local, lr)
-                guard part.length > 0 else { continue }
-                let tb = line.typographicBounds
-                let x0 = line.locationForCharacter(at: part.location).x
-                let x1 = NSMaxRange(part) >= NSMaxRange(lr) ? tb.width : line.locationForCharacter(at: NSMaxRange(part))
-                    .x
-                let rawWidth = abs(x1 - x0)
-                guard rawWidth > 0 else { continue }
-                let docPart = NSRange(location: frag.location + part.location, length: part.length)
-                let (maxCapHeight, maxDescent) = highlightFontMetrics(in: docPart, fallback: baseFont)
-                let padding = max(0, config.padding)
-                let radius = max(0, config.cornerRadius)
-                let baselineY = point.y + tb.origin.y + line.glyphOrigin.y
-                let topY = baselineY - maxCapHeight - padding
-                let bottomY = baselineY + maxDescent + padding
-                let rect = CGRect(
-                    x: point.x + tb.origin.x + min(x0, x1) - padding,
-                    y: topY,
-                    width: rawWidth + padding * 2,
-                    height: max(1, bottomY - topY),
+            let lineRects = highlightLineRects(
+                forDocumentRange: highlight.range,
+                origin: point,
+                padding: padding,
+            )
+            guard !lineRects.isEmpty else { continue }
+            switch highlight.style {
+            case .continuousBlock:
+                let paths = ContinuousHighlightContour.paths(
+                    cornerRadius: radius,
+                    from: lineRects,
                 )
+                guard !paths.isEmpty else { continue }
+                context.saveGState()
                 highlight.color.setFill()
-                let path = radius > 0
-                    ? PlatformBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
-                    : PlatformBezierPath(rect: rect)
-                path.fill()
+                for path in paths {
+                    context.addPath(path)
+                    context.fillPath()
+                }
+                context.restoreGState()
+            case .line:
+                highlight.color.setFill()
+                for rect in lineRects {
+                    let path = radius > 0
+                        ? PlatformBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+                        : PlatformBezierPath(rect: rect)
+                    path.fill()
+                }
             }
         }
     }
@@ -809,5 +783,328 @@ final class MarkdownLayoutManagerDelegate: NSObject, NSTextLayoutManagerDelegate
             ])
         }
         return fragment
+    }
+}
+
+// MARK: - Continuous highlight geometry
+
+extension NSTextLayoutFragment {
+    /// Painted per-line highlight rectangles for `range` (document UTF-16 coordinates),
+    /// anchored at `origin` (`point` during drawing or `layoutFragmentFrame.origin` in container space).
+    func highlightLineRects(
+        forDocumentRange range: NSRange,
+        origin: CGPoint,
+        padding: CGFloat,
+    ) -> [CGRect] {
+        guard let tcs = textLayoutManager?.textContentManager as? NSTextContentStorage else { return [] }
+        let start = tcs.offset(from: tcs.documentRange.location, to: rangeInElement.location)
+        let end = tcs.offset(from: tcs.documentRange.location, to: rangeInElement.endLocation)
+        guard start != NSNotFound, end != NSNotFound, end > start else { return [] }
+        let frag = NSRange(location: start, length: end - start)
+        let clipped = NSIntersectionRange(range, frag)
+        guard clipped.length > 0 else { return [] }
+
+        let fallbackFont = (textLayoutManager?.delegate as? MarkdownLayoutManagerDelegate)?.baseFont
+            ?? .systemFont(ofSize: PlatformFont.systemFontSize)
+        let storage = tcs.textStorage
+        let local = NSRange(location: clipped.location - frag.location, length: clipped.length)
+        let clampedPadding = max(0, padding)
+        var rects: [CGRect] = []
+        for line in textLineFragments {
+            let lr = line.characterRange
+            let part = NSIntersectionRange(local, lr)
+            guard part.length > 0 else { continue }
+            let tb = line.typographicBounds
+            let x0 = line.locationForCharacter(at: part.location).x
+            let x1 = NSMaxRange(part) >= NSMaxRange(lr)
+                ? tb.width
+                : line.locationForCharacter(at: NSMaxRange(part)).x
+            let rawWidth = abs(x1 - x0)
+            guard rawWidth > 0 else { continue }
+            let docPart = NSRange(location: frag.location + part.location, length: part.length)
+            let (maxCapHeight, maxDescent) = Self.mdHighlightFontMetrics(
+                fallback: fallbackFont,
+                in: docPart,
+                storage: storage,
+            )
+            let baselineY = origin.y + tb.origin.y + line.glyphOrigin.y
+            let topY = baselineY - maxCapHeight - clampedPadding
+            let bottomY = baselineY + maxDescent + clampedPadding
+            rects.append(CGRect(
+                x: origin.x + tb.origin.x + min(x0, x1) - clampedPadding,
+                y: topY,
+                width: rawWidth + clampedPadding * 2,
+                height: max(1, bottomY - topY),
+            ))
+        }
+        return rects
+    }
+
+    private static func mdHighlightFontMetrics(
+        fallback: PlatformFont,
+        in range: NSRange,
+        storage: NSTextStorage?,
+    ) -> (capHeight: CGFloat, descent: CGFloat) {
+        guard let storage, range.location >= 0, NSMaxRange(range) <= storage.length, range.length > 0 else {
+            return (fallback.capHeight, abs(fallback.descender))
+        }
+        var maxCapHeight: CGFloat = 0
+        var maxDescent: CGFloat = 0
+        var foundVisibleFont = false
+        storage.enumerateAttribute(.font, in: range, options: []) { value, _, _ in
+            guard let font = value as? PlatformFont, font.pointSize > 0.5 else { return }
+            foundVisibleFont = true
+            maxCapHeight = max(maxCapHeight, font.capHeight)
+            maxDescent = max(maxDescent, abs(font.descender))
+        }
+        if !foundVisibleFont {
+            return (fallback.capHeight, abs(fallback.descender))
+        }
+        return (maxCapHeight, maxDescent)
+    }
+}
+
+/// Pure rectilinear contour builder for `.continuousBlock` multi-line highlights.
+struct ContinuousHighlightContour {
+    static let edgeSnapTolerance: CGFloat = 1.5
+
+    /// Groups adjacent wrapped line rects that horizontally overlap
+    /// (`min(a.maxX, b.maxX) > max(a.minX, b.minX)`), splitting non-overlapping wraps
+    /// into separate groups so they render as distinct pills instead of a bowtie.
+    static func continuousBlockGroups(from lineRects: [CGRect]) -> [[CGRect]] {
+        let valid = lineRects.filter { rect in
+            !rect.isNull && !rect.isInfinite
+                && rect.minX.isFinite && rect.minY.isFinite
+                && rect.width.isFinite && rect.height.isFinite
+                && rect.width > 0 && rect.height > 0
+        }
+        guard !valid.isEmpty else { return [] }
+        let ordered = valid.sorted { lhs, rhs in
+            lhs.minY != rhs.minY ? lhs.minY < rhs.minY : lhs.minX < rhs.minX
+        }
+
+        var groups: [[CGRect]] = []
+        var current = [ordered[0]]
+        for rect in ordered.dropFirst() {
+            if let previous = current.last,
+               min(previous.maxX, rect.maxX) > max(previous.minX, rect.minX)
+            {
+                current.append(rect)
+            } else {
+                groups.append(current)
+                current = [rect]
+            }
+        }
+        groups.append(current)
+        return groups
+    }
+
+    /// Bridges vertical gaps between adjacent lines in an overlapping group at
+    /// `seamY = (line[i].maxY + line[i + 1].minY) / 2` so consecutive lines meet seamlessly.
+    static func bridgedLines(for group: [CGRect]) -> [CGRect] {
+        guard group.count > 1 else { return group }
+        var topYs = group.map(\.minY)
+        var bottomYs = group.map(\.maxY)
+        for index in 0 ..< (group.count - 1) {
+            let seamY = (group[index].maxY + group[index + 1].minY) / 2
+            bottomYs[index] = max(topYs[index], seamY)
+            topYs[index + 1] = min(bottomYs[index + 1], seamY)
+        }
+        return group.indices.map { index in
+            let rect = group[index]
+            let topY = topYs[index]
+            let bottomY = max(topY, bottomYs[index])
+            return CGRect(x: rect.minX, y: topY, width: rect.width, height: bottomY - topY)
+        }
+    }
+
+    /// Snaps near-flush left (`minX`) and right (`maxX`) edges within `tolerance` across
+    /// contiguous lines in a group, expanding outward (`min` on left, `max` on right)
+    /// so glyphs stay covered and horizontal overlap is preserved.
+    static func snappedLines(
+        for group: [CGRect],
+        tolerance: CGFloat = edgeSnapTolerance,
+    ) -> [CGRect] {
+        guard group.count > 1, tolerance > 0 else { return group }
+        var lefts = group.map(\.minX)
+        var rights = group.map(\.maxX)
+
+        snapEdgeRuns(&lefts, preferMaximum: false, tolerance: tolerance)
+        snapEdgeRuns(&rights, preferMaximum: true, tolerance: tolerance)
+
+        return group.indices.map { index in
+            let rect = group[index]
+            let minX = lefts[index]
+            let maxX = max(minX, rights[index])
+            return CGRect(x: minX, y: rect.minY, width: maxX - minX, height: rect.height)
+        }
+    }
+
+    /// Traces the closed clockwise rectilinear polygon contour for an overlapping group,
+    /// bridging seams, snapping near-flush X edges, and pruning collinear vertices.
+    static func contourPoints(
+        for group: [CGRect],
+        snapTolerance: CGFloat = edgeSnapTolerance,
+    ) -> [CGPoint] {
+        let slabs = snappedLines(for: bridgedLines(for: group), tolerance: snapTolerance)
+        guard !slabs.isEmpty else { return [] }
+
+        var raw: [CGPoint] = []
+        raw.reserveCapacity(slabs.count * 4)
+        raw.append(CGPoint(x: slabs[0].minX, y: slabs[0].minY))
+        raw.append(CGPoint(x: slabs[0].maxX, y: slabs[0].minY))
+
+        for index in slabs.indices {
+            raw.append(CGPoint(x: slabs[index].maxX, y: slabs[index].maxY))
+            if index + 1 < slabs.count, slabs[index + 1].maxX != slabs[index].maxX {
+                raw.append(CGPoint(x: slabs[index + 1].maxX, y: slabs[index].maxY))
+            }
+        }
+
+        let last = slabs[slabs.count - 1]
+        raw.append(CGPoint(x: last.minX, y: last.maxY))
+
+        for index in slabs.indices.reversed() {
+            raw.append(CGPoint(x: slabs[index].minX, y: slabs[index].minY))
+            if index > 0, slabs[index - 1].minX != slabs[index].minX {
+                raw.append(CGPoint(x: slabs[index - 1].minX, y: slabs[index].minY))
+            }
+        }
+
+        return pruneCollinearPoints(raw)
+    }
+
+    /// Builds a rounded closed `CGPath` from rectilinear polygon vertices, rounding every
+    /// convex outer and concave inner 90° vertex with radius clamped to
+    /// `min(cornerRadius, prevEdgeLength / 2, nextEdgeLength / 2)`.
+    static func path(cornerRadius: CGFloat, forPoints points: [CGPoint]) -> CGPath {
+        let path = CGMutablePath()
+        guard points.count >= 3 else { return path }
+
+        let radius = max(0, cornerRadius)
+        guard radius > 0.001 else {
+            path.move(to: points[0])
+            for point in points.dropFirst() {
+                path.addLine(to: point)
+            }
+            path.closeSubpath()
+            return path
+        }
+
+        let count = points.count
+        let start = CGPoint(
+            x: (points[count - 1].x + points[0].x) / 2,
+            y: (points[count - 1].y + points[0].y) / 2,
+        )
+        path.move(to: start)
+        for index in 0 ..< count {
+            let previous = points[(index - 1 + count) % count]
+            let current = points[index]
+            let next = points[(index + 1) % count]
+            let previousLength = hypot(current.x - previous.x, current.y - previous.y)
+            let nextLength = hypot(next.x - current.x, next.y - current.y)
+            let clamped = min(radius, previousLength / 2, nextLength / 2)
+            if clamped.isFinite, clamped > 0.001 {
+                let nextMidpoint = CGPoint(
+                    x: (current.x + next.x) / 2,
+                    y: (current.y + next.y) / 2,
+                )
+                path.addArc(tangent1End: current, tangent2End: nextMidpoint, radius: clamped)
+            } else {
+                path.addLine(to: current)
+            }
+        }
+        path.closeSubpath()
+        return path
+    }
+
+    /// Builds one rounded continuous-block `CGPath` per overlapping group in `lineRects`.
+    static func paths(
+        cornerRadius: CGFloat,
+        from lineRects: [CGRect],
+        snapTolerance: CGFloat = edgeSnapTolerance,
+    ) -> [CGPath] {
+        continuousBlockGroups(from: lineRects).compactMap { group in
+            let points = contourPoints(for: group, snapTolerance: snapTolerance)
+            guard points.count >= 3 else { return nil }
+            return path(cornerRadius: cornerRadius, forPoints: points)
+        }
+    }
+
+    private static func snapEdgeRuns(
+        _ values: inout [CGFloat],
+        preferMaximum: Bool,
+        tolerance: CGFloat,
+    ) {
+        guard values.count > 1 else { return }
+        var runStart = 0
+        var runMin = values[0]
+        var runMax = values[0]
+        for index in 1 ..< values.count {
+            let candidate = values[index]
+            let nextMin = min(runMin, candidate)
+            let nextMax = max(runMax, candidate)
+            if nextMax - nextMin <= tolerance {
+                runMin = nextMin
+                runMax = nextMax
+            } else {
+                let target = preferMaximum ? runMax : runMin
+                for cursor in runStart ..< index {
+                    values[cursor] = target
+                }
+                runStart = index
+                runMin = candidate
+                runMax = candidate
+            }
+        }
+        let target = preferMaximum ? runMax : runMin
+        for cursor in runStart ..< values.count {
+            values[cursor] = target
+        }
+    }
+
+    private static func pruneCollinearPoints(_ raw: [CGPoint]) -> [CGPoint] {
+        let epsilon: CGFloat = 1e-4
+        var points: [CGPoint] = []
+        points.reserveCapacity(raw.count)
+        for point in raw {
+            if let last = points.last,
+               abs(last.x - point.x) <= epsilon,
+               abs(last.y - point.y) <= epsilon
+            {
+                continue
+            }
+            points.append(point)
+        }
+        while points.count > 1,
+              let first = points.first,
+              let last = points.last,
+              abs(first.x - last.x) <= epsilon,
+              abs(first.y - last.y) <= epsilon
+        {
+            points.removeLast()
+        }
+
+        var changed = true
+        while changed, points.count >= 3 {
+            changed = false
+            var kept: [CGPoint] = []
+            kept.reserveCapacity(points.count)
+            let count = points.count
+            for index in 0 ..< count {
+                let previous = points[(index - 1 + count) % count]
+                let current = points[index]
+                let next = points[(index + 1) % count]
+                let sameX = abs(previous.x - current.x) <= epsilon && abs(current.x - next.x) <= epsilon
+                let sameY = abs(previous.y - current.y) <= epsilon && abs(current.y - next.y) <= epsilon
+                if sameX || sameY {
+                    changed = true
+                } else {
+                    kept.append(current)
+                }
+            }
+            points = kept
+        }
+        return points
     }
 }

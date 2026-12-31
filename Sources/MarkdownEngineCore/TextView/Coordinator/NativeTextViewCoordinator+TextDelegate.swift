@@ -175,7 +175,10 @@
         /// An editor inside a component keeps its own history. The window's belongs to the text around it,
         /// which undoes what the component wrote by replacing this editor's contents.
         func undoManager(for view: NSTextView) -> UndoManager? {
-            (view as? NativeTextView)?.isInComponent == true ? ownUndoManager : view.nextResponder?.undoManager
+            if let proxy = (view as? NativeTextView)?.collaborativeUndoProxy {
+                return proxy
+            }
+            return (view as? NativeTextView)?.isInComponent == true ? ownUndoManager : view.nextResponder?.undoManager
         }
 
         func textView(_: NSTextView, clickedOnLink link: Any, at _: Int) -> Bool {

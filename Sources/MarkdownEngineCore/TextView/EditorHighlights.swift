@@ -20,11 +20,29 @@ public struct EditorHighlight: Hashable, Identifiable, Sendable {
     public let id: String
     /// UTF-16 range in the markdown source.
     public var range: NSRange
+    public var style: MarkdownHighlightStyle
+
+    public init(
+        color: PlatformColor,
+        id: String,
+        range: NSRange,
+        style: MarkdownHighlightStyle = .line,
+    ) {
+        self.color = color
+        self.id = id
+        self.range = range
+        self.style = style
+    }
 }
 
 extension EditorHighlight {
-    public init(id: String, range: NSRange, color: PlatformColor) {
-        self.init(color: color, id: id, range: range)
+    public init(
+        id: String,
+        range: NSRange,
+        color: PlatformColor,
+        style: MarkdownHighlightStyle = .line,
+    ) {
+        self.init(color: color, id: id, range: range, style: style)
     }
 
     /// Where this highlight is after `edit` replaced `oldLength` characters at `edit.location` with

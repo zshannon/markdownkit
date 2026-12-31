@@ -76,6 +76,12 @@ extension PlatformColor {
 
 // MARK: - Highlight configuration
 
+/// Visual contour style used when painting behind-text highlights.
+public enum MarkdownHighlightStyle: Equatable, Hashable, Sendable {
+    case continuousBlock
+    case line
+}
+
 /// Corner radius and padding applied when painting behind-text highlights.
 public struct MarkdownHighlightConfig: Equatable, Sendable {
     public var cornerRadius: CGFloat
@@ -102,21 +108,25 @@ public typealias HighlightConfig = MarkdownHighlightConfig
 /// highlights unless `.fixedSize()` or `.frame(...)` is applied.
 public struct MarkdownAnnotation {
     public let alignment: Alignment
-    let content: AnyView?
     public let highlight: Color
+    public var highlightStyle: MarkdownHighlightStyle
     public let id: AnyHashable?
     public let range: Range<Int>
+
+    let content: AnyView?
 
     public init(
         _ range: Range<Int>,
         id: AnyHashable? = nil,
         highlight: Color,
+        highlightStyle: MarkdownHighlightStyle = .line,
         alignment: Alignment = .center,
         @ViewBuilder content: () -> some View,
     ) {
         self.range = range
         self.id = id
         self.highlight = highlight
+        self.highlightStyle = highlightStyle
         self.alignment = alignment
         self.content = AnyView(content())
     }
@@ -125,6 +135,7 @@ public struct MarkdownAnnotation {
         _ range: ClosedRange<Int>,
         id: AnyHashable? = nil,
         highlight: Color,
+        highlightStyle: MarkdownHighlightStyle = .line,
         alignment: Alignment = .center,
         @ViewBuilder content: () -> some View,
     ) {
@@ -132,6 +143,7 @@ public struct MarkdownAnnotation {
         self.range = range.lowerBound ..< upper
         self.id = id
         self.highlight = highlight
+        self.highlightStyle = highlightStyle
         self.alignment = alignment
         self.content = AnyView(content())
     }
@@ -140,10 +152,12 @@ public struct MarkdownAnnotation {
         _ range: Range<Int>,
         id: AnyHashable? = nil,
         highlight: Color,
+        highlightStyle: MarkdownHighlightStyle = .line,
     ) {
         self.range = range
         self.id = id
         self.highlight = highlight
+        self.highlightStyle = highlightStyle
         alignment = .center
         content = nil
     }
@@ -152,11 +166,13 @@ public struct MarkdownAnnotation {
         _ range: ClosedRange<Int>,
         id: AnyHashable? = nil,
         highlight: Color,
+        highlightStyle: MarkdownHighlightStyle = .line,
     ) {
         let upper = range.upperBound < Int.max ? range.upperBound + 1 : Int.max
         self.range = range.lowerBound ..< upper
         self.id = id
         self.highlight = highlight
+        self.highlightStyle = highlightStyle
         alignment = .center
         content = nil
     }

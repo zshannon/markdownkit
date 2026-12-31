@@ -15,7 +15,14 @@
         var annotationHighlights: [EditorHighlight] = [] {
             didSet {
                 mdHighlights = highlights + annotationHighlights
-                invalidateHighlightLayout(annotationHighlights.changedRanges(from: oldValue))
+                if !annotationHighlights.changedRanges(from: oldValue).isEmpty {
+                    invalidateHighlightDisplay()
+                }
+                if annotationHighlights != oldValue {
+                    editorController?.noteAnnotationHighlightsChanged(
+                        deferUpdates: deferAnnotationRevisionUpdates,
+                    )
+                }
             }
         }
 
@@ -27,6 +34,20 @@
 
         override var bounds: CGRect {
             willSet { noteWidthChange(to: newValue.width) }
+        }
+
+        var collaborativeUndo: MarkdownCollaborativeUndo? {
+            didSet {
+                if let collaborativeUndo {
+                    if let proxy = collaborativeUndoProxy {
+                        proxy.collaborativeUndo = collaborativeUndo
+                    } else {
+                        collaborativeUndoProxy = CollaborativeUndoManagerProxy(collaborativeUndo: collaborativeUndo)
+                    }
+                } else {
+                    collaborativeUndoProxy = nil
+                }
+            }
         }
 
         let componentOverlays = ComponentOverlayController()
@@ -48,7 +69,7 @@
         var highlightConfig = MarkdownHighlightConfig() {
             didSet {
                 guard highlightConfig != oldValue else { return }
-                invalidateHighlightLayout(mdHighlights.map(\.range))
+                invalidateHighlightDisplay()
             }
         }
 
@@ -56,8 +77,6 @@
             let tracker = HighlightTracker()
             tracker.onEdit = { [weak self] location, old, new in
                 guard let self, !self.highlights.isEmpty else { return }
-                shiftingHighlights = true
-                defer { self.shiftingHighlights = false }
                 highlights = highlights.moved(forEditAt: location, newLength: new, oldLength: old)
                 onHighlightsShifted?()
             }
@@ -68,7 +87,9 @@
             didSet {
                 highlightTracker.track(highlights.isEmpty ? nil : textStorage)
                 mdHighlights = highlights + annotationHighlights
-                invalidateHighlightLayout(highlights.changedRanges(from: oldValue))
+                if !highlights.changedRanges(from: oldValue).isEmpty {
+                    invalidateHighlightDisplay()
+                }
             }
         }
 
@@ -94,6 +115,7 @@
         var selectionMenu: (() -> [EditorMenuEntry])?
         // Table grid state; see `MarkdownUITextView+Tables.swift`.
         var tableOverlays: [Int: TableOverlayUIView] = [:]
+        override var undoManager: UndoManager? { collaborativeUndoProxy ?? super.undoManager }
 
         private(set) lazy var keyboardKeeper: UITextField = {
             let field = UITextField(frame: .zero)
@@ -103,7 +125,6 @@
 
         /// Strongly held: NSTextLayoutManager.delegate is weak.
         let layoutDelegate = MarkdownLayoutManagerDelegate()
-        private(set) var highlightLayoutTask: Task<Void, Never>?
         private(set) var mdHighlights: [EditorHighlight] = []
 
         /// The character at the top of the screen when the width started to change (the outline closing,
@@ -115,6 +136,9 @@
             return tap
         }()
 
+        private var collaborativeUndoProxy: CollaborativeUndoManagerProxy?
+        private var deferAnnotationRevisionUpdates = false
+
         private lazy var highlightTap: UITapGestureRecognizer = {
             let tap = UITapGestureRecognizer(target: self, action: #selector(handleHighlightTap(_:)))
             tap.delegate = self
@@ -124,8 +148,6 @@
 
         private var lastAnnotationLayoutWidth: CGFloat = 0
         private var lastLayoutWidth: CGFloat = 0
-        private var shiftingHighlights = false
-        private var staleHighlightRanges: [NSRange] = []
 
         /// The height of all of the text in a column of `width`, for a parent that gives the editor what it needs.
         func fittingHeight(width: CGFloat) -> CGFloat {
@@ -164,38 +186,37 @@
             setContentOffset(CGPoint(x: 0, y: min(max(top, -adjustedContentInset.top), maxY)), animated: false)
         }
 
-        private func invalidateHighlightLayout(_ ranges: [NSRange]) {
-            guard !ranges.isEmpty else { return }
-            // TextKit cannot lay out the viewport from inside didProcessEditing.
-            guard shiftingHighlights else {
-                layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
-                return
+        // TextKit draws into both view-backed and standalone layers. Repaint the
+        // existing surfaces without remeasuring text or moving the viewport.
+        private func invalidateHighlightDisplay() {
+            func invalidateView(_ view: UIView) {
+                view.setNeedsDisplay()
+                for subview in view.subviews { invalidateView(subview) }
             }
-            staleHighlightRanges += ranges
-            highlightLayoutTask?.cancel()
-            highlightLayoutTask = Task { @MainActor [weak self] in
-                guard !Task.isCancelled, let self else { return }
-                highlightLayoutTask = nil
-                let ranges = staleHighlightRanges
-                staleHighlightRanges = []
-                layoutBridge?.invalidateLayout(forCharacterRanges: ranges)
+            func invalidateLayer(_ layer: CALayer) {
+                layer.setNeedsDisplay()
+                for sublayer in layer.sublayers ?? [] { invalidateLayer(sublayer) }
             }
+            invalidateView(self)
+            invalidateLayer(layer)
         }
 
-        /// Drops the layout still owed to moved highlights, when their document leaves the editor.
-        func cancelHighlightLayout() {
-            highlightLayoutTask?.cancel()
-            highlightLayoutTask = nil
-            staleHighlightRanges = []
-        }
-
-        func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {
+        func reconcileAnnotations(_ annotations: [MarkdownAnnotation], deferUpdates: Bool = false) {
+            let previous = deferAnnotationRevisionUpdates
+            deferAnnotationRevisionUpdates = deferUpdates
+            defer { deferAnnotationRevisionUpdates = previous }
+            let wasEmpty = annotationOverlays.isEmpty
             annotationOverlays.reconcile(annotations, in: self)
+            if wasEmpty != annotationOverlays.isEmpty { editorController?.updateScrollPoller() }
             markerBar.bringToFront()
         }
 
-        func removeAllAnnotationOverlays() {
+        func removeAllAnnotationOverlays(deferUpdates: Bool = false) {
+            let previous = deferAnnotationRevisionUpdates
+            deferAnnotationRevisionUpdates = deferUpdates
+            defer { deferAnnotationRevisionUpdates = previous }
             annotationOverlays.removeAll()
+            editorController?.updateScrollPoller()
             annotationHighlights = []
         }
 
@@ -244,7 +265,6 @@
 
         deinit {
             fileDropTasks.values.forEach { $0.cancel() }
-            highlightLayoutTask?.cancel()
         }
 
         override func layoutSubviews() {

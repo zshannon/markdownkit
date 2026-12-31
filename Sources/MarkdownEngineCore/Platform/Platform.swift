@@ -118,10 +118,15 @@ extension PlatformTextView {
         var visibleRect: CGRect { bounds }
     #endif
 
-    /// Text storage as an optional on both platforms (non-optional on UIKit).
-    var mdTextStorage: NSTextStorage? { textStorage }
-
     var mdEditTracker: PlatformEditorCoordinator? { delegate as? PlatformEditorCoordinator }
+
+    var mdHasMarkedText: Bool {
+        #if os(macOS)
+            hasMarkedText()
+        #else
+            markedTextRange != nil
+        #endif
+    }
 
     var mdSelectedRange: NSRange {
         #if os(macOS)
@@ -130,6 +135,9 @@ extension PlatformTextView {
             selectedRange
         #endif
     }
+
+    /// Text storage as an optional on both platforms (non-optional on UIKit).
+    var mdTextStorage: NSTextStorage? { textStorage }
 
     /// Replaces `range` with `string` as a single undoable user-level edit,
     /// flagged as programmatic for the coordinator.

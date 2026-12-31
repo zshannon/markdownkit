@@ -41,6 +41,21 @@ extension PlatformEditorCoordinator {
         text = publication.text
     }
 
+    /// Synchronizes baseline state after programmatic storage edits so the next
+    /// SwiftUI update sees the binding already matches storage and does not reload.
+    func adoptNativeBaseline(_ value: String) {
+        publication = nil
+        lastSyncedText = value
+        runtime.send(.baseline)
+    }
+
+    /// Writes `value` into the SwiftUI binding when it lags behind storage.
+    /// Must run outside storage-mutation and deferred-presentation guards.
+    func syncBindingIfNeeded(_ value: String) {
+        guard !(text as NSString).isEqual(to: value) else { return }
+        text = value
+    }
+
     func updateDocument(_ write: DocumentWrite) {
         switch write {
         case .adoptBaseline:

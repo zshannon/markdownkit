@@ -81,6 +81,60 @@ final class LayoutBridge {
         return highlightBoundingRect(forCharacterRange: range)
     }
 
+    /// UTF-16 offsets of the viewport boundaries, without asking TextKit for layout.
+    func viewportCharacterRange() -> ClosedRange<Int>? {
+        guard let storage = textContentStorage,
+              let viewport = textLayoutManager.textViewportLayoutController.viewportRange else { return nil }
+        let origin = storage.documentRange.location
+        let start = storage.offset(from: origin, to: viewport.location)
+        let end = storage.offset(from: origin, to: viewport.endLocation)
+        guard start >= 0, end >= 0, start != NSNotFound, end != NSNotFound, start != end else { return nil }
+        return min(start, end) ... max(start, end)
+    }
+
+    /// Painted per-line highlight rectangles for `range` in text-container coordinates.
+    /// When `continuousPadding` is provided, bridges vertical gaps (and snaps near-flush edges)
+    /// between horizontally overlapping adjacent lines within each fragment so hit-testing and
+    /// geometry match `.continuousBlock` highlight rendering.
+    func lineRects(
+        forCharacterRange range: NSRange,
+        continuousPadding: CGFloat? = nil,
+        ensuresLayout: Bool = true,
+    ) -> [CGRect] {
+        guard range.location >= 0, range.length > 0, let textRange = textRange(for: range) else {
+            return []
+        }
+        let padding = max(
+            0,
+            continuousPadding ?? (textLayoutManager.readHost { $0.mdHighlightConfig.padding } ?? 0),
+        )
+        let bridgesContinuousGaps = continuousPadding != nil
+        var result: [CGRect] = []
+        textLayoutManager.enumerateTextLayoutFragments(
+            from: textRange.location,
+            options: ensuresLayout ? [.ensuresLayout] : [],
+        ) { fragment in
+            guard fragment.rangeInElement.location.compare(textRange.endLocation) == .orderedAscending else {
+                return false
+            }
+            let fragmentRects = fragment.highlightLineRects(
+                forDocumentRange: range,
+                origin: fragment.layoutFragmentFrame.origin,
+                padding: padding,
+            )
+            if bridgesContinuousGaps {
+                for group in ContinuousHighlightContour.continuousBlockGroups(from: fragmentRects) {
+                    let bridged = ContinuousHighlightContour.bridgedLines(for: group)
+                    result.append(contentsOf: ContinuousHighlightContour.snappedLines(for: bridged))
+                }
+            } else {
+                result.append(contentsOf: fragmentRects)
+            }
+            return fragment.rangeInElement.endLocation.compare(textRange.endLocation) == .orderedAscending
+        }
+        return result
+    }
+
     /// The first segment of the character at `location`, and how far below its top the baseline is.
     func segment(at location: Int) -> (baseline: CGFloat, rect: CGRect)? {
         guard let range = textRange(for: NSRange(location: location, length: 1)) else { return nil }

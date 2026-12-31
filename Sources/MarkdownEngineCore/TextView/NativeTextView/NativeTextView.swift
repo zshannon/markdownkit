@@ -23,6 +23,11 @@
             didSet {
                 mdHighlights = highlights + annotationHighlights
                 invalidateHighlightLayout(annotationHighlights.changedRanges(from: oldValue))
+                if annotationHighlights != oldValue {
+                    editorController?.noteAnnotationHighlightsChanged(
+                        deferUpdates: deferAnnotationRevisionUpdates,
+                    )
+                }
             }
         }
 
@@ -38,6 +43,20 @@
 
         var caretFixTask: Task<Void, Never>?
         var caretIndicatorObservation: NSKeyValueObservation?
+        var collaborativeUndo: MarkdownCollaborativeUndo? {
+            didSet {
+                if let collaborativeUndo {
+                    if let proxy = collaborativeUndoProxy {
+                        proxy.collaborativeUndo = collaborativeUndo
+                    } else {
+                        collaborativeUndoProxy = CollaborativeUndoManagerProxy(collaborativeUndo: collaborativeUndo)
+                    }
+                } else {
+                    collaborativeUndoProxy = nil
+                }
+            }
+        }
+
         let componentOverlays = ComponentOverlayController()
         var configuration: MarkdownEditorConfiguration = .default {
             didSet {
@@ -125,13 +144,16 @@
             }
         }
 
+        override var undoManager: UndoManager? { collaborativeUndoProxy ?? super.undoManager }
         /// Live NSScrollView per wide table; keyed by source-ID hash.
         var wideTableOverlays: [Int: WideTableOverlay] = [:]
         var widthChangeTask: Task<Void, Never>?
 
+        private(set) var collaborativeUndoProxy: CollaborativeUndoManagerProxy?
         private(set) var highlightLayoutTask: Task<Void, Never>?
         private(set) var mdHighlights: [EditorHighlight] = []
 
+        private var deferAnnotationRevisionUpdates = false
         private var shiftingHighlights = false
         private var staleHighlightRanges: [NSRange] = []
 
@@ -170,7 +192,10 @@
             widthChangeTask = nil
         }
 
-        func reconcileAnnotations(_ annotations: [MarkdownAnnotation]) {
+        func reconcileAnnotations(_ annotations: [MarkdownAnnotation], deferUpdates: Bool = false) {
+            let previous = deferAnnotationRevisionUpdates
+            deferAnnotationRevisionUpdates = deferUpdates
+            defer { deferAnnotationRevisionUpdates = previous }
             annotationOverlays.reconcile(annotations, in: self)
         }
 
@@ -179,7 +204,10 @@
             componentOverlays.shift(by: delta)
         }
 
-        func removeAllAnnotationOverlays() {
+        func removeAllAnnotationOverlays(deferUpdates: Bool = false) {
+            let previous = deferAnnotationRevisionUpdates
+            deferAnnotationRevisionUpdates = deferUpdates
+            defer { deferAnnotationRevisionUpdates = previous }
             annotationOverlays.removeAll()
             annotationHighlights = []
         }
